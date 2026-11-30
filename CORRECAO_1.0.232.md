@@ -1,0 +1,2 @@
+# 1.0.232 — Migração crítica de contagem
+No Render, o startup leve ignorava a manutenção que criava conta_como_equipamento e humiat_gratis_usados. A nova rotina obrigatória é executada antes das consultas, em transação, com lock consultivo no PostgreSQL. Não ativa manutenção geral. O marcador -1 protege aceites anteriores sem consumo registrado na primeira criação do campo. Não modifica custos, saldos ou movimentos anteriores. Testes locais SQLite: 7 aprovados (migração, contagem e estoque). PostgreSQL de produção não testado.

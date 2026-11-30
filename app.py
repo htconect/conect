@@ -4132,6 +4132,29 @@ def _iniciar_migracao_precos_v106_em_background() -> None:
 
 
 
+def _garantir_schema_contagem_equipamentos_232() -> None:
+    """Migração obrigatória e atômica, inclusive no startup leve do Render."""
+    with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812232)"))
+        insp = inspect(conn)
+        recursos = {c["name"] for c in insp.get_columns("itens_produto_servico_estoque")}
+        solicitacoes = {c["name"] for c in insp.get_columns("solicitacoes")}
+        if "conta_como_equipamento" not in recursos:
+            conn.execute(text("ALTER TABLE itens_produto_servico_estoque ADD COLUMN conta_como_equipamento BOOLEAN"))
+        if "humiat_gratis_usados" not in solicitacoes:
+            conn.execute(text("ALTER TABLE solicitacoes ADD COLUMN humiat_gratis_usados INTEGER"))
+            # Não debitar contratos aceitos antes da implantação da nova regra.
+            conn.execute(text("""
+                UPDATE solicitacoes SET humiat_gratis_usados = -1
+                 WHERE humiat_processado = false
+                   AND (aceite_em IS NOT NULL OR status IN
+                        ('aceito', 'aguardando_pagamento', 'reserva_confirmada', 'aceite_pagamento_pendente'))
+            """))
+    logger.info("Schema de contagem de equipamentos v1.0.232 verificado.")
+
+
 def _garantir_colunas_v113_criticas() -> None:
     """Adiciona apenas as colunas/tabelas indispensáveis até a v1.0.129.
 
@@ -4576,6 +4599,7 @@ def startup():
     for tentativa in range(5):
         try:
             BloqueioProduto.__table__.create(bind=engine, checkfirst=True)
+            _garantir_schema_contagem_equipamentos_232()
             _garantir_colunas_v113_criticas()
             break
         except Exception as exc:
