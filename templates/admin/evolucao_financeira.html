@@ -8,7 +8,7 @@
       <a href="/painel/relatorios" class="voltar-financeiro"><i class="bi bi-arrow-left"></i> Relatórios</a>
       <div>
         <h1>Evolução de Aluguéis</h1>
-        <p>Histórico e comparativo de contratos de aluguel por mês e ano</p>
+        <p>Histórico e comparativo de equipamentos alugados por mês e ano</p>
       </div>
     </div>
     <form method="get" class="seletor-ano-comparacao">
@@ -27,10 +27,10 @@
   </div>
 
   <div class="dashboard-kpis" aria-label="Indicadores do ano {{ ano_final }}">
-    <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-cash-stack"></i></span><div><small>Faturamento {{ ano_final }}</small><strong>R$ {{ totais[ano_final].valor|moeda_br }}</strong><em>{{ totais[ano_final].quantidade }} contratos no ano</em></div></article>
+    <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-cash-stack"></i></span><div><small>Faturamento {{ ano_final }}</small><strong>R$ {{ totais[ano_final].valor|moeda_br }}</strong><em>{{ totais[ano_final].quantidade }} equipamentos no ano</em></div></article>
     <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-trophy"></i></span><div><small>Melhor mês de {{ ano_final }}</small><strong>{{ destaques.melhor_mes }}</strong><em>R$ {{ destaques.melhor_mes_valor|moeda_br }}</em></div></article>
     <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-calendar3"></i></span><div><small>Média mensal</small><strong>R$ {{ destaques.media_mensal|moeda_br }}</strong><em>{{ destaques.meses_ativos }} mês(es) com movimento</em></div></article>
-    <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-receipt"></i></span><div><small>Ticket médio</small><strong>R$ {{ destaques.ticket_atual|moeda_br }}</strong><em>{{ '%.1f'|format(destaques.media_contratos_mes)|replace('.', ',') }} contratos/mês</em></div></article>
+    <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-receipt"></i></span><div><small>Ticket médio</small><strong>R$ {{ destaques.ticket_atual|moeda_br }}</strong><em>{{ '%.1f'|format(destaques.media_contratos_mes)|replace('.', ',') }} equipamentos/mês</em></div></article>
   </div>
 
   <div class="dashboard-secao-cabecalho"><div><h2>Visão anual</h2><p>Comparação consolidada dos três anos exibidos</p></div></div>
@@ -48,8 +48,8 @@
       </div>
       <div class="card-ano-destaque">R$ {{ totais[ano].valor|moeda_br }}</div>
       <div class="card-ano-metricas">
-        <span><small>Contratos</small><b>{{ totais[ano].quantidade }}</b></span>
-        <span><small>Média por contrato</small><b>R$ {{ totais[ano].ticket|moeda_br }}</b></span>
+        <span><small>Equipamentos</small><b>{{ totais[ano].quantidade }}</b></span>
+        <span><small>Média por equipamento</small><b>R$ {{ totais[ano].ticket|moeda_br }}</b></span>
       </div>
     </article>
     {% endfor %}
@@ -76,7 +76,7 @@
     <div class="secao-titulo">
       <div>
         <h2>Comparativo mensal</h2>
-        <p>Quantidade de contratos e valor total por competência</p>
+        <p>Quantidade de equipamentos e valor total por competência</p>
       </div>
     </div>
     <div class="tabela-evolucao-scroll">
@@ -97,7 +97,7 @@
             {% for ano in anos %}
               {% set dado = linha.anos[ano] %}
               <td>
-                {{ dado.quantidade }}
+                {{ dado.quantidade }}{% if dado.contratos is not none %}<small style="display:block">{{ dado.contratos }} contrato(s)</small>{% endif %}
                 {% if dado.origem != 'sem_dados' %}<small class="fonte-tag {{ dado.origem }}">{{ 'H' if dado.origem == 'historico' else 'S' }}</small>{% endif %}
               </td>
               <td>
@@ -116,7 +116,7 @@
         </tfoot>
       </table>
     </div>
-    <div class="fonte-legenda"><span><b>H</b> Histórico importado</span><span><b>S</b> Sistema / contratos</span></div>
+    <div class="fonte-legenda"><span><b>H</b> Histórico importado (quantidade original informada)</span><span><b>S</b> Sistema / contratos</span></div>
   </section>
 
   <details class="box-evolucao ajuste-historico">
@@ -126,7 +126,7 @@
       <form method="post" action="/painel/evolucao-financeira/historico" class="form-historico">
         <label>Ano<input type="number" name="ano" min="2000" max="2026" value="2026" required></label>
         <label>Mês<select name="mes" required>{% for linha in linhas %}<option value="{{ linha.mes }}">{{ linha.nome }}</option>{% endfor %}</select></label>
-        <label>Qtd. contratos<input type="number" name="quantidade_contratos" min="0" value="0" required></label>
+        <label>Qtd. equipamentos<input type="number" name="quantidade_contratos" min="0" value="0" required></label>
         <label>Valor total<input type="text" name="valor_total" class="money" inputmode="decimal" value="0,00" required></label>
         <button type="submit" class="botao"><i class="bi bi-check2-circle"></i> Salvar histórico</button>
       </form>
@@ -162,7 +162,7 @@
         const barra = document.createElement('div');
         barra.className = `barra serie-${indiceSerie + 1}`;
         barra.style.height = `${Math.max(valor > 0 ? 5 : 0, (valor / maximo) * 100)}%`;
-        const texto = tipo === 'quantidade' ? `${formatarNumero(valor)} contratos` : formatarMoeda(valor);
+        const texto = tipo === 'quantidade' ? `${formatarNumero(valor)} equipamentos` : formatarMoeda(valor);
         barra.title = `${mes} ${serie.ano}: ${texto}`;
         barra.setAttribute('aria-label', barra.title);
         if (valor > 0) {

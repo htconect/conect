@@ -44,6 +44,7 @@
           <input type="hidden" name="item_id" value="{{ item.id }}">
           <div class="rec-campos"><div><label for="nomeRecurso{{ item.id }}">Nome</label><input id="nomeRecurso{{ item.id }}" name="nome_recurso" maxlength="140" value="{{ item.nome }}" required autocomplete="off"></div>
           <div><label for="qtdRecurso{{ item.id }}">Quantidade</label><input id="qtdRecurso{{ item.id }}" name="quantidade_estoque" type="number" min="0" step="1" value="{{ item.quantidade_estoque or 0 }}" required></div></div>
+          <label style="margin-top:10px">Contagem comercial / Humiat<select name="conta_equipamento"><option value="auto" {% if item.conta_como_equipamento is none %}selected{% endif %}>Automática (caixas JBL)</option><option value="1" {% if item.conta_como_equipamento == true %}selected{% endif %}>Equipamento alugado</option><option value="0" {% if item.conta_como_equipamento == false %}selected{% endif %}>Acessório (não conta)</option></select></label>
           <div class="rec-toggle"><span>{{ 'Ativo' if item.ativo else 'Desativado' }}</span><button type="submit" form="toggleRecurso{{ item.id }}" class="botao btn-krj-ghost">{{ 'Desativar' if item.ativo else 'Ativar' }}</button></div>
         </div>
         {% else %}<p class="texto-discreto">Nenhum item adicional cadastrado.</p>{% endfor %}
@@ -59,7 +60,7 @@
         <div class="linha">
           <div><label for="novoNomeRecurso">Nome</label><input id="novoNomeRecurso" name="nome" maxlength="140" required placeholder="Ex.: Microfone sem fio"></div>
           <div><label for="novoQtdRecurso">Quantidade</label><input id="novoQtdRecurso" name="quantidade_estoque" type="number" min="0" step="1" value="0"></div>
-          <input type="hidden" name="tipo" value="acessorio">
+          <input type="hidden" name="tipo" value="acessorio"><label>Contagem comercial / Humiat<select name="conta_equipamento"><option value="auto">Automática (caixas JBL)</option><option value="1">Equipamento alugado</option><option value="0">Acessório (não conta)</option></select></label>
         </div>
         <button type="submit">Adicionar item</button>
       </form>

@@ -22,7 +22,7 @@
     <a href="/painel/agenda?modo={{ modo }}&mes={{ mes_anterior }}" aria-label="Mês anterior">‹</a>
     <div style="text-align:center;min-width:0">
       <strong>{{ mes_titulo }}</strong>
-      <div style="font-size:.9rem;font-weight:750;color:var(--cor-primaria,#155bb5);margin-top:5px" title="Contratos com início neste mês, sem duplicar locações de vários dias">{{ total_alugueis_mes }} {{ 'aluguel' if total_alugueis_mes == 1 else 'aluguéis' }} no mês</div>
+      <div style="font-size:.9rem;font-weight:750;color:var(--cor-primaria,#155bb5);margin-top:5px" title="Contratos com início neste mês, sem duplicar locações de vários dias">{{ total_alugueis_mes }} equipamentos no mês · {{ total_contratos_mes }} contratos</div>
     </div>
     <a href="/painel/agenda?modo={{ modo }}&mes={{ mes_proximo }}" aria-label="Próximo mês">›</a>
   </div>
@@ -56,14 +56,14 @@
           <span class="agenda-numero">{{ celula.data.day }}</span>
           {% if celula.bloqueios %}<span class="agenda-badge bloqueio"><i class="bi bi-calendar-x"></i> <span>Bloqueado{% if celula.bloqueios[0].descricao %} · {{ celula.bloqueios[0].descricao }}{% endif %}</span></span>{% endif %}
           {% if modo == 'contratos' %}
-            {% if r.contratos %}<span class="agenda-badge"><i class="bi bi-file-earmark-text"></i> {{ r.contratos }} <span>contrato{% if r.contratos != 1 %}s{% endif %}</span></span>{% endif %}
+            {% if r.contratos %}<span class="agenda-badge"><i class="bi bi-file-earmark-text"></i> <span><b>{{ r.equipamentos or 0 }} equip.</b> · {{ r.contratos }} contrato(s)</span></span>{% endif %}
             {% for periodo in r.periodos %}<span class="agenda-badge">{{ periodo }}</span>{% endfor %}
             {% if r.contratos_pendentes %}<span class="agenda-badge pendencia"><i class="bi bi-exclamation-circle"></i> {{ r.contratos_pendentes }} <span>pendência{% if r.contratos_pendentes != 1 %}s{% endif %}</span></span>{% endif %}
             {% if not r.contratos %}<span class="agenda-vazio-msg">Sem contratos</span>{% endif %}
           {% else %}
-            {% if r.operacoes %}<span class="agenda-badge"><i class="bi bi-truck"></i> {{ r.operacoes }} <span>operações</span></span>{% endif %}
-            {% if r.entregas_pendentes %}<span class="agenda-badge entrega"><i class="bi bi-box-arrow-right"></i> {{ r.entregas_pendentes }} <span>entrega{% if r.entregas_pendentes != 1 %}s{% endif %} pend.</span></span>{% endif %}
-            {% if r.retiradas_pendentes %}<span class="agenda-badge retirada"><i class="bi bi-box-arrow-in-left"></i> {{ r.retiradas_pendentes }} <span>retirada{% if r.retiradas_pendentes != 1 %}s{% endif %} pend.</span></span>{% endif %}
+            {% if r.operacoes %}<span class="agenda-badge"><i class="bi bi-truck"></i> <span><b>{{ r.equipamentos_operacao or 0 }} equip.</b> · {{ r.contratos_operacao or 0 }} contrato(s)</span></span>{% endif %}
+            {% if r.entregas_pendentes %}<span class="agenda-badge entrega"><i class="bi bi-box-arrow-right"></i> {{ r.entregas_pendentes_equipamentos or 0 }} <span>equip. a entregar</span></span>{% endif %}
+            {% if r.retiradas_pendentes %}<span class="agenda-badge retirada"><i class="bi bi-box-arrow-in-left"></i> {{ r.retiradas_pendentes_equipamentos or 0 }} <span>equip. a retirar</span></span>{% endif %}
             {% if not r.operacoes %}<span class="agenda-vazio-msg">Sem operação</span>{% endif %}
           {% endif %}
         </a>

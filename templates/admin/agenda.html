@@ -3,7 +3,7 @@
 <div style="display:flex;justify-content:flex-end;margin-bottom:12px"><a class="botao-secundario" style="text-decoration:none" href="/painel/agenda/consumo-estoque"><i class="bi bi-box-seam"></i> Consumo de estoque</a></div>
 <section class="cabecalho-mobile">
   <a class="voltar" href="/painel">← Início</a>
-  <h1>Contratos ({{ total_itens or itens|length }})</h1>
+  <h1>Agenda · {{ total_equipamentos }} equipamentos</h1><small>{{ total_itens }} contratos no período</small>
 </section>
 
 <form method="get" class="filtro-periodo">
@@ -58,6 +58,7 @@
 </div>
 {% endif %}
 
+{% if resumo_dias %}<div class="texto-discreto" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0" aria-label="Resumo diário">{% for dia,r in resumo_dias.items() %}<span><b>{{ dia.strftime('%d/%m') }}: {{ r.equipamentos }} equip.</b> · {{ r.contratos }} contrato(s)</span>{% endfor %}</div>{% endif %}
 <div class="lista-agenda agenda-compacta">
 {% for s in itens %}
   {% set data_curta = s.data_evento.strftime('%d/%m') if s.data_evento else '-' %}
@@ -80,7 +81,7 @@
         {% else %}
           {{ item_nome }}
         {% endif %}
-        · {{ s.bairro or '-' }}
+        · {{ mapa_equipamentos.get(s.id, 0) }} equip. · {{ s.bairro or '-' }}
       </small>
       {% set ae = s.analise_estoque_view %}
       {% if ae and ae.recursos %}

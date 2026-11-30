@@ -13,7 +13,7 @@
   </section>
 
   <section class="intel-card">
-    <div class="intel-section-head"><div><h2>Operações encontradas</h2><p>Entregas e retiradas que participarão do cálculo.</p></div><strong class="intel-count">{{ candidatos|length }}</strong></div>
+    <div class="intel-section-head"><div><h2>Operações encontradas</h2><p>Entregas e retiradas que participarão do cálculo.</p></div><strong class="intel-count">{{ total_equipamentos }} equip. · {{ candidatos|length }} operações</strong></div>
     <div class="intel-candidate-list">
       {% for c in candidatos %}
       <div class="intel-candidate">
@@ -22,7 +22,7 @@
           <strong>{{ c.titulo }}</strong>
           <span>
             {% if c.retirada_vencida %}<b>RETIRADA VENCIDA</b> · {% elif c.retirada_obrigatoria %}<b>RETIRADA OBRIGATÓRIA</b> · {% endif %}
-            {{ c.tipo|title }} · {{ c.endereco or 'Endereço não informado' }}
+            {{ c.tipo|title }} · {{ mapa_equipamentos.get(c.solicitacao_id, 0) }} equip. · {{ c.endereco or 'Endereço não informado' }}
             {% if c.horario_calculado %} · horário calculado{% endif %}
             {% if c.reaproveitamento %} · reaproveitamento para {{ c.reaproveita_para }}{% endif %}
           </span>

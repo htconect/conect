@@ -37,9 +37,9 @@
     <button class="botao" type="submit">Consultar</button>
   </form>
   <div class="resumo-auditoria" aria-label="Resumo da operação">
-    <div class="indicador-auditoria"><small>Entregas da data</small><b>{{ contratos|selectattr('saida_dia')|list|length }}</b></div>
-    <div class="indicador-auditoria"><small>A preparar</small><b>{{ contratos|selectattr('a_preparar')|list|length }}</b></div>
-    <div class="indicador-auditoria"><small>Contratos na rua agora</small><b>{{ contratos|selectattr('na_rua')|list|length }}</b></div>
+    <div class="indicador-auditoria"><small>Equipamentos nas entregas</small><b>{{ contratos|selectattr('saida_dia')|sum(attribute='equipamentos') }}</b><small>{{ contratos|selectattr('saida_dia')|list|length }} contratos</small></div>
+    <div class="indicador-auditoria"><small>Equipamentos a preparar</small><b>{{ contratos|selectattr('a_preparar')|sum(attribute='equipamentos') }}</b><small>{{ contratos|selectattr('a_preparar')|list|length }} contratos</small></div>
+    <div class="indicador-auditoria"><small>Equipamentos na rua agora</small><b>{{ contratos|selectattr('na_rua')|sum(attribute='equipamentos') }}</b><small>{{ contratos|selectattr('na_rua')|list|length }} contratos</small></div>
     <div class="indicador-auditoria"><small>Avisos de vínculos/ajustes</small><b>{{ avisos|length }}</b></div>
   </div>
   {% macro tabela_itens(itens) %}
@@ -78,7 +78,7 @@
     {% for aviso in avisos %}<p style="margin:8px 0"><a href="/painel/solicitacao/{{ aviso.contrato }}">Contrato #{{ aviso.contrato }}</a>: {{ aviso.mensagem }}</p>{% endfor %}
   </section>
   {% endif %}
-  <section class="box" style="margin:14px 0"><h2 style="font-size:1.15rem">Contratos considerados ({{ contratos|length }})</h2>
+  <section class="box" style="margin:14px 0"><h2 style="font-size:1.15rem">{{ contratos|sum(attribute='equipamentos') }} equipamentos · {{ contratos|length }} contratos considerados</h2>
     {% for c in contratos %}<div style="padding:10px 0;border-bottom:1px solid #e2e8f0"><a href="/painel/solicitacao/{{ c.id }}"><b>#{{ c.id }} — {{ c.cliente }}</b></a><small style="display:block;color:#64748b">{% if c.na_rua %}Na rua agora{% endif %}{% if c.na_rua and c.saida_dia %} · {% endif %}{% if c.saida_dia %}Entrega nesta data{% endif %}{% if c.a_preparar %} · A preparar{% endif %}</small></div>{% else %}<p>Nenhuma entrega programada ou contrato na rua.</p>{% endfor %}
   </section>
   <p class="texto-discreto">A posição física depende da equipe marcar Entrega e Retirada como concluídas. Este relatório não faz baixa permanente no cadastro nem substitui a contagem física.</p>

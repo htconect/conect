@@ -14,7 +14,7 @@
     <form method="post" action="/painel/marketing/atualizar-campanha"><button class="botao btn-krj-outline" type="submit">Atualizar resultado</button></form>
   </div>
   <div class="marketing-metricas">
-    <div><small>Contratos</small><b>{{ campanha_resumo.contratos }}</b></div>
+    <div><small>Equipamentos</small><b>{{ campanha_resumo.equipamentos }}</b><small>{{ campanha_resumo.contratos }} contratos</small></div>
     <div><small>Valor vendido</small><b>R$ {{ campanha_resumo.valor_vendido|moeda_br }}</b></div>
     <div><small>Desconto concedido</small><b>R$ {{ campanha_resumo.desconto|moeda_br }}</b></div>
     <div><small>Recebido</small><b>R$ {{ campanha_resumo.recebido|moeda_br }}</b></div>
@@ -33,9 +33,9 @@
   <h2>Como você conheceu a gente?</h2>
   <p class="texto-discreto">O campo pertence ao cadastro do cliente e vale para toda a empresa.</p>
   <div class="origens-tabela">
-    <div class="origens-head"><b>Origem</b><b>Clientes</b><b>Contratos</b><b>Valor vendido</b></div>
+    <div class="origens-head"><b>Origem</b><b>Clientes</b><b>Equipamentos / contratos</b><b>Valor vendido</b></div>
     {% for o in origens %}
-      <div class="origens-row"><span>{{ o.nome }}</span><b>{{ o.clientes }}</b><b>{{ o.contratos }}</b><span>R$ {{ o.valor|moeda_br }}</span></div>
+      <div class="origens-row"><span>{{ o.nome }}</span><b>{{ o.clientes }}</b><b>{{ o.equipamentos }} equip. · {{ o.contratos }} contr.</b><span>R$ {{ o.valor|moeda_br }}</span></div>
     {% else %}<p class="texto-discreto">Ainda não há origem informada nos cadastros.</p>{% endfor %}
   </div>
 </section>

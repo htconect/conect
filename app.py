@@ -49,6 +49,7 @@ from performance_monitor import PerformanceMiddleware, install_sql_monitor, perf
 from models import Agenda, BloqueioData, BloqueioProduto, CampoEmpresa, CampoGlobal, Cliente, EnderecoCliente, Contrato, Cupom, Empresa, EquipamentoCliente, Pagamento, Equipe, UsuarioEquipe, VitrineCategoria, VitrineCompartilhamento, VitrineOportunidade, TipoEventoEmpresa, ProdutoPrecoEvento, ProdutoOpcional, OpcionalEmpresa, ProdutoOpcionalExclusao, \
     ProdutoServico, ComboProdutoPrincipal, ProdutoFoto, MidiaImagem, ReservaItem, Solicitacao, UsuarioEmpresa, ContaFinanceira, LancamentoBanco, \
     LancamentoManualFinanceiro, VinculoRepasseBanco, VinculoTituloFinanceiro, VinculoOrganizaFinanceiro, HumiatMovimento, HumiatCompra, InfinitePayTaxa, InfinitePayCobranca, VeiculoLogistico, ConfiguracaoRotaInteligente, RotaInteligente, RotaInteligenteParada, VeiculoPerfilCarga, ItemProdutoServicoEstoque, ProdutoServicoRecurso, SolicitacaoRecurso, SolicitacaoOpcional, HistoricoOpcionalContrato, EvolucaoFinanceiraHistorico, EvolucaoVendasHistorico, PausaOperacional
+from contagem_equipamentos import (expressao_equipamentos, mapa_equipamentos, total_equipamentos, humiat_gratis_expr, humiat_pago_expr, humiat_gratis_registro)
 from seed import inicializar_dados
 from utils import limpar_identificador, somar_horas, somar_minutos, hora_meia_em_meia_valida, texto_para_float, \
     cpf_valido, cnpj_valido, aplicar_variaveis_mensagem
@@ -2292,6 +2293,8 @@ def garantir_colunas_novas():
     cols_emp = colunas("empresas")
     if "itens_produto_servico_estoque" in tabelas and "tipo" not in colunas("itens_produto_servico_estoque"):
         comandos.append("ALTER TABLE itens_produto_servico_estoque ADD COLUMN tipo VARCHAR(20) NOT NULL DEFAULT 'acessorio'")
+    if "itens_produto_servico_estoque" in tabelas and "conta_como_equipamento" not in colunas("itens_produto_servico_estoque"):
+        comandos.append("ALTER TABLE itens_produto_servico_estoque ADD COLUMN conta_como_equipamento BOOLEAN")
     if "pix_copia_cola" not in cols_emp:
         comandos.append("ALTER TABLE empresas ADD COLUMN pix_copia_cola TEXT")
     if "pix_nome_recebedor" not in cols_emp:
@@ -2721,6 +2724,10 @@ def garantir_colunas_novas():
             comandos.append("ALTER TABLE solicitacoes ADD COLUMN humiat_competencia VARCHAR(7)")
         if "humiat_custo" not in cols_sol:
             comandos.append("ALTER TABLE solicitacoes ADD COLUMN humiat_custo INTEGER DEFAULT 0 NOT NULL")
+        if "humiat_gratis_usados" not in cols_sol:
+            comandos.append("ALTER TABLE solicitacoes ADD COLUMN humiat_gratis_usados INTEGER")
+            # Contratos já aceitos sem consumo registrado não ganham cobrança retroativa.
+            comandos.append("UPDATE solicitacoes SET humiat_gratis_usados = -1 WHERE humiat_processado = false AND (aceite_em IS NOT NULL OR status IN ('aceito', 'aguardando_pagamento', 'reserva_confirmada'))")
         if "humiat_status" not in cols_sol:
             comandos.append("ALTER TABLE solicitacoes ADD COLUMN humiat_status VARCHAR(30)")
         if "latitude" not in cols_sol:
@@ -5378,33 +5385,36 @@ def _registrar_movimento_humiat(db: Session, empresa: Empresa, quantidade: int, 
 
 
 def _processar_humiat_aceite(db: Session, empresa: Empresa, item: Solicitacao):
-    """Consome 1 Humiat por contrato aceito e atualiza a lista de aluguel do Organiza."""
-    # Idempotente no Organiza: toda confirmação refresca nome, telefone e último aluguel.
+    """Consome 1 Humiat por equipamento no primeiro aceite; conserva o passado."""
     _sincronizar_cliente_aluguel_organiza(db, empresa, item)
-    if item.humiat_processado:
+    if item.humiat_processado or item.humiat_gratis_usados == -1:
+        return
+    # Serializa o uso da franquia e da carteira por empresa no PostgreSQL.
+    db.flush()
+    db.query(Empresa).filter(Empresa.id == empresa.id).with_for_update().one()
+    db.refresh(empresa, attribute_names=["humiat_saldo", "humiat_gratis_mes"])
+    db.refresh(item, attribute_names=["humiat_processado", "humiat_gratis_usados"])
+    if item.humiat_processado or item.humiat_gratis_usados == -1:
         return
     aceite = item.aceite_em or agora_utc()
     competencia = aceite.strftime("%Y-%m")
-    # Regra 1:1: cada contrato aceito representa exatamente 1 Humiat.
-    gratis_mes = max(0, int(empresa.humiat_gratis_mes or 4))
-    custo = 1
-    usados_gratis = db.query(Solicitacao).filter(
-        Solicitacao.empresa_id == empresa.id,
-        Solicitacao.humiat_processado == True,
+    gratis_mes = max(0, int(empresa.humiat_gratis_mes if empresa.humiat_gratis_mes is not None else 4))
+    total = mapa_equipamentos(db, [item]).get(item.id, 0)
+    usados_gratis = db.query(func.coalesce(func.sum(humiat_gratis_expr()), 0)).filter(
+        Solicitacao.empresa_id == empresa.id, Solicitacao.humiat_processado == True,
         Solicitacao.humiat_competencia == competencia,
-        Solicitacao.humiat_status == "gratuito",
-    ).count()
+    ).scalar() or 0
+    gratuitos = min(total, max(0, gratis_mes - int(usados_gratis)))
+    custo = total - gratuitos
     item.humiat_processado = True
     item.humiat_competencia = competencia
+    item.humiat_gratis_usados = gratuitos
     item.humiat_custo = custo
-    if usados_gratis < gratis_mes:
+    if custo == 0:
         item.humiat_status = "gratuito"
-        return
-    if int(empresa.humiat_saldo or 0) >= custo:
-        _registrar_movimento_humiat(
-            db, empresa, -custo, "consumo_contrato",
-            f"Contrato #{item.id} aceito", solicitacao_id=item.id
-        )
+    elif int(empresa.humiat_saldo or 0) >= custo:
+        _registrar_movimento_humiat(db, empresa, -custo, "consumo_contrato",
+            f"Contrato #{item.id} aceito - {total} equipamento(s), {gratuitos} grátis", solicitacao_id=item.id)
         item.humiat_status = "debitado"
     else:
         item.humiat_status = "pendente_saldo"
@@ -6106,12 +6116,12 @@ def api_humiat_painel_connect(request: Request, slug: str, db: Session = Depends
         raise HTTPException(status_code=404, detail="Empresa não encontrada no Connect")
 
     competencia = agora_utc().strftime("%Y-%m")
-    gratis_limite = max(0, int(empresa.humiat_gratis_mes or 4))
-    aceitos_mes = db.query(Solicitacao).filter(
+    gratis_limite = max(0, int(empresa.humiat_gratis_mes if empresa.humiat_gratis_mes is not None else 4))
+    aceitos_mes = db.query(func.coalesce(func.sum(humiat_gratis_expr()), 0)).filter(
         Solicitacao.empresa_id == empresa.id,
         Solicitacao.humiat_processado == True,
         Solicitacao.humiat_competencia == competencia,
-    ).count()
+    ).scalar() or 0
     gratis_usados = min(int(aceitos_mes or 0), gratis_limite)
     gratis_restantes = max(0, gratis_limite - gratis_usados)
 
@@ -9884,10 +9894,12 @@ def painel_marketing(request: Request, db: Session = Depends(get_db), empresa: E
 
     solicitacoes = (db.query(Solicitacao).options(joinedload(Solicitacao.cliente))
                     .filter(Solicitacao.empresa_id == empresa.id, ~Solicitacao.status.in_(cancelados)).all())
-    origem_contratos = {op: {"contratos": 0, "valor": 0.0} for op in list(COMO_CONHECEU_OPCOES) + ["Não informado"]}
+    mapa_qtd = mapa_equipamentos(db, solicitacoes)
+    origem_contratos = {op: {"contratos": 0, "equipamentos": 0, "valor": 0.0} for op in list(COMO_CONHECEU_OPCOES) + ["Não informado"]}
     for item in solicitacoes:
         origem = item.cliente.como_conheceu if item.cliente and item.cliente.como_conheceu in COMO_CONHECEU_OPCOES else "Não informado"
         origem_contratos[origem]["contratos"] += 1
+        origem_contratos[origem]["equipamentos"] += mapa_qtd.get(item.id, 0)
         origem_contratos[origem]["valor"] += float(item.valor or 0)
 
     origens = []
@@ -9895,11 +9907,12 @@ def painel_marketing(request: Request, db: Session = Depends(get_db), empresa: E
         qtd_cli = origem_clientes.get(nome, 0)
         qtd_con = origem_contratos[nome]["contratos"]
         if qtd_cli or qtd_con:
-            origens.append({"nome": nome, "clientes": qtd_cli, "contratos": qtd_con, "valor": origem_contratos[nome]["valor"]})
+            origens.append({"nome": nome, "clientes": qtd_cli, "contratos": qtd_con, "equipamentos": origem_contratos[nome]["equipamentos"], "valor": origem_contratos[nome]["valor"]})
 
     campanha_itens = [i for i in solicitacoes if bool(i.campanha_resultado) and _normalizar_codigo_cupom(i.cupom_codigo or "") == "KARAOKE10"]
     campanha_resumo = {
         "contratos": len(campanha_itens),
+        "equipamentos": total_equipamentos(campanha_itens, mapa_qtd),
         "valor_vendido": sum(float(i.valor or 0) for i in campanha_itens),
         "desconto": sum(float(i.valor_desconto or 0) for i in campanha_itens),
         "recebido": sum(float(i.valor_pago or 0) for i in campanha_itens),
@@ -9935,6 +9948,7 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
     status_agenda_inativos = {"aguardando_nova_data", "cancelada", "cancelado_cliente", "rejeitada"}
     competencia_humiat = agora_utc().strftime("%Y-%m")
 
+    qtd_equip = expressao_equipamentos()
     with perf_stage("home.resumo_solicitacoes"):
         resumo_solicitacoes = db.query(
             func.sum(case((Solicitacao.status.in_(status_pendentes), 1), else_=0)).label("pendentes"),
@@ -9943,28 +9957,29 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
                 & (Solicitacao.data_evento <= fim_semana)
                 & (~Solicitacao.status.in_(status_agenda_inativos)), 1
             ), else_=0)).label("agenda_periodo"),
+            func.sum(case(((Solicitacao.data_evento >= inicio_semana) & (Solicitacao.data_evento <= fim_semana) & (~Solicitacao.status.in_(status_agenda_inativos)), qtd_equip), else_=0)).label("agenda_equipamentos"),
             func.sum(case((
                 (Solicitacao.humiat_processado == True)
-                & (Solicitacao.humiat_competencia == competencia_humiat), 1
+                & (Solicitacao.humiat_competencia == competencia_humiat), humiat_gratis_expr() + humiat_pago_expr()
             ), else_=0)).label("humiat_aceitos"),
             func.sum(case((
                 (Solicitacao.humiat_processado == True)
                 & (Solicitacao.humiat_competencia == competencia_humiat)
-                & (Solicitacao.humiat_status == "gratuito"), 1
+                , humiat_gratis_expr()
             ), else_=0)).label("humiat_gratis"),
             func.sum(case((
                 (Solicitacao.humiat_processado == True)
                 & (Solicitacao.humiat_competencia == competencia_humiat)
-                & (Solicitacao.humiat_status.in_(["debitado", "pendente_saldo"])), 1
+                , humiat_pago_expr()
             ), else_=0)).label("humiat_cobrados"),
         ).filter(Solicitacao.empresa_id == empresa.id).one()
 
     with perf_stage("home.resumo_operacao"):
         resumo_operacao = db.query(
-            func.sum(case((Agenda.tipo_evento == "entrega", 1), else_=0)).label("entregas"),
-            func.sum(case((Agenda.tipo_evento == "retirada", 1), else_=0)).label("retiradas"),
-            func.sum(case(((Agenda.tipo_evento == "entrega") & (Agenda.data == hoje), 1), else_=0)).label("entregas_hoje"),
-            func.sum(case(((Agenda.tipo_evento == "retirada") & (Agenda.data == hoje), 1), else_=0)).label("retiradas_hoje"),
+            func.sum(case((Agenda.tipo_evento == "entrega", qtd_equip), else_=0)).label("entregas"),
+            func.sum(case((Agenda.tipo_evento == "retirada", qtd_equip), else_=0)).label("retiradas"),
+            func.sum(case(((Agenda.tipo_evento == "entrega") & (Agenda.data == hoje), qtd_equip), else_=0)).label("entregas_hoje"),
+            func.sum(case(((Agenda.tipo_evento == "retirada") & (Agenda.data == hoje), qtd_equip), else_=0)).label("retiradas_hoje"),
         ).join(Solicitacao, Agenda.solicitacao_id == Solicitacao.id).filter(
             Agenda.empresa_id == empresa.id,
             Agenda.data >= inicio_semana,
@@ -10124,7 +10139,7 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
     tarefas_hoje_retiradas = int(resumo_operacao.retiradas_hoje or 0)
 
     aceitos_humiat_mes = int(resumo_solicitacoes.humiat_aceitos or 0)
-    gratis_limite = max(0, int(empresa.humiat_gratis_mes or 4))
+    gratis_limite = max(0, int(empresa.humiat_gratis_mes if empresa.humiat_gratis_mes is not None else 4))
     gratis_usados = int(resumo_solicitacoes.humiat_gratis or 0)
     gratis_restantes = max(0, gratis_limite - gratis_usados)
     contratos_cobrados_mes = int(resumo_solicitacoes.humiat_cobrados or 0)
@@ -10150,6 +10165,7 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
         "total_produtos": int(total_produtos),
         "pendentes": pendentes,
         "agenda_periodo_qtd": agenda_periodo_qtd,
+        "agenda_equipamentos": int(resumo_solicitacoes.agenda_equipamentos or 0),
         "operacao_periodo_qtd": operacao_periodo_qtd,
         "operacao_entregar_qtd": operacao_entregar_qtd,
         "operacao_buscar_qtd": operacao_buscar_qtd,
@@ -10179,10 +10195,10 @@ def painel_humiats_extrato(request: Request, db: Session = Depends(get_db), empr
         Solicitacao.empresa_id == empresa.id,
         Solicitacao.humiat_processado == True,
     ).order_by(Solicitacao.aceite_em.desc(), Solicitacao.id.desc()).limit(500).all()
-    total_humiats_usados = len(contratos_humiat)
+    total_humiats_usados = sum(humiat_gratis_registro(c) + (int(c.humiat_custo or 0) if c.humiat_status in ("debitado", "pendente_saldo") else 0) for c in contratos_humiat)
     total_faturado = sum(float(c.valor or 0) for c in contratos_humiat)
-    comprados_consumidos = sum(1 for c in contratos_humiat if c.humiat_status in ("debitado", "pendente_saldo"))
-    gratis_consumidos = sum(1 for c in contratos_humiat if c.humiat_status == "gratuito")
+    comprados_consumidos = sum(int(c.humiat_custo or 0) for c in contratos_humiat if c.humiat_status in ("debitado", "pendente_saldo"))
+    gratis_consumidos = sum(humiat_gratis_registro(c) for c in contratos_humiat)
     return templates.TemplateResponse("admin/humiat_extrato.html", {
         "request": request, "empresa": empresa, "movimentos": movimentos,
         "contratos_humiat": contratos_humiat,
@@ -10190,6 +10206,7 @@ def painel_humiats_extrato(request: Request, db: Session = Depends(get_db), empr
         "total_faturado": total_faturado,
         "comprados_consumidos": comprados_consumidos,
         "gratis_consumidos": gratis_consumidos,
+        "humiat_gratis_registro": humiat_gratis_registro,
         "usuario_online": request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário",
     })
 
@@ -10244,12 +10261,12 @@ def _salvar_dados_comprador_humiat(db: Session, empresa: Empresa, request: Reque
 
 def _contexto_compra_humiat(request: Request, db: Session, empresa: Empresa, erro_contato: str = "", comprador: dict | None = None):
     competencia = agora_utc().strftime("%Y-%m")
-    aceitos_mes = db.query(Solicitacao).filter(
+    aceitos_mes = db.query(func.coalesce(func.sum(humiat_gratis_expr()), 0)).filter(
         Solicitacao.empresa_id == empresa.id,
         Solicitacao.humiat_processado == True,
         Solicitacao.humiat_competencia == competencia,
-    ).count()
-    gratis_limite = max(0, int(empresa.humiat_gratis_mes or 4))
+    ).scalar() or 0
+    gratis_limite = max(0, int(empresa.humiat_gratis_mes if empresa.humiat_gratis_mes is not None else 4))
     gratis_restantes = max(0, gratis_limite - min(aceitos_mes, gratis_limite))
     pacotes = []
     for quantidade, valor_centavos in HUMIAT_PACOTES.items():
@@ -12189,6 +12206,7 @@ def salvar_itens_estoque(
         quantidade_estoque: list[str] = Form(default=[]),
         nome_recurso: list[str] = Form(default=[]),
         tipo_recurso: list[str] = Form(default=[]),
+        conta_equipamento: list[str] = Form(default=[]),
         db: Session = Depends(get_db),
         empresa: Empresa = Depends(empresa_logada),
 ):
@@ -12211,6 +12229,8 @@ def salvar_itens_estoque(
     if len(quantidade_estoque) != len(ids) or (tipo_recurso and len(tipo_recurso) != len(ids)):
         return RedirectResponse("/painel/recursos?erro=formulario", status_code=303)
 
+    if isinstance(conta_equipamento, list) and conta_equipamento and (len(conta_equipamento) != len(ids) or any(x not in {"auto", "1", "0"} for x in conta_equipamento)):
+        return RedirectResponse("/painel/recursos?erro=formulario", status_code=303)
     nomes = {}
     quantidades = {}
     tipos = {}
@@ -12249,6 +12269,9 @@ def salvar_itens_estoque(
     for rid, qtd in quantidades.items():
         por_id[rid].quantidade_estoque = qtd
         por_id[rid].tipo = tipos[rid]
+    if isinstance(conta_equipamento, list) and conta_equipamento:
+        for rid, valor in zip(ids, conta_equipamento):
+            por_id[rid].conta_como_equipamento = None if valor == "auto" else valor == "1"
     db.flush()
     db.commit()
     return RedirectResponse("/painel/recursos?salvo=1", status_code=303)
@@ -12259,6 +12282,7 @@ def novo_item_estoque(
         nome: str = Form(...),
         quantidade_estoque: int = Form(0),
         tipo: str = Form("acessorio"),
+        conta_equipamento: str = Form("auto"),
         db: Session = Depends(get_db),
         empresa: Empresa = Depends(empresa_logada),
 ):
@@ -12283,6 +12307,7 @@ def novo_item_estoque(
         nome=nome_limpo,
         quantidade_estoque=max(0, int(quantidade_estoque or 0)),
         tipo=tipo,
+        conta_como_equipamento=(conta_equipamento == "1") if conta_equipamento in ("1", "0") else None,
         ativo=True,
     ))
     db.commit()
@@ -12927,7 +12952,19 @@ def preparar_reservas(
     for agenda_item in itens:
         agenda_item.google_calendar_status_view = _google_calendar_status_operacao(empresa, agenda_item)
 
+    mapa_qtd = mapa_equipamentos(db, [a.solicitacao for a in itens])
+    resumo_dias = {}
+    for a in itens:
+        dia = resumo_dias.setdefault(a.data, {"entrega": 0, "retirada": 0, "contratos": set(), "equipamentos": 0})
+        dia[a.tipo_evento or "entrega"] = dia.get(a.tipo_evento or "entrega", 0) + mapa_qtd.get(a.solicitacao_id, 0)
+        if a.solicitacao_id not in dia["contratos"]:
+            dia["equipamentos"] += mapa_qtd.get(a.solicitacao_id, 0)
+        dia["contratos"].add(a.solicitacao_id)
     return templates.TemplateResponse("admin/preparar.html", {
+        "mapa_equipamentos": mapa_qtd, "resumo_dias": resumo_dias,
+        "total_equipamentos": sum(mapa_qtd.values()), "total_contratos": len(mapa_qtd),
+        "equipamentos_entregar": sum(d["entrega"] for d in resumo_dias.values()),
+        "equipamentos_retirar": sum(d["retirada"] for d in resumo_dias.values()),
         "request": request,
         "empresa": empresa,
         "itens": itens,
@@ -13366,7 +13403,10 @@ def solicitacoes(
         Solicitacao.id.asc(),
     ).all()
     _anexar_responsaveis_exibicao(itens)
+    mapa_qtd = mapa_equipamentos(db, itens)
     return templates.TemplateResponse("admin/solicitacoes.html", {
+        "mapa_equipamentos": mapa_qtd, "total_equipamentos": total_equipamentos(itens, mapa_qtd),
+        "resumo_dias": _resumo_diario_equipamentos(itens, mapa_qtd, inicio, fim),
         "request": request, "empresa": empresa, "itens": itens, "busca": busca_limpa,
         "data_inicial": inicio.isoformat() if inicio else "",
         "data_final": fim.isoformat() if fim else "",
@@ -15046,6 +15086,7 @@ def excluir_aceite_manual_solicitacao(
         item.humiat_competencia = None
         item.humiat_custo = 0
         item.humiat_status = None
+        item.humiat_gratis_usados = None
 
     agora = agora_utc()
     item.status = status_anterior
@@ -16641,7 +16682,7 @@ def garantir_historico_evolucao_karaoke_rj(db: Session, empresa: Empresa) -> Non
 
 def _dados_evolucao_financeira(db: Session, empresa_id: int, anos: list[int]) -> dict[int, dict[int, dict]]:
     dados: dict[int, dict[int, dict]] = {
-        ano: {mes: {"quantidade": 0, "valor": 0.0, "origem": "sem_dados"} for mes in range(1, 13)}
+        ano: {mes: {"quantidade": 0, "contratos": None, "valor": 0.0, "origem": "sem_dados"} for mes in range(1, 13)}
         for ano in anos
     }
 
@@ -16653,6 +16694,7 @@ def _dados_evolucao_financeira(db: Session, empresa_id: int, anos: list[int]) ->
         if item.ano in dados and 1 <= int(item.mes or 0) <= 12:
             dados[item.ano][item.mes] = {
                 "quantidade": int(item.quantidade_contratos or 0),
+                "contratos": None,
                 "valor": float(item.valor_total or 0),
                 "origem": "historico",
             }
@@ -16664,7 +16706,8 @@ def _dados_evolucao_financeira(db: Session, empresa_id: int, anos: list[int]) ->
         linhas_sistema = db.query(
             func.extract("year", Solicitacao.data_evento).label("ano"),
             func.extract("month", Solicitacao.data_evento).label("mes"),
-            func.count(Solicitacao.id).label("quantidade"),
+            func.coalesce(func.sum(expressao_equipamentos()), 0).label("quantidade"),
+            func.count(Solicitacao.id).label("contratos"),
             func.coalesce(func.sum(Solicitacao.valor), 0).label("valor"),
         ).filter(
             Solicitacao.empresa_id == empresa_id,
@@ -16676,16 +16719,17 @@ def _dados_evolucao_financeira(db: Session, empresa_id: int, anos: list[int]) ->
             func.extract("year", Solicitacao.data_evento),
             func.extract("month", Solicitacao.data_evento),
         ).all()
-        agregados = {(int(a), int(m)): (int(q or 0), float(v or 0)) for a, m, q, v in linhas_sistema}
+        agregados = {(int(a), int(m)): (int(q or 0), int(c or 0), float(v or 0)) for a, m, q, c, v in linhas_sistema}
 
         for ano in anos:
             for mes in range(1, 13):
                 competencia = date(ano, mes, 1)
                 if competencia < inicio_sistema:
                     continue
-                quantidade, valor = agregados.get((ano, mes), (0, 0.0))
+                quantidade, contratos, valor = agregados.get((ano, mes), (0, 0, 0.0))
                 dados[ano][mes] = {
                     "quantidade": quantidade,
+                    "contratos": contratos,
                     "valor": valor,
                     "origem": "sistema",
                 }
@@ -17439,6 +17483,7 @@ def financeiro(
     contratos_cards = [c for c in contratos_mes if c.status in STATUS_CONTRATO_APROVADO]
     contratos_cards_proprios = [c for c in contratos_cards if not c.empresa_transferida_id]
     contratos_cards_transferidos = [c for c in contratos_cards if c.empresa_transferida_id]
+    mapa_cards = mapa_equipamentos(db, contratos_cards)
     quantidade_contratos_cards = len(contratos_cards)
     quantidade_contratos_cards_proprios = len(contratos_cards_proprios)
     quantidade_contratos_cards_transferidos = len(contratos_cards_transferidos)
@@ -17523,13 +17568,15 @@ def financeiro(
         )
         contratos_proprios_periodo = [c for c in contratos_periodo if not c.empresa_transferida_id]
         contratos_transferidos_periodo = [c for c in contratos_periodo if c.empresa_transferida_id]
+        mapa_periodo = mapa_equipamentos(db, contratos_periodo)
         relatorio_semanal.append({
             "numero": indice,
             "inicio": periodo["inicio"],
             "fim": periodo["fim"],
-            "quantidade": len(contratos_periodo),
-            "quantidade_proprios": len(contratos_proprios_periodo),
-            "quantidade_transferidos": len(contratos_transferidos_periodo),
+            "quantidade": total_equipamentos(contratos_periodo, mapa_periodo),
+            "contratos": len(contratos_periodo),
+            "quantidade_proprios": total_equipamentos(contratos_proprios_periodo, mapa_periodo),
+            "quantidade_transferidos": total_equipamentos(contratos_transferidos_periodo, mapa_periodo),
             "valor_total": valor_total_periodo,
             "valor_total_proprios": sum(float(c.valor or 0) for c in contratos_proprios_periodo),
             "valor_total_transferidos": sum(float(c.valor or 0) for c in contratos_transferidos_periodo),
@@ -17540,6 +17587,7 @@ def financeiro(
 
     relatorio_total = {
         "quantidade": sum(item["quantidade"] for item in relatorio_semanal),
+        "contratos": sum(item["contratos"] for item in relatorio_semanal),
         "valor_total": sum(item["valor_total"] for item in relatorio_semanal),
         "valor_recebido": sum(item["valor_recebido"] for item in relatorio_semanal),
         "valor_receber": sum(item["valor_receber"] for item in relatorio_semanal),
@@ -17897,6 +17945,8 @@ def financeiro(
         "receber": receber, "pagar": pagar, "pagamentos_sistema": pagamentos_sistema,
         "contratos_receber": contratos_receber, "total_contratos_receber": total_contratos_receber,
         "quantidade_contratos_cards": quantidade_contratos_cards,
+        "equipamentos_cards": total_equipamentos(contratos_cards, mapa_cards),
+        "equipamentos_semana": total_equipamentos(contratos_semana, mapa_cards),
         "quantidade_contratos_cards_proprios": quantidade_contratos_cards_proprios,
         "quantidade_contratos_cards_transferidos": quantidade_contratos_cards_transferidos,
         "valor_total_contratos_cards": valor_total_contratos_cards,
@@ -18365,13 +18415,15 @@ def _relatorio_financeiro_mensal(db: Session, empresa_id: int, mes_ref: str):
         valor_total = sum(float(c.valor or 0) for c in contratos)
         recebido = sum(min(float(c.valor_pago or 0), float(c.valor or 0)) for c in contratos)
         receber = sum(max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos)
+        mapa_periodo = mapa_equipamentos(db, contratos)
         semanas.append({
             "numero": numero,
             "inicio": cursor,
             "fim": fim_semana,
-            "quantidade": len(contratos),
-            "quantidade_proprios": len(contratos_proprios),
-            "quantidade_transferidos": len(contratos_transferidos),
+            "quantidade": total_equipamentos(contratos, mapa_periodo),
+            "contratos": len(contratos),
+            "quantidade_proprios": total_equipamentos(contratos_proprios, mapa_periodo),
+            "quantidade_transferidos": total_equipamentos(contratos_transferidos, mapa_periodo),
             "valor_total": valor_total,
             "valor_total_proprios": sum(float(c.valor or 0) for c in contratos_proprios),
             "valor_total_transferidos": sum(float(c.valor or 0) for c in contratos_transferidos),
@@ -18384,6 +18436,7 @@ def _relatorio_financeiro_mensal(db: Session, empresa_id: int, mes_ref: str):
 
     total = {
         "quantidade": sum(s["quantidade"] for s in semanas),
+        "contratos": sum(s["contratos"] for s in semanas),
         "valor_total": sum(s["valor_total"] for s in semanas),
         "valor_recebido": sum(s["valor_recebido"] for s in semanas),
         "valor_receber": sum(s["valor_receber"] for s in semanas),
@@ -18401,12 +18454,12 @@ def _xlsx_relatorio_financeiro(inicio_mes, semanas, total, posicao=None):
     linhas = [
         ["Relatório financeiro mensal", "", "", "", "", "", "", "", "", "", ""],
         [inicio_mes.strftime("%m/%Y"), "", "", "", "", "", "", "", "", "", ""],
-        ["Semana", "Período", "Qtd. total", "Qtd. próprios", "Qtd. transferidos", "Valor total", "Valor próprios", "Valor transferidos", "Repasse a pagar", "Recebido", "A receber"],
+        ["Semana", "Período", "Equipamentos", "Equip. próprios", "Equip. transferidos", "Valor total", "Valor próprios", "Valor transferidos", "Repasse a pagar", "Recebido", "A receber"],
     ]
     for item in semanas:
         linhas.append([
             f"Semana {item['numero']}",
-            f"{item['inicio'].strftime('%d/%m/%Y')} a {item['fim'].strftime('%d/%m/%Y')}",
+            f"{item['inicio'].strftime('%d/%m/%Y')} a {item['fim'].strftime('%d/%m/%Y')} ({item.get('contratos', 0)} contratos)",
             item["quantidade"],
             item["quantidade_proprios"],
             item["quantidade_transferidos"],
@@ -18418,7 +18471,7 @@ def _xlsx_relatorio_financeiro(inicio_mes, semanas, total, posicao=None):
             item["valor_receber"],
         ])
     linhas.append([
-        "TOTAL DO MÊS", "",
+        "TOTAL DO MÊS", f"{total.get('contratos', 0)} contratos",
         total["quantidade"], total["quantidade_proprios"], total["quantidade_transferidos"],
         total["valor_total"], total["valor_total_proprios"], total["valor_total_transferidos"],
         total["valor_repasse"], total["valor_recebido"], total["valor_receber"],
@@ -18574,11 +18627,11 @@ def financeiro_relatorio_pdf(
     ]))
     elementos.extend([tabela_posicao, Spacer(1, 14)])
 
-    dados = [["Semana", "Período", "Qtd.", "Próprios", "Transf.", "Valor total", "Valor próprios", "Valor transf.", "Repasse", "Recebido", "A receber"]]
+    dados = [["Semana", "Período", "Equip.", "Próprios", "Transf.", "Valor total", "Valor próprios", "Valor transf.", "Repasse", "Recebido", "A receber"]]
     for item in semanas:
         dados.append([
             f"Semana {item['numero']}",
-            f"{item['inicio'].strftime('%d/%m/%Y')} a {item['fim'].strftime('%d/%m/%Y')}",
+            f"{item['inicio'].strftime('%d/%m/%Y')} a {item['fim'].strftime('%d/%m/%Y')}\n{item.get('contratos', 0)} contratos",
             str(item["quantidade"]),
             str(item["quantidade_proprios"]),
             str(item["quantidade_transferidos"]),
@@ -18590,7 +18643,7 @@ def financeiro_relatorio_pdf(
             moeda(item["valor_receber"]),
         ])
     dados.append([
-        "TOTAL DO MÊS", "", str(total["quantidade"]), str(total["quantidade_proprios"]),
+        "TOTAL DO MÊS", f"{total.get('contratos', 0)} contratos", str(total["quantidade"]), str(total["quantidade_proprios"]),
         str(total["quantidade_transferidos"]), moeda(total["valor_total"]), moeda(total["valor_total_proprios"]),
         moeda(total["valor_total_transferidos"]), moeda(total["valor_repasse"]), moeda(total["valor_recebido"]),
         moeda(total["valor_receber"])
@@ -20416,6 +20469,21 @@ def _dias_locacao_agenda(item, inicio, fim):
         dia += timedelta(days=1)
 
 
+def _resumo_diario_equipamentos(itens, mapa, inicio, fim):
+    resumo = {}
+    for item in itens:
+        if not item.data_evento:
+            continue
+        dias = [d for d, _, _ in _dias_locacao_agenda(item, inicio or item.data_evento, fim or item.retirada_data or item.data_evento)]
+        if not dias and (not inicio or item.data_evento >= inicio) and (not fim or item.data_evento <= fim):
+            dias = [item.data_evento]
+        for d in dias:
+            info = resumo.setdefault(d, {"equipamentos": 0, "contratos": 0})
+            info["contratos"] += 1
+            info["equipamentos"] += mapa.get(item.id, 0)
+    return dict(sorted(resumo.items()))
+
+
 def _agenda_desde(inicio):
     return or_(Solicitacao.data_evento >= inicio, and_(
         Solicitacao.retirada_obrigatoria.is_(True), Solicitacao.retirada_data > inicio,
@@ -20434,20 +20502,25 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
     ).all()
     status_cancelados = {"cancelada", "cancelado_cliente", "rejeitada", "aguardando_nova_data", "vitrine_pre_reserva"}
     status_pendentes = {"reserva", "pre_reserva", "contrato_enviado", "aguardando_aceite", "aceite_pagamento_pendente"}
+    mapa_qtd = mapa_equipamentos(db, solicitacoes)
     for item in solicitacoes:
         if not item.data_evento:
             continue
+        qtd = mapa_qtd.get(item.id, 0)
         chave = item.data_evento.isoformat()
         dia = resumo.setdefault(chave, {"contratos": 0, "contratos_pendentes": 0, "operacoes": 0, "entregas_pendentes": 0, "retiradas_pendentes": 0})
         if (item.status or "") not in status_cancelados:
             if inicio_mes <= item.data_evento <= fim_mes:
-                total_alugueis_mes += 1
+                total_alugueis_mes += qtd
+                dia["contratos_inicio"] = dia.get("contratos_inicio", 0) + 1
             dia["contratos"] += 1
+            dia["equipamentos"] = dia.get("equipamentos", 0) + qtd
             for data_uso, numero, total in _dias_locacao_agenda(item, inicio_mes, fim_mes):
                 uso = resumo.setdefault(data_uso.isoformat(), {"contratos": 0, "contratos_pendentes": 0,
                     "operacoes": 0, "entregas_pendentes": 0, "retiradas_pendentes": 0})
                 if numero > 1:
                     uso["contratos"] += 1
+                    uso["equipamentos"] = uso.get("equipamentos", 0) + qtd
                 rotulo = f"Dia {numero}/{total}"
                 if rotulo not in uso.setdefault("periodos", []):
                     uso["periodos"].append(rotulo)
@@ -20465,17 +20538,26 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
         Agenda.data <= fim_mes,
         Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
     ).all()
+    mapa_op = mapa_equipamentos(db, [op.solicitacao for op in agendas])
+    vistos_op = set()
     for op in agendas:
+        qtd = mapa_op.get(op.solicitacao_id, 0)
         if not op.data:
             continue
         chave = op.data.isoformat()
         dia = resumo.setdefault(chave, {"contratos": 0, "contratos_pendentes": 0, "operacoes": 0, "entregas_pendentes": 0, "retiradas_pendentes": 0})
         dia["operacoes"] += 1
+        if (chave, op.solicitacao_id) not in vistos_op:
+            vistos_op.add((chave, op.solicitacao_id))
+            dia["equipamentos_operacao"] = dia.get("equipamentos_operacao", 0) + qtd
+            dia["contratos_operacao"] = dia.get("contratos_operacao", 0) + 1
         if (op.status_operacional or "pendente") != "concluido":
             if (op.tipo_evento or "entrega") == "retirada":
                 dia["retiradas_pendentes"] += 1
+                dia["retiradas_pendentes_equipamentos"] = dia.get("retiradas_pendentes_equipamentos", 0) + qtd
             else:
                 dia["entregas_pendentes"] += 1
+                dia["entregas_pendentes_equipamentos"] = dia.get("entregas_pendentes_equipamentos", 0) + qtd
     return resumo, total_alugueis_mes
 
 
@@ -20640,6 +20722,7 @@ def relatorio_estoque_operacao(
             if rid not in ids_recursos and qtd:
                 avisos.append({"contrato": sid, "mensagem": f"Recurso #{rid} não encontrado no cadastro (consumo {qtd})."})
 
+    mapa_qtd = mapa_equipamentos(db, contratos_por_id.values())
     contratos = []
     for sid in sorted(ids_considerados):
         info = por_contrato.get(sid)
@@ -20650,6 +20733,7 @@ def relatorio_estoque_operacao(
             "id": sid,
             "cliente": contrato.cliente.nome if getattr(contrato, "cliente", None) else f"Contrato #{sid}",
             "na_rua": sid in ids_rua, "saida_dia": sid in ids_saidas, "a_preparar": sid in ids_preparar,
+            "equipamentos": mapa_qtd.get(sid, 0),
         })
 
     return templates.TemplateResponse("admin/operacao_consumo_estoque.html", {
@@ -20795,6 +20879,7 @@ def agenda_consumo_estoque(
         "request": request, "empresa": empresa, "data_consulta": dia,
         "recursos": recursos, "produtos": produtos,
         "contratos": detalhes_reservas, "controle_estoque": controla_recursos,
+        "total_equipamentos": total_equipamentos(reservas, mapa_equipamentos(db, reservas)),
     })
 
 
@@ -20846,7 +20931,7 @@ def agenda(
             "referencia": referencia, "fim_mes": fim_mes, "celulas": celulas,
             "mes_titulo": f"{nomes_meses[referencia.month-1]} {referencia.year}",
             "mes_anterior": anterior.strftime("%Y-%m"), "mes_proximo": proximo.strftime("%Y-%m"),
-            "resumo_mes": resumo_mes, "total_alugueis_mes": total_alugueis_mes, "pode_operacao": pode_operacao, "bloqueios_mes": bloqueios_mes,
+            "resumo_mes": resumo_mes, "total_alugueis_mes": total_alugueis_mes, "total_contratos_mes": sum(d.get("contratos_inicio", 0) for d in resumo_mes.values()), "pode_operacao": pode_operacao, "bloqueios_mes": bloqueios_mes,
             "google_disponivel": bool(
                 getattr(empresa, "google_calendar_ativo", False)
                 and _google_calendar_conectado(empresa)
@@ -20964,7 +21049,10 @@ def agenda(
         BloqueioData.empresa_id == empresa.id, BloqueioData.ativo == True,
         BloqueioData.data_inicio <= fim_bloq, BloqueioData.data_fim >= inicio_bloq,
     ).order_by(BloqueioData.data_inicio.asc()).all()
+    mapa_qtd = mapa_equipamentos(db, itens)
     return templates.TemplateResponse("admin/agenda.html", {
+        "mapa_equipamentos": mapa_qtd, "total_equipamentos": total_equipamentos(itens, mapa_qtd),
+        "resumo_dias": _resumo_diario_equipamentos(itens, mapa_qtd, inicio_bloq, fim_bloq),
         "request": request,
         "itens": itens,
         "total_itens": len(itens),
@@ -26619,7 +26707,11 @@ def nova_inteligencia(request: Request, data: str = "", equipe_id: int = 0, db: 
         RotaInteligente.equipe_id == (equipe_id or None),
     ).order_by(RotaInteligente.id.desc()).first()
     localizacoes_pendentes = _solicitacoes_sem_coordenadas(candidatos)
+    ids_candidatos = {c["solicitacao_id"] for c in candidatos}
+    sols_candidatos = db.query(Solicitacao).filter(Solicitacao.empresa_id == empresa.id, Solicitacao.id.in_(ids_candidatos)).all() if ids_candidatos else []
+    mapa_qtd = mapa_equipamentos(db, sols_candidatos)
     return templates.TemplateResponse("admin/inteligencia_nova.html", {
+        "mapa_equipamentos": mapa_qtd, "total_equipamentos": sum(mapa_qtd.values()),
         "request": request, "empresa": empresa, "config": cfg, "equipes": equipes,
         "veiculos": veiculos, "data_filtro": data_filtro, "equipe_id": equipe_id,
         "candidatos": candidatos, "existente": existente,

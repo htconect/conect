@@ -4,7 +4,7 @@
 <section class="cabecalho-mobile cabecalho-com-acao">
     <a class="voltar" href="/painel">← Início</a>
     <div class="titulo-com-icone">
-        <h1>Operação ({{ total_itens or itens|length }})</h1>
+        <h1>Operação · {{ total_equipamentos }} equipamentos</h1><small>{{ total_contratos }} contratos · {{ equipamentos_entregar }} equip. em entregas · {{ equipamentos_retirar }} equip. em retiradas</small>
     </div>
 </section>
 
@@ -29,6 +29,7 @@
                       onchange="this.form.submit()"> <i class="bi bi-check-circle"></i> Encerrado</label>
     </div>
 </form>
+{% if resumo_dias %}<div class="texto-discreto" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0">{% for dia,r in resumo_dias|dictsort %}<span><b>{{ dia.strftime('%d/%m') }}: {{ r.equipamentos }} equip.</b> · {{ r.contratos|length }} contrato(s) · {{ r.entrega }} entrega / {{ r.retirada }} retirada</span>{% endfor %}</div>{% endif %}
 
 {% if request.query_params.get('google_erro') %}<div class="alerta-operacao-pagamento">{{ request.query_params.get('google_erro') }}</div>{% endif %}
 {% if request.query_params.get('google_ok') is not none %}
@@ -83,6 +84,7 @@
             <div class="bolinha-operacao bolinha-pausa" aria-label="pausa"></div>
             <div class="operacao-data-card"><small>{{ p.hora_inicio.strftime('%H:%M') if p.hora_inicio else '--' }}</small><strong>{{ p.data.strftime('%d/%m') if p.data else '-' }}</strong></div>
             <div class="info-agenda operacao-info-card">
+                <small><b>{{ mapa_equipamentos.get(a.solicitacao_id, 0) }} equipamento(s)</b></small>
                 <b>Parada na loja</b>
                 <small>{{ endereco_loja_operacao or 'Endereço da loja não configurado' }}</small>
                 <small class="tempo-equipe-resumo" data-equipe-tempo hidden></small>
@@ -167,6 +169,7 @@
                 <strong>{{ data_agenda }}</strong>
             </div>
             <div class="info-agenda operacao-info-card">
+                <small><b>{{ mapa_equipamentos.get(a.solicitacao_id, 0) }} equipamento(s)</b></small>
                 {% if itens_contrato %}
                 <div class="itens-operacao-card">
                     {% for ri in itens_contrato %}

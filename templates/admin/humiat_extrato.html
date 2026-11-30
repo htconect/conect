@@ -21,7 +21,8 @@
       <small>{{ c.aceite_em.strftime('%d/%m/%Y %H:%M') if c.aceite_em else '-' }}{% if c.data_evento %} · evento {{ c.data_evento.strftime('%d/%m/%Y') }}{% endif %} · {{ 'H grátis' if c.humiat_status == 'gratuito' else ('aguardando saldo' if c.humiat_status == 'pendente_saldo' else 'H comprado') }}</small>
     </div>
     <div class="humiat-extrato-value {{ 'gratis' if c.humiat_status == 'gratuito' else 'saida' }}">
-      <strong>-1 H</strong>
+      <strong>-{{ humiat_gratis_registro(c) + (c.humiat_custo or 0 if c.humiat_status in ['debitado', 'pendente_saldo'] else 0) }} H</strong>
+      <small>{{ humiat_gratis_registro(c) }} grátis{% if c.humiat_status in ['debitado', 'pendente_saldo'] %} · {{ c.humiat_custo or 0 }} {{ 'pendentes' if c.humiat_status == 'pendente_saldo' else 'comprados' }}{% endif %}</small>
       <small>Contrato R$ {{ (c.valor or 0)|moeda_br }}</small>
     </div>
   </article>

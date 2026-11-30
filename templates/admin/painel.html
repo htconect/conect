@@ -9,8 +9,8 @@
       <h2 id="tituloTarefasHoje">Tarefas de hoje</h2>
     </div>
     <div class="tarefas-hoje-resumo">
-      <div><strong>{{ tarefas_hoje_entregas }}</strong><span>entrega{% if tarefas_hoje_entregas != 1 %}s{% endif %}</span></div>
-      <div><strong>{{ tarefas_hoje_retiradas }}</strong><span>retirada{% if tarefas_hoje_retiradas != 1 %}s{% endif %}</span></div>
+      <div><strong>{{ tarefas_hoje_entregas }}</strong><span>equip. a entregar</span></div>
+      <div><strong>{{ tarefas_hoje_retiradas }}</strong><span>equip. a retirar</span></div>
     </div>
     <div class="tarefas-hoje-mais">
       <b>Mais informações</b>
@@ -40,7 +40,7 @@ document.addEventListener('DOMContentLoaded', function(){
             <div>
                 <span class="humiat-wallet-kicker">HUMIAT</span>
                 <h2>Carteira Humiat</h2>
-                <p>Créditos disponíveis para contratos aceitos.</p>
+                <p>Créditos disponíveis para equipamentos alugados.</p>
             </div>
         </div>
         <div class="humiat-wallet-actions">
@@ -62,7 +62,7 @@ document.addEventListener('DOMContentLoaded', function(){
             <small>Saldo disponível na carteira</small>
         </div>
         <div class="humiat-wallet-metric">
-            <span>Contratos cobrados</span>
+            <span>Equipamentos cobrados</span>
             <strong>{{ humiat_contratos_cobrados_mes }}</strong>
             <small>No mês atual</small>
         </div>
@@ -75,7 +75,7 @@ document.addEventListener('DOMContentLoaded', function(){
 
     <p class="humiat-wallet-foot">
         <i class="bi bi-info-circle" aria-hidden="true"></i>
-        <span><b>{{ humiat_gratis_limite }} Humiats grátis por mês.</b> Cada contrato aceito consome 1 Humiat; depois dos gratuitos, o consumo passa para os Humiats comprados.</span>
+        <span><b>{{ humiat_gratis_limite }} Humiats grátis por mês.</b> Cada equipamento de um novo contrato aceito consome 1 Humiat; depois dos gratuitos, o consumo passa para os Humiats comprados.</span>
     </p>
 </section>
 <div class="atalhos-home">
@@ -83,14 +83,14 @@ document.addEventListener('DOMContentLoaded', function(){
         <span><i class="bi bi-file-earmark-text"></i></span>
         <div>
             <b>Contratos</b>
-            <small>{{ inicio_semana.strftime('%d/%m') }} até {{ fim_semana.strftime('%d/%m') }} · {{ agenda_periodo_qtd }} evento(s)</small>
+            <small>{{ inicio_semana.strftime('%d/%m') }} até {{ fim_semana.strftime('%d/%m') }} · <b>{{ agenda_equipamentos }} equipamentos</b> · {{ agenda_periodo_qtd }} contratos</small>
         </div>
     </a>
     <a class="cartao-acao" href="/painel/reservas">
         <span><i class="bi bi-truck"></i></span>
         <div>
             <b>Operação</b>
-            <small>{{ inicio_semana.strftime('%d/%m') }} até {{ fim_semana.strftime('%d/%m') }} · {{ operacao_entregar_qtd }} entregar · {{ operacao_buscar_qtd }} buscar</small>
+            <small>{{ inicio_semana.strftime('%d/%m') }} até {{ fim_semana.strftime('%d/%m') }} · {{ operacao_entregar_qtd }} equip. a entregar · {{ operacao_buscar_qtd }} equip. a buscar</small>
         </div>
     </a>
     <a class="cartao-acao" href="/painel/disponibilidade">

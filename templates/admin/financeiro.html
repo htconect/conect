@@ -884,7 +884,7 @@
     <div class="contrato-card contrato-mensal-unico" aria-label="Acumulado dos contratos no mês">
       <span class="contrato-icone"><i class="bi bi-calendar2-month" aria-hidden="true"></i></span>
       <div class="mensal-metricas">
-        <div class="mensal-metrica"><small>Contratos no mês</small><b>{{ quantidade_contratos_cards }}</b></div>
+        <div class="mensal-metrica"><small>Equipamentos no mês</small><b>{{ equipamentos_cards }}</b><small>{{ quantidade_contratos_cards }} contratos</small></div>
         <div class="mensal-metrica"><small>Valor dos contratos</small><b>R$ {{ valor_total_contratos_cards|moeda_br }}</b></div>
         <div class="mensal-metrica"><small>A receber</small><b>R$ {{ total_contratos_receber_cards|moeda_br }}</b></div>
         <div class="mensal-metrica"><small>Repasse a pagar</small><b>R$ {{ total_repasse_cards|moeda_br }}</b></div>
@@ -911,7 +911,7 @@
     <div class="financeiro-rodape-cards">
       <div class="contrato-card contrato-quantidade">
         <span class="contrato-icone"><i class="bi bi-hash" aria-hidden="true"></i></span>
-        <div><small>Contratos na semana</small><b>{{ quantidade_contratos_semana }}</b><em>{{ quantidade_contratos_semana_proprios }} próprios · {{ quantidade_contratos_semana_transferidos }} transferidos</em></div>
+        <div><small>Equipamentos na semana</small><b>{{ equipamentos_semana }}</b><small>{{ quantidade_contratos_semana }} contratos</small><em>{{ quantidade_contratos_semana_proprios }} próprios · {{ quantidade_contratos_semana_transferidos }} transferidos</em></div>
         <a href="/painel/agenda?data_inicial={{ semana_cards_inicio.isoformat() }}&data_final={{ semana_cards_fim.isoformat() }}&ativos=1" class="btn-ver-agenda-icone" title="Ver agenda" aria-label="Ver agenda"><i class="bi bi-eye" aria-hidden="true"></i></a>
       </div>
       <div class="contrato-card contrato-total">

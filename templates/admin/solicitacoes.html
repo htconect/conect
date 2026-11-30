@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block conteudo %}
 <p><a class="voltar" href="/painel">← Voltar ao painel</a></p>
-<h1>Contratos e reservas</h1>
+<h1>{{ total_equipamentos }} equipamentos</h1><p class="texto-discreto">{{ itens|length }} contratos e reservas nos filtros selecionados</p>
 
 <form method="get" class="filtro-periodo filtro-periodo-contratos" style="margin-bottom:14px">
   <label class="contratos-busca">
@@ -27,6 +27,7 @@
   </div>
 </form>
 
+{% if resumo_dias %}<div class="texto-discreto" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0" aria-label="Resumo diário">{% for dia,r in resumo_dias.items() %}<span><b>{{ dia.strftime('%d/%m') }}: {{ r.equipamentos }} equip.</b> · {{ r.contratos }} contrato(s)</span>{% endfor %}</div>{% endif %}
 <div class="lista-agenda agenda-compacta">
 {% for s in itens %}
   {% set item_nome = s.produto.nome if s.produto else "A definir" %}
@@ -43,7 +44,7 @@
       <b>{{ s.hora_inicio.strftime('%H:%M') if s.hora_inicio else '-' }} · {{ s.cliente.nome if s.cliente else 'Cliente' }}</b>
       <small>
         {% if s.itens %}{% for ri in s.itens %}{% if not loop.first %} + {% endif %}{% if (ri.quantidade or 1) > 1 %}{{ ri.quantidade }}x {% endif %}{{ ri.nome }}{% endfor %}{% else %}{{ item_nome }}{% endif %}
-        · {{ s.bairro or '-' }}
+        · {{ mapa_equipamentos.get(s.id, 0) }} equip. · {{ s.bairro or '-' }}
       </small>
       {% if eh_credito %}<small class="financeiro-mini">Situação: Em crédito</small>{% elif eh_cancelado %}<small class="financeiro-mini">Situação: Cancelado</small>{% endif %}
       {% if s.responsavel_contrato_exibicao %}<small class="responsavel-card-mini">Resp.: {{ s.responsavel_contrato_exibicao }}</small>{% endif %}

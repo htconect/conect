@@ -25,7 +25,7 @@
   </div>
   {% endif %}
   <div class="box">
-    <h2 style="font-size:1.08rem">Contratos ativos considerados ({{ contratos|length }})</h2>
+    <h2 style="font-size:1.08rem">{{ total_equipamentos }} equipamentos · {{ contratos|length }} contratos ativos</h2>
     {% for c in contratos %}<div style="padding:10px 0;border-bottom:1px solid #e5e7eb"><a href="/painel/solicitacao/{{ c.id }}"><b>#{{ c.id }} · {{ c.cliente }}</b></a> · {{ c.status }}<small style="display:block">{{ c.produtos }}</small></div>{% else %}<p>Nenhum contrato ativo consome estoque nesta data. Se um item aparece indisponível, confira a quantidade cadastrada e os recursos vinculados acima.</p>{% endfor %}
   </div>
 </div>

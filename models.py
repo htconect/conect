@@ -546,6 +546,7 @@ class ItemProdutoServicoEstoque(Base):
     nome = Column(String(140), nullable=False)
     quantidade_estoque = Column(Integer, nullable=False, default=0)
     tipo = Column(String(20), nullable=False, default="acessorio")  # principal ou acessorio
+    conta_como_equipamento = Column(Boolean, nullable=True)  # None: classificação automática JBL
     ativo = Column(Boolean, nullable=False, default=True)
     criado_em = Column(DateTime, server_default=func.now())
 
@@ -743,6 +744,7 @@ class Solicitacao(Base):
     humiat_processado = Column(Boolean, nullable=False, default=False)
     humiat_competencia = Column(String(7), nullable=True)  # AAAA-MM do aceite
     humiat_custo = Column(Integer, nullable=False, default=0)
+    humiat_gratis_usados = Column(Integer, nullable=True)  # NULL legado; -1 aceite anterior sem cobrança
     humiat_status = Column(String(30), nullable=True)  # gratuito, debitado, pendente_saldo
     # Coordenadas internas usadas somente pela Inteligência Logística.
     latitude = Column(Float, nullable=True)
