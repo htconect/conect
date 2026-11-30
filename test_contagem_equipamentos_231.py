@@ -32,7 +32,7 @@ def test_dez_contratos_quinze_equipamentos_e_valor():
     engine=create_engine('sqlite:///:memory:');Base.metadata.create_all(engine)
     with Session(engine,autoflush=False) as db:
         e,cl,p,c,j=preparar(db)
-        itens=[pedido(db,e,cl,p) for _ in range(7)] + [pedido(db,e,cl,c), pedido(db,e,cl,c), pedido(db,e,cl,p,2)]
+        itens=[pedido(db,e,cl,p) for _ in range(7)] + [pedido(db,e,cl,c,3), pedido(db,e,cl,c,2), pedido(db,e,cl,p,3)]
         mapa=mapa_equipamentos(db,itens)
         assert len(mapa)==10 and sum(mapa.values())==15
         assert db.query(func.sum(expressao_equipamentos()),func.sum(Solicitacao.valor)).filter(Solicitacao.empresa_id==e.id).one()==(15,1000)
@@ -51,9 +51,9 @@ def test_combo_legado_quantidade_opcional_e_multidia():
         a=pedido(db,e,cl,c,2,retirada_obrigatoria=True,retirada_data=date(2026,12,2))
         b=pedido(db,e,cl,c,legado=True)
         db.add(SolicitacaoOpcional(empresa_id=e.id,solicitacao_id=b.id,item_estoque_id=j.id,nome='JBL adicional',quantidade=1));db.flush()
-        assert mapa_equipamentos(db,[a,b])=={a.id:6,b.id:4}
-        resumo=app._resumo_diario_equipamentos([a],{a.id:6},date(2026,11,30),date(2026,12,2))
-        assert list(resumo)==[date(2026,11,30),date(2026,12,1)] and resumo[date(2026,12,1)]['equipamentos']==6
+        assert mapa_equipamentos(db,[a,b])=={a.id:2,b.id:1}
+        resumo=app._resumo_diario_equipamentos([a],{a.id:2},date(2026,11,30),date(2026,12,2))
+        assert list(resumo)==[date(2026,11,30),date(2026,12,1)] and resumo[date(2026,12,1)]['equipamentos']==2
         j.conta_como_equipamento=False;db.flush()
         assert mapa_equipamentos(db,[a,b])=={a.id:2,b.id:1}
     engine.dispose()
@@ -66,7 +66,7 @@ def test_humiat_novo_aceite_fracao_gratis_sem_retroativo(monkeypatch):
         e,cl,p,c,j=preparar(db)
         antigo=pedido(db,e,cl,c,humiat_processado=True,humiat_competencia='2026-11',humiat_status='gratuito',humiat_custo=1)
         isento=pedido(db,e,cl,c,humiat_gratis_usados=-1)
-        novo=pedido(db,e,cl,c,2)
+        novo=pedido(db,e,cl,c,6)
         app._processar_humiat_aceite(db,e,antigo);app._processar_humiat_aceite(db,e,isento)
         app._processar_humiat_aceite(db,e,novo);db.flush()
         assert antigo.humiat_custo==1 and isento.humiat_processado is False
@@ -75,9 +75,22 @@ def test_humiat_novo_aceite_fracao_gratis_sem_retroativo(monkeypatch):
         app._processar_humiat_aceite(db,e,novo);db.flush()
         assert e.humiat_saldo==17 and db.query(HumiatMovimento).count()==1
         e.humiat_saldo=1;db.flush()
-        pendente=pedido(db,e,cl,c)
+        pendente=pedido(db,e,cl,c,3)
         app._processar_humiat_aceite(db,e,pendente);db.flush()
         assert pendente.humiat_status=='pendente_saldo' and pendente.humiat_custo==3 and e.humiat_saldo==1
         e.humiat_saldo=5;db.flush();assert app._quitar_humiats_pendentes(db,e)==1;db.flush()
         assert e.humiat_saldo==2 and pendente.humiat_status=='debitado'
+    engine.dispose()
+
+
+def test_contrato_portatil_jbl_mais_just_dance():
+    engine=create_engine('sqlite:///:memory:');Base.metadata.create_all(engine)
+    with Session(engine,autoflush=False) as db:
+        e,cl,p,c,j=preparar(db)
+        p.nome='The Voice Portátil JBL'
+        dance=ProdutoServico(empresa_id=e.id,nome='Just Dance');db.add(dance);db.flush()
+        db.add_all([ProdutoServicoRecurso(empresa_id=e.id,produto_id=p.id,item_estoque_id=j.id,quantidade_por_unidade=1),ProdutoServicoRecurso(empresa_id=e.id,produto_id=dance.id,item_estoque_id=j.id,quantidade_por_unidade=1)])
+        a=pedido(db,e,cl,p)
+        db.add(ReservaItem(empresa_id=e.id,solicitacao_id=a.id,produto_id=dance.id,nome=dance.nome,quantidade=1));db.flush()
+        assert mapa_equipamentos(db,[a])=={a.id:2}
     engine.dispose()

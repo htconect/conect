@@ -1,0 +1,1 @@
+Contagem comercial: soma de ReservaItem.quantidade, sem expandir recursos ou combos. Contratos legados com produto contam 1. Humiats ja processados preservados. Estoque inalterado. Cinco testes direcionados aprovados.
