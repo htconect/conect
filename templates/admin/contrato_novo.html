@@ -140,7 +140,7 @@
     <label>Item principal</label>
     <select name="produto_id">
       <option value="">Selecionar depois</option>
-      {% for p in produtos %}{% set dp = duracoes_produtos_evento.get(p.id, {}) %}<option value="{{ p.id }}" data-contrato-id="{{ p.contrato_id or '' }}" data-valor-base="{{ p.valor_base or 0 }}" data-dur-res="{{ dp.get('residencial', empresa.duracao_padrao_minutos or 240) }}" data-dur-emp="{{ dp.get('empresa', empresa.duracao_padrao_minutos or 240) }}" {% if form.produto_id == p.id|string %}selected{% endif %}>{{ p.nome }}</option>{% endfor %}
+      {% for p in produtos %}{% set dp = duracoes_produtos_evento.get(p.id, {}) %}<option value="{{ p.id }}" data-contrato-id="{{ p.contrato_id or '' }}"  data-dur-res="{{ dp.get('residencial', empresa.duracao_padrao_minutos or 240) }}" data-dur-emp="{{ dp.get('empresa', empresa.duracao_padrao_minutos or 240) }}" {% if form.produto_id == p.id|string %}selected{% endif %}>{{ p.nome }}</option>{% endfor %}
     </select>
     <div id="avisoEstoqueProduto" class="box aviso" hidden></div>
     {% if usa_opcionais %}<div id="opcionaisNovoContrato" class="box" style="margin-top:10px" hidden>
@@ -164,7 +164,8 @@
     <h2>6. Valores e pagamento</h2>
     <p class="texto-discreto">Cupom e desconto manual incidem sobre equipamento + opcionais. O frete é somado depois.</p>
     <label>Valor do equipamento</label>
-    <input id="valorEquipamentoManual" name="valor" value="{{ form.valor or '0,00' }}" inputmode="decimal">
+    <input id="valorEquipamentoManual" name="valor" value="{{ form.valor if form.valor is defined else '0,00' }}" inputmode="decimal">
+    <p id="avisoPrecoConsultaManual" class="texto-discreto" hidden>Preço sob consulta. Informe o valor negociado.</p>
     <label>Cupom</label>
     <select id="cupomManual" name="cupom_codigo">
       <option value="" data-tipo="percentual" data-valor="0">Sem cupom</option>
@@ -247,10 +248,15 @@ function aplicarContratoPadrao(select){
 }
 function moedaNumeroContrato(v){ return parseFloat(String(v || '0').replace(/\./g,'').replace(',','.')) || 0; }
 function formatarMoedaContrato(v){ return Number(v || 0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
-function aplicarValorBaseContrato(select){
-  const valor = parseFloat(select.options[select.selectedIndex]?.dataset.valorBase || '0') || 0;
+const PRECOS_CONTRATO_MANUAL = {{ precos_produtos_contrato | tojson }};
+function aplicarValorBaseContrato(select, preservarValor=false){
+  const tipo = document.getElementById('tipoEventoContrato')?.value || 'residencial';
+  const valor = PRECOS_CONTRATO_MANUAL[String(select?.value || '')]?.[tipo];
   const campo = document.getElementById('valorEquipamentoManual');
-  if(campo) campo.value = formatarMoedaContrato(valor);
+  const consulta = valor === null;
+  const aviso = document.getElementById('avisoPrecoConsultaManual');
+  if(aviso) aviso.hidden = !consulta;
+  if(campo && !preservarValor) campo.value = consulta ? '' : formatarMoedaContrato(valor || 0);
   recalcularValoresContratoManual();
 }
 function valorHorasContratoManual(){
@@ -364,6 +370,7 @@ document.addEventListener('change', function(ev){
   if(ev.target?.name === 'produto_id'){ aplicarContratoPadrao(ev.target); aplicarValorBaseContrato(ev.target); atualizarOpcionaisNovoContrato(); atualizarRecursosNovoContrato(); consultarEstoqueProduto(); atualizarHorarioContratoManual(); }
   if(ev.target?.name === 'cupom_codigo') recalcularValoresContratoManual();
   if(ev.target?.name === 'opcional_quantidade'){const rid=String(ev.target.dataset.recursoId||'');if(rid)delete RECURSOS_ATUAIS_CONTRATO[rid];atualizarRecursosNovoContrato();recalcularValoresContratoManual();}
+  if(ev.target?.name === 'tipo_evento_comercial') aplicarValorBaseContrato(document.querySelector('select[name="produto_id"]'));
   if(ev.target?.name === 'tipo_evento_comercial' || ev.target?.name === 'hora_inicio') atualizarHorarioContratoManual();
   if(ev.target?.id === 'retiradaMesmoDiaManual'){ if(!ev.target.checked){const h=document.getElementById('horasAdicionaisManual');if(h)h.value='0';} atualizarHorarioContratoManual(); }
   if(ev.target?.name === 'modo_criacao') alternarEtapas();
@@ -449,7 +456,7 @@ document.addEventListener('input', function(ev){
 });
 
 document.addEventListener('DOMContentLoaded', function(){
-  const produto=document.querySelector('select[name="produto_id"]'); if(produto){ aplicarContratoPadrao(produto); atualizarOpcionaisNovoContrato(); atualizarRecursosNovoContrato(); consultarEstoqueProduto(); }
+  const produto=document.querySelector('select[name="produto_id"]'); if(produto){ aplicarContratoPadrao(produto); aplicarValorBaseContrato(produto, {{ 'true' if form.valor is defined else 'false' }}); atualizarOpcionaisNovoContrato(); atualizarRecursosNovoContrato(); consultarEstoqueProduto(); }
   alternarTipoTelefone(); alternarEtapas(); consultarEstoqueProduto(); atualizarHorarioContratoManual(); recalcularValoresContratoManual();
   const tel=document.getElementById('telefoneCliente');
   if(tel){
@@ -459,6 +466,9 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 function bloquearEnvioContratoNovo(form){
   if(form.dataset.enviando === '1') return false;
+  const manual = document.querySelector('input[name="modo_criacao"]:checked')?.value === 'manual' || {{ 'true' if modo_edicao else 'false' }};
+  const campo = document.getElementById('valorEquipamentoManual');
+  if(manual && campo && !campo.value.trim()){ alert('Informe o valor do equipamento.'); campo.focus(); return false; }
   form.dataset.enviando='1'; const btn=document.getElementById('btnContratoNovo');
   if(btn){btn.disabled=true;btn.textContent='Salvando...';} return true;
 }

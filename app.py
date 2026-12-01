@@ -15144,6 +15144,7 @@ def contrato_novo_form(request: Request, busca: str = "", db: Session = Depends(
         "request": request,
         "empresa": empresa,
         "produtos": produtos,
+        "precos_produtos_contrato": _precos_contrato_produtos(db, empresa, produtos),
         "duracoes_produtos_evento": _mapa_duracoes_produtos_evento(db, empresa, produtos),
         "duracoes_tipo_evento": _duracoes_tipos_evento_empresa(db, empresa),
         "contratos": contratos,
@@ -15342,6 +15343,7 @@ def contrato_novo_salvar(
         retirada_hora: str = Form(""),
         valor: str = Form("0"),
         cupom_codigo: str = Form(""),
+        desconto_manual: str = Form("0"),
         frete: str = Form("0"),
         sinal: str = Form("0"),
         local_nome: str = Form(""),
@@ -15390,6 +15392,7 @@ def contrato_novo_salvar(
             "request": request,
             "empresa": empresa,
             "produtos": produtos,
+            "precos_produtos_contrato": _precos_contrato_produtos(db, empresa, produtos),
             "duracoes_produtos_evento": _mapa_duracoes_produtos_evento(db, empresa, produtos),
         "duracoes_tipo_evento": _duracoes_tipos_evento_empresa(db, empresa),
             "contratos": contratos,
@@ -15546,6 +15549,8 @@ def contrato_novo_salvar(
             return render_erro(str(exc))
     else:
         retirada_hora_obj = None
+    if manual and produto and _preco_vitrine_produto(db, empresa, produto, tipo_evento_comercial)["sob_consulta"] and not valor.strip():
+        return render_erro("Informe o valor do equipamento sob consulta.")
     valor_equipamentos_float = texto_para_float(valor)
     codigo_cupom = _normalizar_codigo_cupom(cupom_codigo)
     cupom = _cupom_valido(db, empresa.id, codigo_cupom) if codigo_cupom else None
@@ -15734,6 +15739,7 @@ def editar_solicitacao_completa(
         "request": request,
         "empresa": empresa,
         "produtos": produtos,
+        "precos_produtos_contrato": _precos_contrato_produtos(db, empresa, produtos),
         "duracoes_produtos_evento": _mapa_duracoes_produtos_evento(db, empresa, produtos),
         "duracoes_tipo_evento": _duracoes_tipos_evento_empresa(db, empresa),
         "contratos": contratos,
@@ -15821,6 +15827,7 @@ def salvar_solicitacao_completa(
     def render_erro(mensagem: str):
         return templates.TemplateResponse("admin/contrato_novo.html", {
             "request": request, "empresa": empresa, "produtos": produtos, "contratos": contratos,
+            "precos_produtos_contrato": _precos_contrato_produtos(db, empresa, produtos),
             "duracoes_produtos_evento": _mapa_duracoes_produtos_evento(db, empresa, produtos),
         "duracoes_tipo_evento": _duracoes_tipos_evento_empresa(db, empresa),
             "cupons_ativos": _cupons_ativos_empresa(db, empresa.id),
