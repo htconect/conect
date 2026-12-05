@@ -23,6 +23,7 @@
 {% set erro = request.query_params.get("erro") %}
 
 {% if erro %}<div class="box aviso">{{ erro }}</div>{% endif %}
+{% if request.query_params.get("repasse_validado") == "1" %}<div class="box">Repasse confirmado: estoque liberado na origem e reservado na empresa executora. O sinal é um repasse a pagar; a executora cobra o saldo.</div>{% endif %}
 
 <div style="margin:8px 0 14px"><a class="botao secundario" href="/painel/solicitacao/{{ item.id }}/lokafest" target="_blank" rel="noopener"><i class="bi bi-arrow-up-right-square"></i> Indicar no LokaFest</a></div>
 {% if pre_reserva_vitrine %}
@@ -164,6 +165,7 @@
       <small>Empresa cadastrada: o sistema usa automaticamente o valor já recebido do cliente. “Outros”: mantém o valor informado aqui.</small>
       <small class="texto-discreto">Valor que deverá ser pago à empresa que receber o contrato.</small>
     </label>
+    <small>Para repasses anteriores, selecione a mesma empresa e salve novamente para validar a movimentação física. </small>
     <small>O sistema confere todos os equipamentos, componentes dos combos e opcionais durante o período da reserva. Se faltar algum item, nenhuma transferência será realizada.</small>
     <button type="submit" class="botao">Validar estoque e salvar transferência</button>
   </form>

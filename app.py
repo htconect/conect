@@ -1053,6 +1053,41 @@ def _aplicar_total_pagamento_solicitacao(item: Solicitacao, total_pago: float):
     return total_pago
 
 
+def _copia_repasse_validada(db, item):
+    if not item.transferencia_copia_id:
+        return None
+    copia = db.get(Solicitacao, item.transferencia_copia_id)
+    if (copia and copia.transferencia_origem_id == item.id
+            and copia.empresa_id == item.empresa_transferida_id
+            and copia.humiat_status == "transferencia_estoque_validado"
+            and not copia.cancelado_em):
+        return copia
+    return None
+
+
+def _credito_sinal_repasse(db, item):
+    if not item.transferencia_origem_id:
+        return 0.0
+    origem = db.get(Solicitacao, item.transferencia_origem_id)
+    if origem and _copia_repasse_validada(db, origem) == item:
+        return max(0.0, float(origem.valor_repasse or 0))
+    return 0.0
+
+
+def _total_pagamentos_com_repasse(db, item, total_local):
+    return float(total_local or 0) + _credito_sinal_repasse(db, item)
+
+
+def _atualizar_credito_repasse_origem(db, item, total_local):
+    # Webhook tardio pode confirmar uma cobrança emitida antes da transferência.
+    copia = _copia_repasse_validada(db, item)
+    if copia:
+        item.valor_repasse = max(0.0, float(total_local or 0))
+        total_destino = db.query(func.coalesce(func.sum(Pagamento.valor), 0)).filter_by(
+            empresa_id=copia.empresa_id, solicitacao_id=copia.id).scalar()
+        _aplicar_total_pagamento_solicitacao(copia, float(total_destino or 0) + item.valor_repasse)
+
+
 def recalcular_pagamento_solicitacao(db: Session, item: Solicitacao):
     # Fonte da verdade do financeiro: tabela de pagamentos.
     # Usa SUM no banco para evitar carregar todas as linhas de Pagamento em memória.
@@ -1063,7 +1098,8 @@ def recalcular_pagamento_solicitacao(db: Session, item: Solicitacao):
         .scalar()
         or 0
     )
-    return _aplicar_total_pagamento_solicitacao(item, total_pago)
+    _atualizar_credito_repasse_origem(db, item, total_pago)
+    return _aplicar_total_pagamento_solicitacao(item, _total_pagamentos_com_repasse(db, item, total_pago))
 
 
 def sincronizar_pagamentos_solicitacoes(db: Session, solicitacoes):
@@ -1089,7 +1125,7 @@ def sincronizar_pagamentos_solicitacoes(db: Session, solicitacoes):
     }
     alterou = False
     for item in itens:
-        total_pago = totais.get(item.id, 0.0)
+        total_pago = _total_pagamentos_com_repasse(db, item, totais.get(item.id, 0.0))
         if round(float(item.valor_pago or 0), 2) != round(total_pago, 2):
             _aplicar_total_pagamento_solicitacao(item, total_pago)
             alterou = True
@@ -1154,6 +1190,7 @@ def _filtro_reserva_fisica():
     transferida = (select(copia.id).where(
         copia.id == Solicitacao.transferencia_copia_id,
         copia.transferencia_origem_id == Solicitacao.id,
+        copia.empresa_id == Solicitacao.empresa_transferida_id,
         copia.humiat_status == "transferencia_estoque_validado",
         copia.cancelado_em.is_(None),
     ).correlate(Solicitacao).exists())
@@ -1166,10 +1203,7 @@ def _reserva_fisica_local(item):
     if not getattr(item, "transferencia_copia_id", None):
         return True
     db = object_session(item)
-    copia = db.get(Solicitacao, item.transferencia_copia_id) if db else None
-    return not (copia and copia.transferencia_origem_id == item.id
-                and copia.humiat_status == "transferencia_estoque_validado"
-                and not copia.cancelado_em)
+    return not (db is not None and _copia_repasse_validada(db, item))
 
 
 def _proteger_edicao_repasse(item):
@@ -10121,7 +10155,8 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
                 Solicitacao.cancelado_em.is_(None),
                 Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
                 Solicitacao.data_evento < hoje,
-                (func.coalesce(Solicitacao.valor, 0) - func.coalesce(Solicitacao.valor_pago, 0)) > 0.009,
+                _filtro_reserva_fisica(),
+        (func.coalesce(Solicitacao.valor, 0) - func.coalesce(Solicitacao.valor_pago, 0)) > 0.009,
             )
             .order_by(Solicitacao.data_evento.asc(), Solicitacao.id.asc())
             .limit(12)
@@ -13771,8 +13806,8 @@ def detalhe_solicitacao(solicitacao_id: int, request: Request, db: Session = Dep
     ).first())
     if not item:
         raise HTTPException(404)
-    total_pagamentos_carregado = sum(float(p.valor or 0) for p in (item.pagamentos or []))
-    if not item.transferencia_origem_id and round(float(item.valor_pago or 0), 2) != round(total_pagamentos_carregado, 2):
+    total_pagamentos_carregado = _total_pagamentos_com_repasse(db, item, sum(float(p.valor or 0) for p in (item.pagamentos or [])))
+    if round(float(item.valor_pago or 0), 2) != round(total_pagamentos_carregado, 2):
         _aplicar_total_pagamento_solicitacao(item, total_pagamentos_carregado)
         db.commit()
     if _infinitepay_habilitada(empresa):
@@ -14001,7 +14036,9 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
             setattr(copia, campo, valor)
 
     # Todos os vínculos físicos pertencem exclusivamente à empresa de destino.
+    copia.transferida_em = origem.transferida_em
     copia.produto_id = linhas[0][1]
+    copia.humiat_processado = True
     copia.humiat_status = "transferencia_estoque_validado"
     db.query(ReservaItem).filter(ReservaItem.solicitacao_id == copia.id).delete(synchronize_session=False)
     for item_origem, pid_destino in linhas:
@@ -14028,6 +14065,20 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
     db.flush()
     db.expire(copia, ["itens", "opcionais_contrato"])
     _validar_estoque_antes_de_confirmar(db, destino, copia)
+    total_local = db.query(func.coalesce(func.sum(Pagamento.valor), 0)).filter_by(
+        empresa_id=destino.id, solicitacao_id=copia.id).scalar()
+    _aplicar_total_pagamento_solicitacao(copia, _total_pagamentos_com_repasse(db, copia, total_local))
+    # A reserva só é liberada na origem se a cópia efetivamente entrou no estoque.
+    db.flush()
+    if (_reserva_fisica_local(origem) or not _reserva_fisica_local(copia)
+            or not any(r.id == copia.id for r in _reservas_ativas_na_data(db, destino.id, copia.data_evento))
+            or any(r.id == origem.id for r in _reservas_ativas_na_data(db, origem.empresa_id, origem.data_evento))):
+        raise HTTPException(409, "Não foi possível confirmar a movimentação física do estoque. Repasse não realizado.")
+    for cobranca in db.query(InfinitePayCobranca).filter_by(empresa_id=origem.empresa_id,
+            solicitacao_id=origem.id, status="AGUARDANDO_PAGAMENTO").all():
+        cobranca.status = "ENCERRADA_APOS_PAGAMENTO"
+        cobranca.cancelado_em = agora_utc()
+        cobranca.cancelado_por = "Repasse interno"
     criar_eventos_operacionais(db, copia)
     retirar_solicitacao_da_operacao(db, origem)
     return copia
@@ -14081,6 +14132,11 @@ def transferir_solicitacao_empresa(
                 Agenda.status_operacional.in_(["concluido", "a_caminho"])).first():
             raise HTTPException(409, "Não é possível alterar o repasse após o início da operação.")
 
+    if item.transferencia_copia_id and empresa_destino_id != item.empresa_transferida_id:
+        if (db.query(Pagamento.id).filter(Pagamento.solicitacao_id == item.transferencia_copia_id).first()
+                or db.query(VinculoRepasseBanco.id).filter(VinculoRepasseBanco.solicitacao_id == item.id).first()):
+            raise HTTPException(409, "Desfaça os recebimentos e a conciliação do repasse antes de mudar a empresa executora.")
+
     if not empresa_destino_id:
         # Remoção da transferência: não apagamos a cópia para preservar histórico; apenas a cancelamos.
         if item.transferencia_copia_id:
@@ -14131,7 +14187,8 @@ def transferir_solicitacao_empresa(
     )
     item.empresa_transferida_id = destino.id
     item.valor_repasse = repasse
-    item.transferida_em = agora_utc()
+    if mudou_destino_ou_valor or not item.transferida_em:
+        item.transferida_em = agora_utc()
 
     if destino_e_interno:
         try:
@@ -14163,7 +14220,7 @@ def transferir_solicitacao_empresa(
         db.query(LancamentoManualFinanceiro).filter(LancamentoManualFinanceiro.repasse_solicitacao_id == item.id).update({"repasse_solicitacao_id": None})
 
     db.commit()
-    return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}", status_code=303)
+    return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?repasse_validado={int(destino_e_interno)}", status_code=303)
 
 
 @app.get("/painel/solicitacao/{solicitacao_id}/whatsapp")
@@ -17529,6 +17586,7 @@ def financeiro(
         Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
         # Saldos de contratos anteriores continuam visíveis até serem recebidos.
         Solicitacao.data_evento <= fim,
+        _filtro_reserva_fisica(),
         (func.coalesce(Solicitacao.valor, 0) - func.coalesce(Solicitacao.valor_pago, 0)) > 0.009
     )
     # A receber de contratos inclui saldos de meses anteriores ainda em aberto.
@@ -17638,7 +17696,7 @@ def financeiro(
     valor_total_contratos_cards_proprios = sum(float(c.valor or 0) for c in contratos_cards_proprios)
     valor_total_contratos_cards_transferidos = sum(float(c.valor or 0) for c in contratos_cards_transferidos)
     total_contratos_receber_cards = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_cards)
+        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_cards if _reserva_fisica_local(c))
     total_repasse_cards = sum(float(c.valor_repasse or 0) for c in contratos_cards_transferidos)
 
     # Acumulado bancário atual: independente do mês escolhido nos cards.
@@ -17762,11 +17820,11 @@ def financeiro(
     valor_total_contratos_semana_proprios = sum(float(c.valor or 0) for c in contratos_semana_proprios)
     valor_total_contratos_semana_transferidos = sum(float(c.valor or 0) for c in contratos_semana_transferidos)
     valor_receber_contratos_semana = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana)
+        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana if _reserva_fisica_local(c))
     valor_receber_contratos_semana_proprios = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_proprios)
+        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_proprios if _reserva_fisica_local(c))
     valor_receber_contratos_semana_transferidos = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_transferidos)
+        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_transferidos if _reserva_fisica_local(c))
     valor_repasse_semana = sum(float(c.valor_repasse or 0) for c in contratos_semana_transferidos)
 
     q_repasses = db.query(Solicitacao).options(
@@ -17780,7 +17838,7 @@ def financeiro(
     )
     # Repasses a pagar também carregam pendências de competências anteriores.
     q_repasses = q_repasses.filter(
-        Solicitacao.data_evento <= mes_cards_fim,
+        or_(Solicitacao.data_evento <= mes_cards_fim, and_(Solicitacao.transferencia_copia_id.isnot(None), func.date(Solicitacao.transferida_em) <= mes_cards_fim)),
     )
     if busca:
         like_repasse = f"%{busca.strip()}%"
@@ -17984,7 +18042,7 @@ def financeiro(
         Solicitacao.empresa_id == empresa.id,
         Solicitacao.cancelado_em == None,
         Solicitacao.transferencia_origem_id != None,
-        Solicitacao.data_evento <= fim,
+        or_(Solicitacao.data_evento <= fim, func.date(Solicitacao.transferida_em) <= fim),
     ).all()
     origens_ids = [c.transferencia_origem_id for c in copias_transferencia if c.transferencia_origem_id]
     origens_transferencia = {}
@@ -18009,7 +18067,7 @@ def financeiro(
     repasses_receber_interempresa = []
     for copia in copias_transferencia:
         origem = origens_transferencia.get(copia.transferencia_origem_id)
-        if not origem:
+        if not origem or _copia_repasse_validada(db, origem) != copia:
             continue
         total = max(float(origem.valor_repasse or 0), 0)
         pago = min(pagos_por_origem.get(origem.id, 0.0), total)
@@ -18029,6 +18087,7 @@ def financeiro(
         Solicitacao.cancelado_em == None,
         Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
         Solicitacao.data_evento <= fim,
+        _filtro_reserva_fisica(),
         (func.coalesce(Solicitacao.valor, 0) - func.coalesce(Solicitacao.valor_pago, 0)) > 0.009,
     ).all()
     total_contratos_receber_posicao = sum(
@@ -18060,7 +18119,7 @@ def financeiro(
         Solicitacao.empresa_id == empresa.id,
         Solicitacao.cancelado_em == None,
         Solicitacao.empresa_transferida_id != None,
-        Solicitacao.data_evento <= fim,
+        or_(Solicitacao.data_evento <= fim, and_(Solicitacao.transferencia_copia_id.isnot(None), func.date(Solicitacao.transferida_em) <= fim)),
         func.coalesce(Solicitacao.valor_repasse, 0) > 0,
     ).all()
     total_repasses_pagar_posicao = sum(
@@ -18472,6 +18531,7 @@ def _posicao_financeira_atual(db: Session, empresa_id: int, ate_data: Optional[d
         Solicitacao.cancelado_em == None,
         Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
         Solicitacao.data_evento <= ate_data,
+        _filtro_reserva_fisica(),
         (func.coalesce(Solicitacao.valor, 0) - func.coalesce(Solicitacao.valor_pago, 0)) > 0.009,
     ).all()
     receber_contratos = sum(max(float(c.valor or 0) - float(c.valor_pago or 0), 0.0) for c in contratos)
@@ -18499,7 +18559,7 @@ def _posicao_financeira_atual(db: Session, empresa_id: int, ate_data: Optional[d
         Solicitacao.empresa_id == empresa_id,
         Solicitacao.cancelado_em == None,
         Solicitacao.empresa_transferida_id != None,
-        Solicitacao.data_evento <= ate_data,
+        or_(Solicitacao.data_evento <= ate_data, and_(Solicitacao.transferencia_copia_id.isnot(None), func.date(Solicitacao.transferida_em) <= ate_data)),
         func.coalesce(Solicitacao.valor_repasse, 0) > 0,
     ).all()
     pagar_repasses = sum(
@@ -18510,14 +18570,14 @@ def _posicao_financeira_atual(db: Session, empresa_id: int, ate_data: Optional[d
         Solicitacao.empresa_id == empresa_id,
         Solicitacao.cancelado_em == None,
         Solicitacao.transferencia_origem_id != None,
-        Solicitacao.data_evento <= ate_data,
+        or_(Solicitacao.data_evento <= ate_data, func.date(Solicitacao.transferida_em) <= ate_data),
     ).all()
     origens_ids = [c.transferencia_origem_id for c in copias if c.transferencia_origem_id]
     receber_interempresa = 0.0
     if origens_ids:
         origens = db.query(Solicitacao).filter(Solicitacao.id.in_(origens_ids)).all()
         receber_interempresa = sum(
-            max(float(o.valor_repasse or 0) - vinculos_repasse.get(o.id, 0.0), 0.0) for o in origens
+            max(float(o.valor_repasse or 0) - vinculos_repasse.get(o.id, 0.0), 0.0) for o in origens if _copia_repasse_validada(db, o) is not None
         )
 
     total_receber = receber_manual + receber_contratos + receber_organiza + receber_interempresa
@@ -18561,7 +18621,7 @@ def _relatorio_financeiro_mensal(db: Session, empresa_id: int, mes_ref: str):
         contratos_transferidos = [c for c in contratos if c.empresa_transferida_id]
         valor_total = sum(float(c.valor or 0) for c in contratos)
         recebido = sum(min(float(c.valor_pago or 0), float(c.valor or 0)) for c in contratos)
-        receber = sum(max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos)
+        receber = sum(max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos if _reserva_fisica_local(c))
         mapa_periodo = mapa_equipamentos(db, contratos)
         semanas.append({
             "numero": numero,
@@ -20016,7 +20076,9 @@ def confirmar_pagamento(
     valor = texto_para_float(valor_pago)
     if valor <= 0:
         return RedirectResponse(retorno or f"/painel/solicitacao/{solicitacao_id}", status_code=303)
-    total_atual = sum(float(p.valor or 0) for p in (item.pagamentos or []))
+    if _copia_repasse_validada(db, item):
+        raise HTTPException(409, "O saldo deve ser recebido pela empresa executora do contrato.")
+    total_atual = _total_pagamentos_com_repasse(db, item, sum(float(p.valor or 0) for p in (item.pagamentos or [])))
     novo_total = total_atual + valor
     validar_total_pagamentos(item, novo_total)
     data_ref = datetime.strptime(data_pagamento, "%Y-%m-%d").date() if data_pagamento else date.today()
@@ -20126,6 +20188,8 @@ def excluir_pagamento_solicitacao(
     if not pagamento or pagamento.empresa_id != empresa.id or pagamento.solicitacao_id != item.id:
         raise HTTPException(404)
 
+    if _copia_repasse_validada(db, item):
+        raise HTTPException(409, "Desfaça o repasse antes de excluir o pagamento original.")
     _desfazer_vinculo_pagamento(db, pagamento)
     db.delete(pagamento)
     db.flush()
@@ -20166,7 +20230,9 @@ def editar_pagamento_financeiro(
         Pagamento.solicitacao_id == item.id,
         Pagamento.id != pagamento.id
     ).scalar() or 0))
-    novo_total = total_sem_este + valor
+    if _copia_repasse_validada(db, item):
+        raise HTTPException(409, "Desfaça o repasse antes de alterar o pagamento original.")
+    novo_total = _total_pagamentos_com_repasse(db, item, total_sem_este + valor)
     validar_total_pagamentos(item, novo_total)
 
     pagamento.data_pagamento = datetime.strptime(data_pagamento, "%Y-%m-%d").date() if data_pagamento else date.today()
@@ -20203,6 +20269,8 @@ def excluir_pagamento_financeiro(
     item = db.get(Solicitacao, pagamento.solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    if _copia_repasse_validada(db, item):
+        raise HTTPException(409, "Desfaça o repasse antes de excluir o pagamento original.")
     _desfazer_vinculo_pagamento(db, pagamento)
     db.delete(pagamento)
     db.flush()
@@ -24212,6 +24280,13 @@ def contrato_cliente(slug: str, solicitacao_id: str, request: Request, db: Sessi
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
     if not empresa or not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    copia_repasse = _copia_repasse_validada(db, item)
+    if copia_repasse:
+        executora = db.get(Empresa, copia_repasse.empresa_id)
+        if not executora or not executora.ativa:
+            raise HTTPException(409, "Empresa executora indisponível. Contate o responsável.")
+        return RedirectResponse(f"/e/{executora.slug}/contrato/{_ref_publica(db, copia_repasse)}#etapa-pagamento", status_code=303)
+
 
     # Contrato em crédito continua existindo, porém o aceite fica indisponível
     # até o responsável reativá-lo e revisar o novo rascunho.
@@ -24240,7 +24315,7 @@ def contrato_cliente(slug: str, solicitacao_id: str, request: Request, db: Sessi
                             .filter_by(empresa_id=empresa.id, solicitacao_id=item.id)
                             .order_by(Pagamento.data_pagamento.desc(), Pagamento.id.desc())
                             .all())
-    total_pago_publico = sum(float(p.valor or 0) for p in pagamentos_publicos)
+    total_pago_publico = _total_pagamentos_com_repasse(db, item, sum(float(p.valor or 0) for p in pagamentos_publicos))
     total_contrato_publico = max(float(item.valor or 0), 0.0)
     saldo_restante = max(total_contrato_publico - total_pago_publico, 0.0)
     aceite_realizado = status_contrato_aceito(item.status)
@@ -24787,6 +24862,13 @@ def infinitepay_escolha_pagamento(slug: str, solicitacao_id: str, request: Reque
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
     if not empresa or not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    copia_repasse = _copia_repasse_validada(db, item)
+    if copia_repasse:
+        executora = db.get(Empresa, copia_repasse.empresa_id)
+        if not executora or not executora.ativa:
+            raise HTTPException(409, "Empresa executora indisponível. Contate o responsável.")
+        return RedirectResponse(f"/e/{executora.slug}/contrato/{_ref_publica(db, copia_repasse)}#etapa-pagamento", status_code=303)
+
     # Compatibilidade com links antigos: a etapa de pagamento agora vive no mesmo
     # link permanente usado para leitura e aceite do contrato.
     return RedirectResponse(f"/e/{slug}/contrato/{_ref_publica(db, item)}#etapa-pagamento", status_code=303)
@@ -24806,6 +24888,13 @@ def infinitepay_abrir_checkout(slug: str, solicitacao_id: str, request: Request,
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
     if not empresa or not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    copia_repasse = _copia_repasse_validada(db, item)
+    if copia_repasse:
+        executora = db.get(Empresa, copia_repasse.empresa_id)
+        if not executora or not executora.ativa:
+            raise HTTPException(409, "Empresa executora indisponível. Contate o responsável.")
+        return RedirectResponse(f"/e/{executora.slug}/contrato/{_ref_publica(db, copia_repasse)}#etapa-pagamento", status_code=303)
+
     contrato_url = f"/e/{slug}/contrato/{_ref_publica(db, item)}#etapa-pagamento"
     if not _infinitepay_habilitada(empresa) or not status_contrato_aceito(item.status) or _saldo_contrato(item) <= 0.009:
         return RedirectResponse(contrato_url, status_code=303)
@@ -24831,6 +24920,13 @@ def infinitepay_criar_checkout(
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
     if not empresa or not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    copia_repasse = _copia_repasse_validada(db, item)
+    if copia_repasse:
+        executora = db.get(Empresa, copia_repasse.empresa_id)
+        if not executora or not executora.ativa:
+            raise HTTPException(409, "Empresa executora indisponível. Contate o responsável.")
+        return RedirectResponse(f"/e/{executora.slug}/contrato/{_ref_publica(db, copia_repasse)}#etapa-pagamento", status_code=303)
+
     if not _infinitepay_habilitada(empresa):
         raise HTTPException(400, "InfinitePay não está habilitada para esta empresa.")
 
