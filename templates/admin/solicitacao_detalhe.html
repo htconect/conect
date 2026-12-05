@@ -164,7 +164,8 @@
       <small>Empresa cadastrada: o sistema usa automaticamente o valor já recebido do cliente. “Outros”: mantém o valor informado aqui.</small>
       <small class="texto-discreto">Valor que deverá ser pago à empresa que receber o contrato.</small>
     </label>
-    <button type="submit" class="botao">Salvar transferência</button>
+    <small>O sistema confere todos os equipamentos, componentes dos combos e opcionais durante o período da reserva. Se faltar algum item, nenhuma transferência será realizada.</small>
+    <button type="submit" class="botao">Validar estoque e salvar transferência</button>
   </form>
   {% if item.empresa_transferida %}
     <p class="texto-discreto">

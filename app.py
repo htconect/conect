@@ -36,8 +36,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
-from sqlalchemy.orm import Session, joinedload, selectinload, make_transient_to_detached
-from sqlalchemy import func, text, inspect, or_, and_, case
+from sqlalchemy.orm import Session, joinedload, selectinload, make_transient_to_detached, aliased, object_session
+from sqlalchemy import func, text, inspect, or_, and_, case, select
 from sqlalchemy.exc import IntegrityError
 
 from config import (
@@ -1149,9 +1149,38 @@ def aceite_manual_ativo(item: Solicitacao | None) -> bool:
     return "Aceite manual por " in str(getattr(item, "observacoes", "") or "")
 
 
+def _filtro_reserva_fisica():
+    copia = aliased(Solicitacao)
+    transferida = (select(copia.id).where(
+        copia.id == Solicitacao.transferencia_copia_id,
+        copia.transferencia_origem_id == Solicitacao.id,
+        copia.humiat_status == "transferencia_estoque_validado",
+        copia.cancelado_em.is_(None),
+    ).correlate(Solicitacao).exists())
+    return and_(Solicitacao.cancelado_em.is_(None), ~transferida)
+
+
+def _reserva_fisica_local(item):
+    if getattr(item, "cancelado_em", None):
+        return False
+    if not getattr(item, "transferencia_copia_id", None):
+        return True
+    db = object_session(item)
+    copia = db.get(Solicitacao, item.transferencia_copia_id) if db else None
+    return not (copia and copia.transferencia_origem_id == item.id
+                and copia.humiat_status == "transferencia_estoque_validado"
+                and not copia.cancelado_em)
+
+
+def _proteger_edicao_repasse(item):
+    if (getattr(item, "transferencia_copia_id", None) and not _reserva_fisica_local(item)) or (
+            getattr(item, "transferencia_origem_id", None) and item.humiat_status == "transferencia_estoque_validado"):
+        raise HTTPException(409, "Contrato repassado: remova a transferência no contrato original antes de alterar datas, itens ou status.")
+
+
 def contrato_aprovado_para_operacao(item: Solicitacao | None) -> bool:
     """Somente contratos efetivamente aprovados podem entrar na Operação/Inteligência."""
-    return bool(item and status_reserva_confirmada(item.status) and reserva_tem_itens(item))
+    return bool(item and _reserva_fisica_local(item) and status_reserva_confirmada(item.status) and reserva_tem_itens(item))
 
 
 def status_em_contrato(status: str) -> bool:
@@ -6620,7 +6649,8 @@ def _reservas_ativas_na_data(db: Session, empresa_id: int, data_consulta: date, 
                      Solicitacao.retirada_data <= Solicitacao.data_evento),
                  Solicitacao.data_evento == data_consulta),
         ))
-        .filter(Solicitacao.status.in_(list(STATUS_ESTOQUE_RESERVANTES)))
+        .filter(Solicitacao.status.in_(list(STATUS_ESTOQUE_RESERVANTES)),
+                _filtro_reserva_fisica())
     )
     if excluir_solicitacao_id:
         q = q.filter(Solicitacao.id != excluir_solicitacao_id)
@@ -6795,7 +6825,7 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
     alvos = []
     vistos = set()
     for item in solicitacoes or []:
-        if not item or not getattr(item, "id", None) or item.id in vistos:
+        if not item or not getattr(item, "id", None) or item.id in vistos or not _reserva_fisica_local(item):
             continue
         vistos.add(item.id)
         alvos.append(item)
@@ -6830,6 +6860,7 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
                     and_(Solicitacao.retirada_data != None,
                          Solicitacao.retirada_data > min(datas))),
                 Solicitacao.status.in_(list(STATUS_ESTOQUE_RESERVANTES)),
+                _filtro_reserva_fisica(),
             )
             .all()
         )
@@ -10131,6 +10162,7 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
                 Solicitacao.empresa_id == empresa.id,
                 Solicitacao.data_evento >= hoje,
                 Solicitacao.status.in_(list(STATUS_ESTOQUE_RESERVANTES)),
+                _filtro_reserva_fisica(),
             )
             .order_by(Solicitacao.data_evento.asc(), Solicitacao.hora_inicio.asc(), Solicitacao.id.asc())
             .limit(60)
@@ -12850,7 +12882,7 @@ def preparar_reservas(
     # Regra central: a Operação trabalha exclusivamente com contratos aprovados/aceitos.
     # Rascunhos, aguardando aceite, crédito, cancelados e qualquer outro status ficam fora no backend.
     q = q.join(Solicitacao, Agenda.solicitacao_id == Solicitacao.id).filter(
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
     )
     itens = (
         q.options(
@@ -13538,6 +13570,7 @@ def salvar_recursos_solicitacao(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
 
     mapa_produtos = _mapa_recursos_produtos(db, empresa.id)
     padrao = _requisitos_solicitacao_padrao(item, mapa_produtos)
@@ -13581,6 +13614,7 @@ def restaurar_recursos_solicitacao(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     db.query(SolicitacaoRecurso).filter_by(
         empresa_id=empresa.id, solicitacao_id=item.id
     ).delete(synchronize_session=False)
@@ -13738,7 +13772,7 @@ def detalhe_solicitacao(solicitacao_id: int, request: Request, db: Session = Dep
     if not item:
         raise HTTPException(404)
     total_pagamentos_carregado = sum(float(p.valor or 0) for p in (item.pagamentos or []))
-    if round(float(item.valor_pago or 0), 2) != round(total_pagamentos_carregado, 2):
+    if not item.transferencia_origem_id and round(float(item.valor_pago or 0), 2) != round(total_pagamentos_carregado, 2):
         _aplicar_total_pagamento_solicitacao(item, total_pagamentos_carregado)
         db.commit()
     if _infinitepay_habilitada(empresa):
@@ -13855,13 +13889,74 @@ def _copiar_modelo_contrato_para_empresa(db: Session, contrato_origem: Contrato 
     return contrato
 
 
+def _mapear_estoque_transferencia(db, origem, destino):
+    def chave(nome):
+        return _normalizar_texto(nome)
+
+    def localizar(modelo, nome):
+        encontrados = [r for r in db.query(modelo).filter_by(empresa_id=destino.id, ativo=True).all()
+                       if chave(r.nome) == chave(nome)]
+        if len(encontrados) != 1:
+            raise HTTPException(409, f"{destino.nome}: item sem cadastro ativo inequívoco: {nome}.")
+        return encontrados[0]
+
+    produtos_o, raizes_o = _produtos_principais_e_raizes(db, origem.empresa_id)
+    produtos_d, raizes_d = _produtos_principais_e_raizes(db, destino.id)
+    mapa_o = _mapa_recursos_produtos(db, origem.empresa_id)
+    mapa_d = _mapa_recursos_produtos(db, destino.id)
+    recursos_o = {r.id: r for r in _itens_estoque_empresa(db, origem.empresa_id, somente_ativos=False)}
+    recursos_d = {r.id: r for r in _itens_estoque_empresa(db, destino.id, somente_ativos=False)}
+    def assinatura(vinculos, cadastro):
+        return sorted((chave(cadastro[rid].nome), qtd) for rid, qtd in vinculos.items() if rid in cadastro)
+    def produto(pid, nome):
+        o = produtos_o.get(pid) if pid else None
+        if not o:
+            encontrados = [r for r in produtos_o.values() if chave(r.nome) == chave(nome)]
+            if len(encontrados) != 1:
+                raise HTTPException(409, f"Vincule o item {nome} ao estoque da origem antes do repasse.")
+            o = encontrados[0]
+        d = localizar(ProdutoServico, o.nome)
+        if (assinatura(raizes_o.get(o.id, {}), produtos_o) != assinatura(raizes_d.get(d.id, {}), produtos_d)
+            or assinatura(mapa_o.get(o.id, {}), recursos_o) != assinatura(mapa_d.get(d.id, {}), recursos_d)
+            or bool(o.eh_combo) != bool(d.eh_combo)
+            or o.tipo_cadastro != d.tipo_cadastro):
+            raise HTTPException(409, f"Composição de estoque diferente na empresa {destino.nome}: {o.nome}.")
+        return d.id
+    def recurso(rid):
+        if not rid:
+            return None
+        o = recursos_o.get(rid)
+        if not o:
+            raise HTTPException(409, "Recurso da origem não encontrado.")
+        return localizar(ItemProdutoServicoEstoque, o.nome).id
+
+    linhas = [(r, produto(r.produto_id or (origem.produto_id if len(origem.itens) == 1 else None), r.nome)) for r in origem.itens]
+    if not linhas:
+        raise HTTPException(409, "O contrato precisa ter equipamentos cadastrados para ser repassado.")
+    opcionais = []
+    for op in origem.opcionais_contrato:
+        opc = localizar(OpcionalEmpresa, op.nome)
+        rid = recurso(op.item_estoque_id)
+        if opc.item_estoque_id != rid or not rid:
+            raise HTTPException(409, f"Vincule o opcional {op.nome} ao recurso físico correspondente nas duas empresas.")
+        opcionais.append((op, opc.id, rid, produto(op.produto_id, op.nome) if op.produto_id else None))
+    ajustes = [(a, recurso(a.item_estoque_id)) for a in db.query(SolicitacaoRecurso).filter_by(
+        empresa_id=origem.empresa_id, solicitacao_id=origem.id).all()]
+    if (opcionais or ajustes or any(mapa_d.get(pid) for _, pid in linhas)) and not _empresa_modulo_ativo(destino, "recursos"):
+        raise HTTPException(409, f"Ative o controle de recursos na empresa {destino.nome} antes do repasse.")
+    return linhas, opcionais, ajustes
+
+
 def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: Empresa) -> Solicitacao:
     """Cria/atualiza a cópia operacional da transferência sem duplicar recebimentos do cliente."""
+    linhas, opcionais, ajustes = _mapear_estoque_transferencia(db, origem, destino)
     copia = db.get(Solicitacao, origem.transferencia_copia_id) if origem.transferencia_copia_id else None
     if copia and copia.empresa_id != destino.id:
         # O contrato mudou de empresa de destino. Preservamos o histórico da cópia anterior,
         # mas ela deixa de participar da operação.
         copia.cancelado_em = copia.cancelado_em or agora_utc()
+        copia.status = "cancelada"
+        retirar_solicitacao_da_operacao(db, copia)
         copia = None
 
     cliente_destino = _copiar_cliente_para_empresa(db, origem.cliente, destino.id)
@@ -13875,7 +13970,7 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
         "acesso_local", "valor", "valor_equipamentos", "cupom_codigo", "cupom_percentual",
         "valor_desconto", "valor_frete", "sinal", "valor_pago", "sinal_recebido", "pagamento_confirmado_em",
         "observacoes", "status", "aceite_em", "aprovado_em", "contrato_enviado_em",
-        "responsavel_contrato", "responsavel_operacao",
+        "responsavel_contrato", "responsavel_operacao", "duracao_contratada_minutos", "tipo_evento_comercial",
     )
     dados = {campo: getattr(origem, campo) for campo in campos}
 
@@ -13905,14 +14000,15 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
         for campo, valor in dados.items():
             setattr(copia, campo, valor)
 
-    # Itens são cópias descritivas. Não vinculamos produto da empresa de origem
-    # ao estoque da empresa de destino.
+    # Todos os vínculos físicos pertencem exclusivamente à empresa de destino.
+    copia.produto_id = linhas[0][1]
+    copia.humiat_status = "transferencia_estoque_validado"
     db.query(ReservaItem).filter(ReservaItem.solicitacao_id == copia.id).delete(synchronize_session=False)
-    for item_origem in origem.itens:
+    for item_origem, pid_destino in linhas:
         db.add(ReservaItem(
             empresa_id=destino.id,
             solicitacao_id=copia.id,
-            produto_id=None,
+            produto_id=pid_destino,
             nome=item_origem.nome,
             descricao=item_origem.descricao,
             quantidade=item_origem.quantidade,
@@ -13920,37 +14016,20 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
             valor_total=item_origem.valor_total,
         ))
 
-    # Agenda/operação acompanha o contrato transferido.
-    agenda_origem = origem.agenda
-    agenda_destino = db.query(Agenda).filter(Agenda.solicitacao_id == copia.id).first()
-    if agenda_origem:
-        if not agenda_destino:
-            agenda_destino = Agenda(
-                empresa_id=destino.id,
-                solicitacao_id=copia.id,
-                data=agenda_origem.data,
-                hora_inicio=agenda_origem.hora_inicio,
-                hora_fim=agenda_origem.hora_fim,
-                titulo=agenda_origem.titulo,
-                bairro=agenda_origem.bairro,
-                equipe_id=None,
-                roteirizado=False,
-                previsao_entrega=agenda_origem.previsao_entrega,
-                link_localizacao=agenda_origem.link_localizacao,
-                tipo_evento=agenda_origem.tipo_evento,
-                status_operacional="pendente",
-                observacoes_operacionais=agenda_origem.observacoes_operacionais,
-            )
-            db.add(agenda_destino)
-        else:
-            agenda_destino.data = agenda_origem.data
-            agenda_destino.hora_inicio = agenda_origem.hora_inicio
-            agenda_destino.hora_fim = agenda_origem.hora_fim
-            agenda_destino.titulo = agenda_origem.titulo
-            agenda_destino.bairro = agenda_origem.bairro
-            agenda_destino.previsao_entrega = agenda_origem.previsao_entrega
-            agenda_destino.link_localizacao = agenda_origem.link_localizacao
-            agenda_destino.tipo_evento = agenda_origem.tipo_evento
+    for modelo in (SolicitacaoOpcional, SolicitacaoRecurso):
+        db.query(modelo).filter_by(empresa_id=destino.id, solicitacao_id=copia.id).delete(synchronize_session=False)
+    for op, oid, rid, pid in opcionais:
+        db.add(SolicitacaoOpcional(empresa_id=destino.id, solicitacao_id=copia.id,
+            produto_id=pid, opcional_id=oid, item_estoque_id=rid, nome=op.nome,
+            quantidade=op.quantidade, valor_unitario=op.valor_unitario, valor_total=op.valor_total))
+    for ajuste, rid in ajustes:
+        db.add(SolicitacaoRecurso(empresa_id=destino.id, solicitacao_id=copia.id,
+            item_estoque_id=rid, quantidade=ajuste.quantidade))
+    db.flush()
+    db.expire(copia, ["itens", "opcionais_contrato"])
+    _validar_estoque_antes_de_confirmar(db, destino, copia)
+    criar_eventos_operacionais(db, copia)
+    retirar_solicitacao_da_operacao(db, origem)
     return copia
 
 
@@ -13991,12 +14070,25 @@ def transferir_solicitacao_empresa(
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
 
+    if item.transferencia_origem_id:
+        raise HTTPException(409, "Remova ou altere o repasse pelo contrato original.")
+    ids_empresas = {empresa.id, empresa_destino_id, item.empresa_transferida_id} - {None, 0}
+    for eid in sorted(ids_empresas):
+        _bloquear_estoque_antes_de_reservar(db, eid)
+    db.refresh(item, with_for_update=True)
+    for sid in (item.id, item.transferencia_copia_id):
+        if sid and db.query(Agenda.id).filter(Agenda.solicitacao_id == sid,
+                Agenda.status_operacional.in_(["concluido", "a_caminho"])).first():
+            raise HTTPException(409, "Não é possível alterar o repasse após o início da operação.")
+
     if not empresa_destino_id:
         # Remoção da transferência: não apagamos a cópia para preservar histórico; apenas a cancelamos.
         if item.transferencia_copia_id:
             copia = db.get(Solicitacao, item.transferencia_copia_id)
             if copia:
                 copia.cancelado_em = copia.cancelado_em or agora_utc()
+                copia.status = "cancelada"
+                retirar_solicitacao_da_operacao(db, copia)
         item.transferencia_copia_id = None
         item.empresa_transferida_id = None
         item.valor_repasse = 0
@@ -14005,6 +14097,13 @@ def transferir_solicitacao_empresa(
         item.repasse_pago_por = None
         db.query(LancamentoBanco).filter(LancamentoBanco.repasse_solicitacao_id == item.id).update({"repasse_solicitacao_id": None})
         db.query(LancamentoManualFinanceiro).filter(LancamentoManualFinanceiro.repasse_solicitacao_id == item.id).update({"repasse_solicitacao_id": None})
+        try:
+            if status_reserva_confirmada(item.status):
+                _validar_estoque_antes_de_confirmar(db, empresa, item)
+                criar_eventos_operacionais(db, item)
+        except HTTPException as exc:
+            db.rollback()
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}", status_code=303)
         db.commit()
         return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}", status_code=303)
 
@@ -14035,13 +14134,27 @@ def transferir_solicitacao_empresa(
     item.transferida_em = agora_utc()
 
     if destino_e_interno:
-        _sincronizar_copia_transferencia(db, item, destino)
+        try:
+            if not status_reserva_confirmada(item.status) or item.cancelado_em:
+                raise HTTPException(409, "Somente contratos aprovados e ativos podem ser repassados.")
+            _sincronizar_copia_transferencia(db, item, destino)
+        except HTTPException as exc:
+            db.rollback()
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}", status_code=303)
     elif item.transferencia_copia_id:
         # Se mudou de uma empresa interna para "Outros", desativa a antiga cópia.
         copia = db.get(Solicitacao, item.transferencia_copia_id)
         if copia:
             copia.cancelado_em = copia.cancelado_em or agora_utc()
+            copia.status = "cancelada"
+            retirar_solicitacao_da_operacao(db, copia)
         item.transferencia_copia_id = None
+        try:
+            _validar_estoque_antes_de_confirmar(db, empresa, item)
+            criar_eventos_operacionais(db, item)
+        except HTTPException as exc:
+            db.rollback()
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}", status_code=303)
 
     if mudou_destino_ou_valor:
         item.repasse_pago_em = None
@@ -14453,6 +14566,7 @@ def salvar_edicao_solicitacao(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     data_anterior_contrato = item.data_evento
 
     if status in ["aguardando_nova_data", "cancelada", "cancelado_cliente", "rejeitada"]:
@@ -14582,6 +14696,7 @@ def atualizar_status_solicitacao(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
 
     status_permitidos = ["reserva_confirmada", "aguardando_pagamento", "aguardando_nova_data", "cancelada"]
     if status in status_permitidos:
@@ -15806,6 +15921,7 @@ def salvar_solicitacao_completa(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id or not item.cliente:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     data_anterior_contrato = item.data_evento
 
     produtos = db.query(ProdutoServico).filter_by(empresa_id=empresa.id, ativo=True).order_by(ProdutoServico.nome).all()
@@ -20528,6 +20644,7 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
     total_alugueis_mes = 0
     solicitacoes = db.query(Solicitacao).filter(
         Solicitacao.empresa_id == empresa.id,
+        or_(_filtro_reserva_fisica(), Solicitacao.status.in_(["cancelada", "cancelado_cliente", "rejeitada"])),
         _agenda_desde(inicio_mes),
         Solicitacao.data_evento <= fim_mes,
     ).all()
@@ -20567,7 +20684,7 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
         Agenda.empresa_id == empresa.id,
         Agenda.data >= inicio_mes,
         Agenda.data <= fim_mes,
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
     ).all()
     mapa_op = mapa_equipamentos(db, [op.solicitacao for op in agendas])
     vistos_op = set()
@@ -20651,7 +20768,7 @@ def relatorio_estoque_operacao(
         Agenda.empresa_id == empresa.id,
         Agenda.data == dia,
         Agenda.tipo_evento == "entrega",
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
     ).all()
     ids_saidas = {int(a.solicitacao_id) for a in agenda_dia}
     ids_preparar = {int(a.solicitacao_id) for a in agenda_dia if a.status_operacional != "concluido"}
@@ -21013,7 +21130,7 @@ def agenda(
     if cancelados:
         filtros_status.append("cancelados")
 
-    q = db.query(Solicitacao).filter_by(empresa_id=empresa.id)
+    q = db.query(Solicitacao).filter_by(empresa_id=empresa.id).filter(or_(_filtro_reserva_fisica(), Solicitacao.status.in_(list(status_cancelados))))
     if data_inicial:
         q = q.filter(_agenda_desde(datetime.strptime(data_inicial, "%Y-%m-%d").date()))
     if data_final:
@@ -23964,6 +24081,7 @@ async def salvar_opcionais_cliente(slug: str, solicitacao_id: str, request: Requ
     item = db.query(Solicitacao).filter_by(empresa_id=empresa.id, public_token=solicitacao_id).with_for_update().first()
     if not item or not item.contrato_id or not item.itens:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     base_url = f"/e/{slug}/contrato/{_ref_publica(db, item)}/opcionais"
     if item.status in {"cancelado_cliente", "cancelada", "rejeitada", "aguardando_nova_data"}:
         return RedirectResponse(base_url+"?erro=encerrado", status_code=303)
@@ -24293,6 +24411,7 @@ def salvar_dados_contrato_cliente(
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
     if not empresa or not item or item.empresa_id != empresa.id or not item.cliente:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     if status_reserva_confirmada(item.status) or item.status in {"aceite_pagamento_pendente", "cancelado_cliente"}:
         return RedirectResponse(f"/e/{slug}/contrato/{_ref_publica(db, item)}", status_code=303)
 
@@ -24355,6 +24474,7 @@ def cancelar_contrato(slug: str, solicitacao_id: str, db: Session = Depends(get_
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
     if not empresa or not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     if item.status != "cancelado_cliente":
         item.status = "cancelado_cliente"
         item.cancelado_em = agora_utc()
@@ -25423,7 +25543,7 @@ def _estoque_fisico_projetado(db: Session, empresa: Empresa, data_operacao: date
             Agenda.tipo_evento == "entrega",
             Agenda.data < data_operacao,
             Agenda.status_operacional == "concluido",
-            Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+            Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
         ).all()
     )
     for entrega in entregas:
@@ -25457,7 +25577,7 @@ def _montar_candidatos_rota(db: Session, empresa: Empresa, data_operacao: date, 
 
     q = db.query(Agenda).join(Solicitacao, Agenda.solicitacao_id == Solicitacao.id).filter(
         Agenda.empresa_id == empresa.id,
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
     )
     # A equipe restringe operações atribuídas a outra equipe, mas mantém as ainda não atribuídas.
     if equipe_id:
