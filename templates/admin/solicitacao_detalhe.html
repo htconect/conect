@@ -142,7 +142,7 @@
   </div>
 </section>
 
-<details class="accordion transferencia-contrato" {% if diagnostico_repasse or request.query_params.get("repasse_validado") or request.query_params.get("erro") %}open{% endif %}>
+<details id="transferencia-contrato" class="accordion transferencia-contrato" {% if diagnostico_repasse or request.query_params.get("repasse_validado") or request.query_params.get("erro") %}open{% endif %}>
   <summary>
     <span>Transferência para outra empresa</span>
     {% if item.empresa_transferida %}
@@ -167,12 +167,28 @@
     </label>
     <small>Para repasses anteriores, selecione a mesma empresa e salve novamente para validar a movimentação física. </small>
     <small>O sistema confere todos os equipamentos, componentes dos combos e opcionais durante o período da reserva. Se faltar algum item, nenhuma transferência será realizada.</small>
+    {% if diagnostico_repasse and not diagnostico_repasse.validado %}
+    <div style="grid-column:1/-1;border:1px solid #d97706;padding:12px;border-radius:8px">
+      <b>Regularizar transferência física</b>
+      {% if erro %}<p role="alert" style="color:#b91c1c"><b>Repasse não realizado:</b> {{ erro }}</p>{% elif diagnostico_repasse.erro %}<p role="alert" style="color:#b91c1c">{{ diagnostico_repasse.erro }}</p>{% endif %}
+      <p>Confira o equipamento correspondente no estoque da empresa já selecionada. Selecione somente equipamentos fisicamente equivalentes.</p>
+      {% for m in diagnostico_repasse.mapeamentos %}
+      {% if m.opcoes %}<label>{{ m.nome }} ({{ m.quantidade }} un.)
+        <select name="equipamentos_destino">
+          <option value="{{ m.linha }}:0">Localizar automaticamente pelo nome</option>
+          {% for p in m.opcoes %}<option value="{{ m.linha }}:{{ p.id }}">{{ p.nome }} — cadastro #{{ p.id }}</option>{% endfor %}
+        </select>
+      </label>{% endif %}
+      {% endfor %}
+      <small>As opções acima pertencem à empresa do repasse atual. Ao trocar a empresa, volte à seleção automática.</small>
+    </div>
+    {% elif erro %}<p role="alert" style="color:#b91c1c;grid-column:1/-1">{{ erro }}</p>{% endif %}
     <button type="submit" class="botao">Validar estoque e salvar transferência</button>
   </form>
   {% if diagnostico_repasse %}
     <div class="box">
       <b>Conferência de estoque — {{ diagnostico_repasse.data.strftime('%d/%m/%Y') }}</b>
-      {% if not diagnostico_repasse.validado %}<p>Repasse registrado, mas sem transferência física validada. Salve novamente e confira eventuais erros.</p>{% endif %}
+      {% if not diagnostico_repasse.validado %}<p>Repasse registrado, mas sem transferência física validada. O estoque permanece na origem. Confira o equipamento correspondente e o motivo do bloqueio acima.</p>{% endif %}
       <p>Contrato de destino: {{ diagnostico_repasse.copia_id or 'Não criado' }}</p>
       {% for linha in diagnostico_repasse.linhas %}
       <p>{{ linha.empresa }} — {{ linha.produto }}: {{ linha.quantidade }} unidade(s) reservada(s) por este contrato; {% if linha.livres is not none %}{{ linha.livres }} disponível(is) na vitrine{% else %}sem saldo publicado para este item{% endif %}.</p>

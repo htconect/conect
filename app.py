@@ -13929,7 +13929,18 @@ def _diagnostico_repasse_estoque(db, origem):
     copia = _copia_repasse_validada(db, origem)
     dia = origem.data_evento
     resultado = {'validado': bool(copia), 'copia_id': copia.id if copia else origem.transferencia_copia_id,
-                 'data': dia, 'linhas': []}
+                 'data': dia, 'linhas': [], 'erro': None, 'mapeamentos': []}
+    if not copia:
+        try:
+            _mapear_estoque_transferencia(db, origem, destino)
+        except HTTPException as exc:
+            resultado['erro'] = str(exc.detail)
+        produtos_destino = db.query(ProdutoServico).filter_by(empresa_id=destino.id, ativo=True).order_by(ProdutoServico.nome, ProdutoServico.id).all()
+        for linha in origem.itens:
+            p_origem = db.get(ProdutoServico, linha.produto_id or (origem.produto_id if len(origem.itens) == 1 else None)) if (linha.produto_id or (origem.produto_id if len(origem.itens) == 1 else None)) else None
+            # Escolha explícita apenas de equipamentos avulsos. Combos continuam exigindo composição equivalente.
+            opcoes = [p for p in produtos_destino if p_origem and not p_origem.eh_combo and not p.eh_combo and p.tipo_cadastro == p_origem.tipo_cadastro == 'principal']
+            resultado['mapeamentos'].append({'linha': linha.id, 'nome': linha.nome, 'quantidade': linha.quantidade, 'opcoes': opcoes})
     for empresa_id, contrato in ((origem.empresa_id, origem), (destino.id, copia)):
         emp = db.get(Empresa, empresa_id)
         reservas = _reservas_ativas_na_data(db, empresa_id, dia)
@@ -13946,7 +13957,8 @@ def _diagnostico_repasse_estoque(db, origem):
     return resultado
 
 
-def _mapear_estoque_transferencia(db, origem, destino):
+def _mapear_estoque_transferencia(db, origem, destino, escolhas=None):
+    escolhas = escolhas or {}
     def chave(nome):
         return _normalizar_texto(nome)
 
@@ -13965,15 +13977,21 @@ def _mapear_estoque_transferencia(db, origem, destino):
     recursos_d = {r.id: r for r in _itens_estoque_empresa(db, destino.id, somente_ativos=False)}
     def assinatura(vinculos, cadastro):
         return sorted((chave(cadastro[rid].nome), qtd) for rid, qtd in vinculos.items() if rid in cadastro)
-    def produto(pid, nome):
+    def produto(pid, nome, escolha=None):
         o = produtos_o.get(pid) if pid else None
         if not o:
             encontrados = [r for r in produtos_o.values() if chave(r.nome) == chave(nome)]
             if len(encontrados) != 1:
                 raise HTTPException(409, f"Vincule o item {nome} ao estoque da origem antes do repasse.")
             o = encontrados[0]
-        d = localizar(ProdutoServico, o.nome)
-        if (assinatura(raizes_o.get(o.id, {}), produtos_o) != assinatura(raizes_d.get(d.id, {}), produtos_d)
+        if escolha:
+            d = produtos_d.get(escolha)
+            if (not d or not d.ativo or o.eh_combo or d.eh_combo or o.tipo_cadastro != 'principal' or d.tipo_cadastro != 'principal'):
+                raise HTTPException(409, f"Equipamento de destino inválido para {o.nome}.")
+        else:
+            d = localizar(ProdutoServico, o.nome)
+        raizes_iguais = (raizes_o.get(o.id) == {o.id: 1} and raizes_d.get(d.id) == {d.id: 1}) if escolha else assinatura(raizes_o.get(o.id, {}), produtos_o) == assinatura(raizes_d.get(d.id, {}), produtos_d)
+        if (not raizes_iguais
             or assinatura(mapa_o.get(o.id, {}), recursos_o) != assinatura(mapa_d.get(d.id, {}), recursos_d)
             or bool(o.eh_combo) != bool(d.eh_combo)
             or o.tipo_cadastro != d.tipo_cadastro):
@@ -13987,7 +14005,7 @@ def _mapear_estoque_transferencia(db, origem, destino):
             raise HTTPException(409, "Recurso da origem não encontrado.")
         return localizar(ItemProdutoServicoEstoque, o.nome).id
 
-    linhas = [(r, produto(r.produto_id or (origem.produto_id if len(origem.itens) == 1 else None), r.nome)) for r in origem.itens]
+    linhas = [(r, produto(r.produto_id or (origem.produto_id if len(origem.itens) == 1 else None), r.nome, escolhas.get(r.id))) for r in origem.itens]
     if not linhas:
         raise HTTPException(409, "O contrato precisa ter equipamentos cadastrados para ser repassado.")
     opcionais = []
@@ -14004,9 +14022,9 @@ def _mapear_estoque_transferencia(db, origem, destino):
     return linhas, opcionais, ajustes
 
 
-def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: Empresa) -> Solicitacao:
+def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: Empresa, escolhas=None) -> Solicitacao:
     """Cria/atualiza a cópia operacional da transferência sem duplicar recebimentos do cliente."""
-    linhas, opcionais, ajustes = _mapear_estoque_transferencia(db, origem, destino)
+    linhas, opcionais, ajustes = _mapear_estoque_transferencia(db, origem, destino, escolhas)
     copia = db.get(Solicitacao, origem.transferencia_copia_id) if origem.transferencia_copia_id else None
     if copia and copia.empresa_id != destino.id:
         # O contrato mudou de empresa de destino. Preservamos o histórico da cópia anterior,
@@ -14147,6 +14165,7 @@ def transferir_solicitacao_empresa(
     valor_repasse: str = Form(""),
     db: Session = Depends(get_db),
     empresa: Empresa = Depends(empresa_logada),
+    equipamentos_destino: list[str] = Form([]),
 ):
     """Transfere o contrato preservando a origem e, quando possível, cria a cópia na empresa de destino."""
     item = db.get(Solicitacao, solicitacao_id)
@@ -14163,18 +14182,18 @@ def transferir_solicitacao_empresa(
         legadas = db.query(Solicitacao).filter_by(transferencia_origem_id=item.id,
             empresa_id=item.empresa_transferida_id, cancelado_em=None).all()
         if len(legadas) > 1:
-            raise HTTPException(409, "Existem várias cópias ativas deste repasse. Revise os contratos antes de continuar.")
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote('Existem várias cópias ativas deste repasse. Revise os contratos antes de continuar.')}#transferencia-contrato", status_code=303)
         if legadas:
             item.transferencia_copia_id = legadas[0].id
     for sid in (item.id, item.transferencia_copia_id):
         if sid and db.query(Agenda.id).filter(Agenda.solicitacao_id == sid,
                 Agenda.status_operacional.in_(["concluido", "a_caminho"])).first():
-            raise HTTPException(409, "Não é possível alterar o repasse após o início da operação.")
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote('Não é possível alterar o repasse após o início da operação.')}#transferencia-contrato", status_code=303)
 
     if item.transferencia_copia_id and empresa_destino_id != item.empresa_transferida_id:
         if (db.query(Pagamento.id).filter(Pagamento.solicitacao_id == item.transferencia_copia_id).first()
                 or db.query(VinculoRepasseBanco.id).filter(VinculoRepasseBanco.solicitacao_id == item.id).first()):
-            raise HTTPException(409, "Desfaça os recebimentos e a conciliação do repasse antes de mudar a empresa executora.")
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote('Desfaça os recebimentos e a conciliação do repasse antes de mudar a empresa executora.')}#transferencia-contrato", status_code=303)
 
     if not empresa_destino_id:
         # Remoção da transferência: não apagamos a cópia para preservar histórico; apenas a cancelamos.
@@ -14198,7 +14217,7 @@ def transferir_solicitacao_empresa(
                 criar_eventos_operacionais(db, item)
         except HTTPException as exc:
             db.rollback()
-            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}", status_code=303)
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}#transferencia-contrato", status_code=303)
         db.commit()
         return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}", status_code=303)
 
@@ -14233,10 +14252,32 @@ def transferir_solicitacao_empresa(
         try:
             if not status_reserva_confirmada(item.status) or item.cancelado_em:
                 raise HTTPException(409, "Somente contratos aprovados e ativos podem ser repassados.")
-            _sincronizar_copia_transferencia(db, item, destino)
+            escolhas = {}
+            if isinstance(equipamentos_destino, list):
+                for entrada in equipamentos_destino:
+                    try:
+                        linha_id, produto_id = map(int, entrada.split(':'))
+                    except (ValueError, AttributeError):
+                        raise HTTPException(409, "Seleção de equipamento inválida.")
+                    if linha_id not in {r.id for r in item.itens}:
+                        raise HTTPException(409, "Item não pertence ao contrato original.")
+                    if produto_id:
+                        escolhas[linha_id] = produto_id
+            # Uma cópia já validada conserva a correspondência explícita ao salvar novamente.
+            anterior = _copia_repasse_validada(db, item)
+            if anterior and anterior.empresa_id == destino.id:
+                for linha in item.itens:
+                    candidatos = {r.produto_id for r in anterior.itens if r.nome == linha.nome and r.produto_id}
+                    if len(candidatos) == 1:
+                        pid = next(iter(candidatos))
+                        po = db.get(ProdutoServico, linha.produto_id) if linha.produto_id else None
+                        pd = db.get(ProdutoServico, pid)
+                        if po and pd and not po.eh_combo and not pd.eh_combo and po.tipo_cadastro == pd.tipo_cadastro == 'principal':
+                            escolhas.setdefault(linha.id, pid)
+            _sincronizar_copia_transferencia(db, item, destino, escolhas)
         except HTTPException as exc:
             db.rollback()
-            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}", status_code=303)
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}#transferencia-contrato", status_code=303)
     elif item.transferencia_copia_id:
         # Se mudou de uma empresa interna para "Outros", desativa a antiga cópia.
         copia = db.get(Solicitacao, item.transferencia_copia_id)
@@ -14250,7 +14291,7 @@ def transferir_solicitacao_empresa(
             criar_eventos_operacionais(db, item)
         except HTTPException as exc:
             db.rollback()
-            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}", status_code=303)
+            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}#transferencia-contrato", status_code=303)
 
     if mudou_destino_ou_valor:
         item.repasse_pago_em = None
