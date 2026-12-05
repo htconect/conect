@@ -142,7 +142,7 @@
   </div>
 </section>
 
-<details class="accordion transferencia-contrato">
+<details class="accordion transferencia-contrato" {% if diagnostico_repasse or request.query_params.get("repasse_validado") or request.query_params.get("erro") %}open{% endif %}>
   <summary>
     <span>Transferência para outra empresa</span>
     {% if item.empresa_transferida %}
@@ -169,6 +169,16 @@
     <small>O sistema confere todos os equipamentos, componentes dos combos e opcionais durante o período da reserva. Se faltar algum item, nenhuma transferência será realizada.</small>
     <button type="submit" class="botao">Validar estoque e salvar transferência</button>
   </form>
+  {% if diagnostico_repasse %}
+    <div class="box">
+      <b>Conferência de estoque — {{ diagnostico_repasse.data.strftime('%d/%m/%Y') }}</b>
+      {% if not diagnostico_repasse.validado %}<p>Repasse registrado, mas sem transferência física validada. Salve novamente e confira eventuais erros.</p>{% endif %}
+      <p>Contrato de destino: {{ diagnostico_repasse.copia_id or 'Não criado' }}</p>
+      {% for linha in diagnostico_repasse.linhas %}
+      <p>{{ linha.empresa }} — {{ linha.produto }}: {{ linha.quantidade }} unidade(s) reservada(s) por este contrato; {% if linha.livres is not none %}{{ linha.livres }} disponível(is) na vitrine{% else %}sem saldo publicado para este item{% endif %}.</p>
+      {% endfor %}
+    </div>
+  {% endif %}
   {% if item.empresa_transferida %}
     <p class="texto-discreto">
       Este contrato continua no histórico desta empresa.

@@ -7233,6 +7233,10 @@ def _anexar_analise_estoque(db: Session, solicitacoes):
 def _alugado_por_produto_data(db: Session, empresa_id: int, data_consulta: date,
                                excluir_solicitacao_id: int | None = None) -> dict[int, int]:
     reservas = _reservas_ativas_na_data(db, empresa_id, data_consulta, excluir_solicitacao_id)
+    return _quantidades_produtos_reservas(reservas)
+
+
+def _quantidades_produtos_reservas(reservas):
     totais: dict[int, int] = {}
     for reserva in reservas:
         if reserva.produto_id and not any(ri.produto_id for ri in reserva.itens):
@@ -9684,16 +9688,7 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
             excluidos_por_produto.setdefault(int(pid), set()).add(int(oid))
 
     reservas_do_dia = _reservas_ativas_na_data(db, empresa.id, data_consulta)
-    alugado_por_produto: dict[int, int] = {}
-    for reserva in reservas_do_dia:
-        if reserva.produto_id and not any(ri.produto_id for ri in reserva.itens):
-            pid = reserva.produto_id
-            alugado_por_produto[pid] = alugado_por_produto.get(pid, 0) + 1
-        for ri in reserva.itens:
-            if not ri.produto_id:
-                continue
-            pid = int(ri.produto_id)
-            alugado_por_produto[pid] = alugado_por_produto.get(pid, 0) + max(1, int(ri.quantidade or 1))
+    alugado_por_produto = _quantidades_produtos_reservas(reservas_do_dia)
 
     produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id)
     usa_recursos = _empresa_modulo_ativo(empresa, 'recursos')
@@ -13845,6 +13840,7 @@ def detalhe_solicitacao(solicitacao_id: int, request: Request, db: Session = Dep
     return templates.TemplateResponse("admin/solicitacao_detalhe.html",
                                       {"request": request, "item": item, "empresa": empresa, "produtos": produtos,
                                        "contratos": contratos, "empresas_transferencia": empresas_transferencia,
+                                       "diagnostico_repasse": _diagnostico_repasse_estoque(db, item),
                                        "mensagens": mensagens, "cobrancas_infinitepay": cobrancas_infinitepay,
                                        "infinitepay_ttl_horas": INFINITEPAY_CHECKOUT_TTL_HOURS,
                                        "fluxo_infinitepay": _infinitepay_habilitada(empresa),
@@ -13922,6 +13918,32 @@ def _copiar_modelo_contrato_para_empresa(db: Session, contrato_origem: Contrato 
     db.add(contrato)
     db.flush()
     return contrato
+
+
+def _diagnostico_repasse_estoque(db, origem):
+    if not origem.empresa_transferida_id or not origem.data_evento:
+        return None
+    destino = db.get(Empresa, origem.empresa_transferida_id)
+    if not destino or (destino.nome or '').strip().lower() in {'outros', 'outro', 'externo', 'empresa externa'}:
+        return None
+    copia = _copia_repasse_validada(db, origem)
+    dia = origem.data_evento
+    resultado = {'validado': bool(copia), 'copia_id': copia.id if copia else origem.transferencia_copia_id,
+                 'data': dia, 'linhas': []}
+    for empresa_id, contrato in ((origem.empresa_id, origem), (destino.id, copia)):
+        emp = db.get(Empresa, empresa_id)
+        reservas = _reservas_ativas_na_data(db, empresa_id, dia)
+        ids = {r.id for r in reservas}
+        produtos = _quantidades_produtos_reservas([contrato]) if contrato else {}
+        saldos = {r['produto'].id: r['disponiveis'] for r in _itens_vitrine_publica(db, emp, dia, apenas_disponibilidade=True)}
+        for pid, qtd in produtos.items():
+            produto = db.get(ProdutoServico, pid)
+            resultado['linhas'].append({'empresa': emp.nome, 'produto': produto.nome if produto else str(pid),
+                'quantidade': qtd if contrato.id in ids else 0, 'livres': saldos.get(pid), 'contrato': contrato.id})
+        if not produtos:
+            resultado['linhas'].append({'empresa': emp.nome, 'produto': 'Sem vínculo físico validado',
+                'quantidade': 0, 'livres': None, 'contrato': contrato.id if contrato else None})
+    return resultado
 
 
 def _mapear_estoque_transferencia(db, origem, destino):
@@ -14074,6 +14096,16 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
             or not any(r.id == copia.id for r in _reservas_ativas_na_data(db, destino.id, copia.data_evento))
             or any(r.id == origem.id for r in _reservas_ativas_na_data(db, origem.empresa_id, origem.data_evento))):
         raise HTTPException(409, "Não foi possível confirmar a movimentação física do estoque. Repasse não realizado.")
+    esperado = {}
+    for linha, pid in linhas:
+        esperado[pid] = esperado.get(pid, 0) + max(1, int(linha.quantidade or 1))
+    fim = copia.retirada_data if copia.retirada_data and copia.retirada_data > copia.data_evento else copia.data_evento + timedelta(days=1)
+    for delta in range((fim - copia.data_evento).days):
+        dia = copia.data_evento + timedelta(days=delta)
+        reservas_destino = _reservas_ativas_na_data(db, destino.id, dia)
+        efetivo = _quantidades_produtos_reservas([r for r in reservas_destino if r.id == copia.id])
+        if efetivo != esperado or any(r.id == origem.id for r in _reservas_ativas_na_data(db, origem.empresa_id, dia)):
+            raise HTTPException(409, f"Repasse não confirmado: divergência de quantidade em {dia:%d/%m/%Y}.")
     for cobranca in db.query(InfinitePayCobranca).filter_by(empresa_id=origem.empresa_id,
             solicitacao_id=origem.id, status="AGUARDANDO_PAGAMENTO").all():
         cobranca.status = "ENCERRADA_APOS_PAGAMENTO"
@@ -14127,6 +14159,13 @@ def transferir_solicitacao_empresa(
     for eid in sorted(ids_empresas):
         _bloquear_estoque_antes_de_reservar(db, eid)
     db.refresh(item, with_for_update=True)
+    if not item.transferencia_copia_id and item.empresa_transferida_id:
+        legadas = db.query(Solicitacao).filter_by(transferencia_origem_id=item.id,
+            empresa_id=item.empresa_transferida_id, cancelado_em=None).all()
+        if len(legadas) > 1:
+            raise HTTPException(409, "Existem várias cópias ativas deste repasse. Revise os contratos antes de continuar.")
+        if legadas:
+            item.transferencia_copia_id = legadas[0].id
     for sid in (item.id, item.transferencia_copia_id):
         if sid and db.query(Agenda.id).filter(Agenda.solicitacao_id == sid,
                 Agenda.status_operacional.in_(["concluido", "a_caminho"])).first():
@@ -21844,7 +21883,7 @@ def vitrine_publica(
         "responsavel_vitrine_token": _resolver_responsavel_link_vitrine(db, empresa, u=u, r=r),
         "bloqueio_data": None if oferta_periodo else bloqueio_data,
         "oferta_periodo": oferta_periodo,
-    })
+    }, headers={"Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache"})
 
 
 @app.get("/e/{slug}/s/{codigo}", response_class=HTMLResponse)
