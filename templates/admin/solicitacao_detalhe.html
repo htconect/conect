@@ -171,7 +171,7 @@
     <div style="grid-column:1/-1;border:1px solid #d97706;padding:12px;border-radius:8px">
       <b>Regularizar transferência física</b>
       {% if erro %}<p role="alert" style="color:#b91c1c"><b>Repasse não realizado:</b> {{ erro }}</p>{% elif diagnostico_repasse.erro %}<p role="alert" style="color:#b91c1c">{{ diagnostico_repasse.erro }}</p>{% endif %}
-      <p>Confira o equipamento correspondente no estoque da empresa já selecionada. Selecione somente equipamentos fisicamente equivalentes.</p>
+      <p>Confira o equipamento correspondente no estoque da empresa já selecionada. Selecione somente equipamentos fisicamente equivalentes. Para equipamentos avulsos, serão reservados os recursos próprios do cadastro de destino; os opcionais contratados continuam obrigatórios.</p>
       {% for m in diagnostico_repasse.mapeamentos %}
       {% if m.opcoes %}<label>{{ m.nome }} ({{ m.quantidade }} un.)
         <select name="equipamentos_destino">

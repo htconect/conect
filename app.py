@@ -13991,8 +13991,14 @@ def _mapear_estoque_transferencia(db, origem, destino, escolhas=None):
         else:
             d = localizar(ProdutoServico, o.nome)
         raizes_iguais = (raizes_o.get(o.id) == {o.id: 1} and raizes_d.get(d.id) == {d.id: 1}) if escolha else assinatura(raizes_o.get(o.id, {}), produtos_o) == assinatura(raizes_d.get(d.id, {}), produtos_d)
+        # Equipamentos avulsos equivalentes usam os recursos próprios do destino.
+        # Combos e opcionais avulsos preservam a comparação estrita da composição.
+        avulso = (not o.eh_combo and not d.eh_combo
+                  and o.tipo_cadastro == d.tipo_cadastro == 'principal'
+                  and raizes_o.get(o.id) == {o.id: 1}
+                  and raizes_d.get(d.id) == {d.id: 1})
         if (not raizes_iguais
-            or assinatura(mapa_o.get(o.id, {}), recursos_o) != assinatura(mapa_d.get(d.id, {}), recursos_d)
+            or (not avulso and assinatura(mapa_o.get(o.id, {}), recursos_o) != assinatura(mapa_d.get(d.id, {}), recursos_d))
             or bool(o.eh_combo) != bool(d.eh_combo)
             or o.tipo_cadastro != d.tipo_cadastro):
             raise HTTPException(409, f"Composição de estoque diferente na empresa {destino.nome}: {o.nome}.")
