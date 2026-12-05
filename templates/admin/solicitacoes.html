@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% block conteudo %}
 <p><a class="voltar" href="/painel">← Voltar ao painel</a></p>
-<h1>{{ total_equipamentos }} equipamentos</h1><p class="texto-discreto">{{ itens|length }} contratos e reservas nos filtros selecionados</p>
+<h1>{{ total_equipamentos }} equipamentos</h1><p class="texto-discreto">{% if modo_agenda %}{{ total_ativos_agenda }} contratos locais · {{ itens|length }} registros exibidos{% else %}{{ itens|length }} contratos e reservas nos filtros selecionados{% endif %}</p>
 
 <form method="get" class="filtro-periodo filtro-periodo-contratos" style="margin-bottom:14px">
+  {% if modo_agenda %}<input type="hidden" name="locacao" value="1"><a href="/painel/solicitacoes">Consultar histórico geral, incluindo repasses</a>{% endif %}
   <label class="contratos-busca">
     <span>Buscar cliente</span>
     <input name="busca" value="{{ busca or '' }}" placeholder="Nome, WhatsApp, CPF ou CNPJ">
@@ -23,7 +24,7 @@
   </div>
   <div class="contratos-acoes-filtros">
     <button class="botao" type="submit"><i class="bi bi-funnel"></i> Filtrar</button>
-    <a class="botao-secundario" href="/painel/solicitacoes"><i class="bi bi-x-circle"></i> Limpar filtros</a>
+    <a class="botao-secundario" href="/painel/solicitacoes{% if modo_agenda %}?locacao=1&ativos=1{% endif %}"><i class="bi bi-x-circle"></i> Limpar filtros</a>
   </div>
 </form>
 
@@ -47,6 +48,7 @@
         · {{ mapa_equipamentos.get(s.id, 0) }} equip. · {{ s.bairro or '-' }}
       </small>
       {% if eh_credito %}<small class="financeiro-mini">Situação: Em crédito</small>{% elif eh_cancelado %}<small class="financeiro-mini">Situação: Cancelado</small>{% endif %}
+      {% if not modo_agenda and s.empresa_transferida_id %}<small class="financeiro-mini">Repasse registrado · empresa #{{ s.empresa_transferida_id }}</small>{% elif s.transferencia_origem_id %}<small class="financeiro-mini">Recebido por repasse</small>{% endif %}
       {% if s.responsavel_contrato_exibicao %}<small class="responsavel-card-mini">Resp.: {{ s.responsavel_contrato_exibicao }}</small>{% endif %}
     </div>
     <span class="seta-card">›</span>

@@ -1212,9 +1212,37 @@ def _proteger_edicao_repasse(item):
         raise HTTPException(409, "Contrato repassado: remova a transferência no contrato original antes de alterar datas, itens ou status.")
 
 
+def _filtro_agenda_empresa_executora():
+    origem = aliased(Solicitacao)
+    copia_valida = select(origem.id).where(
+        origem.id == Solicitacao.transferencia_origem_id,
+        origem.transferencia_copia_id == Solicitacao.id,
+        origem.empresa_transferida_id == Solicitacao.empresa_id,
+    ).correlate(Solicitacao).exists()
+    return and_(_filtro_reserva_fisica(), or_(
+        Solicitacao.transferencia_origem_id.is_(None),
+        and_(Solicitacao.humiat_status == "transferencia_estoque_validado", copia_valida),
+    ))
+
+
+def _agenda_empresa_executora(item):
+    if not _reserva_fisica_local(item):
+        return False
+    if not item.transferencia_origem_id:
+        return True
+    db = object_session(item)
+    origem = db.get(Solicitacao, item.transferencia_origem_id) if db is not None else None
+    return bool(origem and _copia_repasse_validada(db, origem) == item)
+
+
+def _agenda_contabilizavel(item):
+    return _agenda_empresa_executora(item) and (item.status or "") not in {
+        "cancelada", "cancelado_cliente", "rejeitada", "aguardando_nova_data", "vitrine_pre_reserva"}
+
+
 def contrato_aprovado_para_operacao(item: Solicitacao | None) -> bool:
     """Somente contratos efetivamente aprovados podem entrar na Operação/Inteligência."""
-    return bool(item and _reserva_fisica_local(item) and status_reserva_confirmada(item.status) and reserva_tem_itens(item))
+    return bool(item and _agenda_empresa_executora(item) and status_reserva_confirmada(item.status) and reserva_tem_itens(item))
 
 
 def status_em_contrato(status: str) -> bool:
@@ -12912,7 +12940,7 @@ def preparar_reservas(
     # Regra central: a Operação trabalha exclusivamente com contratos aprovados/aceitos.
     # Rascunhos, aguardando aceite, crédito, cancelados e qualquer outro status ficam fora no backend.
     q = q.join(Solicitacao, Agenda.solicitacao_id == Solicitacao.id).filter(
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_agenda_empresa_executora(),
     )
     itens = (
         q.options(
@@ -13433,6 +13461,11 @@ def solicitacoes(
         .filter(Solicitacao.empresa_id == empresa.id)
     )
 
+    modo_agenda = request.query_params.get("locacao") == "1"
+    if modo_agenda:
+        q = q.filter(or_(_filtro_agenda_empresa_executora(),
+            Solicitacao.status.in_(["cancelada", "cancelado_cliente", "rejeitada"])))
+
     busca_limpa = str(busca or "").strip()
     if busca_limpa:
         termo_num = limpar_identificador(busca_limpa)
@@ -13490,9 +13523,11 @@ def solicitacoes(
     ).all()
     _anexar_responsaveis_exibicao(itens)
     mapa_qtd = mapa_equipamentos(db, itens)
+    ativos_contagem = [i for i in itens if _agenda_contabilizavel(i)] if modo_agenda else itens
     return templates.TemplateResponse("admin/solicitacoes.html", {
-        "mapa_equipamentos": mapa_qtd, "total_equipamentos": total_equipamentos(itens, mapa_qtd),
-        "resumo_dias": _resumo_diario_equipamentos(itens, mapa_qtd, inicio, fim),
+        "mapa_equipamentos": mapa_qtd, "total_equipamentos": total_equipamentos(ativos_contagem, mapa_qtd),
+        "resumo_dias": _resumo_diario_equipamentos(ativos_contagem, mapa_qtd, inicio, fim),
+        "modo_agenda": modo_agenda, "total_ativos_agenda": len(ativos_contagem),
         "request": request, "empresa": empresa, "itens": itens, "busca": busca_limpa,
         "data_inicial": inicio.isoformat() if inicio else "",
         "data_final": fim.isoformat() if fim else "",
@@ -20600,7 +20635,7 @@ def _google_calendar_sincronizar_solicitacao_manual(
     qualquer automação escondida no fluxo do contrato.
     """
     status = (item.status or "").strip().lower()
-    if status in {"aguardando_nova_data", "cancelada", "cancelado_cliente", "rejeitada"}:
+    if not _agenda_empresa_executora(item) or status in {"aguardando_nova_data", "cancelada", "cancelado_cliente", "rejeitada"}:
         if item.google_calendar_event_id:
             _google_calendar_excluir_evento(db, empresa, item)
             return "excluido"
@@ -20670,7 +20705,7 @@ def google_calendar_sincronizar_operacao(
     sincronizados = ignorados = excluidos = erros = 0
     for agenda_item in eventos:
         item = agenda_item.solicitacao
-        if not item or item.status not in STATUS_CONTRATO_APROVADO or not agenda_item.roteirizado:
+        if not item or not _agenda_empresa_executora(item) or item.status not in STATUS_CONTRATO_APROVADO or not agenda_item.roteirizado:
             ignorados += 1; continue
         etapa = agenda_item.tipo_evento or "entrega"
         try:
@@ -20819,7 +20854,7 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
     total_alugueis_mes = 0
     solicitacoes = db.query(Solicitacao).filter(
         Solicitacao.empresa_id == empresa.id,
-        or_(_filtro_reserva_fisica(), Solicitacao.status.in_(["cancelada", "cancelado_cliente", "rejeitada"])),
+        _filtro_agenda_empresa_executora(),
         _agenda_desde(inicio_mes),
         Solicitacao.data_evento <= fim_mes,
     ).all()
@@ -20859,7 +20894,7 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
         Agenda.empresa_id == empresa.id,
         Agenda.data >= inicio_mes,
         Agenda.data <= fim_mes,
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_agenda_empresa_executora(),
     ).all()
     mapa_op = mapa_equipamentos(db, [op.solicitacao for op in agendas])
     vistos_op = set()
@@ -20943,7 +20978,7 @@ def relatorio_estoque_operacao(
         Agenda.empresa_id == empresa.id,
         Agenda.data == dia,
         Agenda.tipo_evento == "entrega",
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_agenda_empresa_executora(),
     ).all()
     ids_saidas = {int(a.solicitacao_id) for a in agenda_dia}
     ids_preparar = {int(a.solicitacao_id) for a in agenda_dia if a.status_operacional != "concluido"}
@@ -21305,7 +21340,7 @@ def agenda(
     if cancelados:
         filtros_status.append("cancelados")
 
-    q = db.query(Solicitacao).filter_by(empresa_id=empresa.id).filter(or_(_filtro_reserva_fisica(), Solicitacao.status.in_(list(status_cancelados))))
+    q = db.query(Solicitacao).filter_by(empresa_id=empresa.id).filter(or_(_filtro_agenda_empresa_executora(), Solicitacao.status.in_(list(status_cancelados))))
     if data_inicial:
         q = q.filter(_agenda_desde(datetime.strptime(data_inicial, "%Y-%m-%d").date()))
     if data_final:
@@ -21373,12 +21408,13 @@ def agenda(
         BloqueioData.data_inicio <= fim_bloq, BloqueioData.data_fim >= inicio_bloq,
     ).order_by(BloqueioData.data_inicio.asc()).all()
     mapa_qtd = mapa_equipamentos(db, itens)
+    ativos_contagem = [i for i in itens if _agenda_contabilizavel(i)]
     return templates.TemplateResponse("admin/agenda.html", {
-        "mapa_equipamentos": mapa_qtd, "total_equipamentos": total_equipamentos(itens, mapa_qtd),
-        "resumo_dias": _resumo_diario_equipamentos(itens, mapa_qtd, inicio_bloq, fim_bloq),
+        "mapa_equipamentos": mapa_qtd, "total_equipamentos": total_equipamentos(ativos_contagem, mapa_qtd),
+        "resumo_dias": _resumo_diario_equipamentos(ativos_contagem, mapa_qtd, inicio_bloq, fim_bloq),
         "request": request,
         "itens": itens,
-        "total_itens": len(itens),
+        "total_itens": len(ativos_contagem),
         "empresa": empresa,
         "data_inicial": data_inicial,
         "data_final": data_final,
@@ -25746,7 +25782,7 @@ def _estoque_fisico_projetado(db: Session, empresa: Empresa, data_operacao: date
             Agenda.tipo_evento == "entrega",
             Agenda.data < data_operacao,
             Agenda.status_operacional == "concluido",
-            Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
+            Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_agenda_empresa_executora(),
         ).all()
     )
     for entrega in entregas:
@@ -25780,7 +25816,7 @@ def _montar_candidatos_rota(db: Session, empresa: Empresa, data_operacao: date, 
 
     q = db.query(Agenda).join(Solicitacao, Agenda.solicitacao_id == Solicitacao.id).filter(
         Agenda.empresa_id == empresa.id,
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_reserva_fisica(),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_agenda_empresa_executora(),
     )
     # A equipe restringe operações atribuídas a outra equipe, mas mantém as ainda não atribuídas.
     if equipe_id:
