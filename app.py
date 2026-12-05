@@ -14172,6 +14172,7 @@ def transferir_solicitacao_empresa(
     db: Session = Depends(get_db),
     empresa: Empresa = Depends(empresa_logada),
     equipamentos_destino: list[str] = Form([]),
+    confirmar_operacao_em_curso: bool = Form(False),
 ):
     """Transfere o contrato preservando a origem e, quando possível, cria a cópia na empresa de destino."""
     item = db.get(Solicitacao, solicitacao_id)
@@ -14191,10 +14192,30 @@ def transferir_solicitacao_empresa(
             return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote('Existem várias cópias ativas deste repasse. Revise os contratos antes de continuar.')}#transferencia-contrato", status_code=303)
         if legadas:
             item.transferencia_copia_id = legadas[0].id
+    # Uma previsão/roteirização não é uma entrega. A agenda só bloqueia
+    # definitivamente quando existe etapa fisicamente concluída.
     for sid in (item.id, item.transferencia_copia_id):
-        if sid and db.query(Agenda.id).filter(Agenda.solicitacao_id == sid,
-                Agenda.status_operacional.in_(["concluido", "a_caminho"])).first():
-            return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote('Não é possível alterar o repasse após o início da operação.')}#transferencia-contrato", status_code=303)
+        if not sid:
+            continue
+        eventos = db.query(Agenda).filter(Agenda.solicitacao_id == sid,
+            Agenda.status_operacional.in_(["concluido", "a_caminho"])).with_for_update().all()
+        for evento in eventos:
+            emp_evento = db.get(Empresa, evento.empresa_id)
+            nome_empresa = emp_evento.nome if emp_evento else str(evento.empresa_id)
+            etapa = "Retirada" if evento.tipo_evento == "retirada" else "Entrega"
+            motivo = None
+            if evento.status_operacional == "concluido":
+                motivo = (f"{nome_empresa}: {etapa} concluída na Operação do contrato #{sid} "
+                          f"(agenda #{evento.id}). Se o status estiver incorreto, corrija-o na Operação antes do repasse. "
+                          "Se o equipamento já foi entregue, não transfira a reserva.")
+            elif evento.tipo_evento == "retirada":
+                motivo = f"{nome_empresa}: retirada em andamento no contrato #{sid}. Repasse bloqueado."
+            elif confirmar_operacao_em_curso is not True:
+                motivo = (f"{nome_empresa}: entrega a caminho no contrato #{sid}. "
+                          "Confirme que a entrega ainda não ocorreu e que a equipe foi avisada para continuar.")
+            if motivo:
+                db.rollback()
+                return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(motivo)}#transferencia-contrato", status_code=303)
 
     if item.transferencia_copia_id and empresa_destino_id != item.empresa_transferida_id:
         if (db.query(Pagamento.id).filter(Pagamento.solicitacao_id == item.transferencia_copia_id).first()
