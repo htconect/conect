@@ -76,7 +76,7 @@
   {% endif %}
   {% if pode_equipamentos %}
   <section class="bloqueio-card" id="equipamentos">
-    <header><h2>2. Bloquear equipamento específico</h2><p>Bloqueio opcional por modelo: os demais equipamentos continuam disponíveis. Os contratos existentes são preservados.</p></header>
+    <header><h2>2. Bloquear equipamento específico</h2><p>Bloqueie uma quantidade física por manutenção ou todas as unidades do modelo comercialmente. Os contratos existentes são preservados.</p></header>
     <div class="bloqueio-conteudo">
       <form method="post" action="/painel/vitrine/bloqueios-produtos">
         <div class="bloqueio-campos">
@@ -88,17 +88,19 @@
           </label>
           <label>Data inicial <input type="date" name="data_inicio" min="{{ hoje_iso }}" value="{{ hoje_iso }}" required></label>
           <label>Data final (inclusive) <input type="date" name="data_fim" min="{{ hoje_iso }}" required></label>
+          <label class="campo-completo">Quantidade a bloquear (opcional) <input type="number" name="quantidade" min="1" step="1" placeholder="Em branco = bloqueio total do modelo"></label>
+          <p class="campo-completo bloqueios-nota">Informe 1 para uma unidade em manutenção. O bloqueio físico reduz também os combos que usam o mesmo estoque. Em branco, mantém o bloqueio comercial total somente deste modelo.</p>
           <label class="campo-completo">Motivo (opcional) <input name="descricao" type="text" maxlength="160" placeholder="Ex.: Manutenção ou uso próprio"></label>
         </div>
         <div class="bloqueio-form-acoes"><button class="botao" type="submit" {% if not produtos %}disabled{% endif %}><i class="bi bi-box-seam"></i> Bloquear equipamento</button></div>
       </form>
-      <p class="bloqueios-nota">Os dias inicial e final ficam bloqueados. Locação por vários dias é impedida se qualquer dia de uso coincidir. A data da retirada não é considerada dia ocupado, salvo se houver outra locação iniciando nesse dia.</p>
+      <p class="bloqueios-nota">Os dias inicial e final ficam bloqueados. Locações por vários dias verificam o saldo em cada dia de uso. A data da retirada não é considerada dia ocupado, salvo se houver outra locação iniciando nesse dia.</p>
       <h3>Equipamentos bloqueados — ativos e futuros</h3>
       {% if bloqueios_produtos %}
       <div class="bloqueio-lista">
         {% for b in bloqueios_produtos %}
         <div class="bloqueio-item">
-          <div><strong>{{ b.produto.nome if b.produto else 'Equipamento excluído' }}</strong><span>{{ b.data_inicio.strftime('%d/%m/%Y') }} a {{ b.data_fim.strftime('%d/%m/%Y') }}</span>{% if b.descricao %}<small>{{ b.descricao }}</small>{% endif %}</div>
+          <div><strong>{{ b.produto.nome if b.produto else 'Equipamento excluído' }}</strong><span class="bloqueio-selo">{% if b.quantidade is not none %}{{ b.quantidade }} un. bloqueada(s){% else %}Bloqueio total{% endif %}</span><span>{{ b.data_inicio.strftime('%d/%m/%Y') }} a {{ b.data_fim.strftime('%d/%m/%Y') }}</span>{% if b.descricao %}<small>{{ b.descricao }}</small>{% endif %}</div>
           <form method="post" action="/painel/vitrine/bloqueios-produtos/{{ b.id }}/excluir" onsubmit="return confirm('Liberar novamente este equipamento para as datas informadas?')"><button type="submit" class="botao btn-krj-ghost">Remover bloqueio</button></form>
         </div>
         {% endfor %}

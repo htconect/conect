@@ -4683,6 +4683,14 @@ def _iniciar_migracao_lokafest_v118_em_background() -> None:
     threading.Thread(target=_migrar_lokafest_karaokerj_v118_uma_vez, name="connect-migracao-lokafest-v118", daemon=True).start()
 
 
+def _garantir_coluna_bloqueio_quantidade(bind):
+    with bind.begin() as conn:
+        if bind.dialect.name == "postgresql":
+            conn.execute(text("ALTER TABLE bloqueios_produto ADD COLUMN IF NOT EXISTS quantidade INTEGER"))
+        elif "quantidade" not in {c["name"] for c in inspect(conn).get_columns("bloqueios_produto")}:
+            conn.execute(text("ALTER TABLE bloqueios_produto ADD COLUMN quantidade INTEGER"))
+
+
 @app.on_event("startup")
 def startup():
     # Tabela própria, sem alterar bloqueios gerais nem contratos existentes.
@@ -4690,6 +4698,7 @@ def startup():
     for tentativa in range(5):
         try:
             BloqueioProduto.__table__.create(bind=engine, checkfirst=True)
+            _garantir_coluna_bloqueio_quantidade(engine)
             _garantir_schema_contagem_equipamentos_232()
             _garantir_colunas_v113_criticas()
             break
@@ -6577,6 +6586,7 @@ def _estoque_compartilhado_produto(
         alugado_por_produto: dict[int, int],
         produtos: dict[int, ProdutoServico],
         componentes: dict[int, dict[int, int]],
+        bloqueados: dict[int, int] | None = None,
 ) -> tuple[int, int, int]:
     """(limite teorico da composicao, unidades comprometidas equivalentes, disponivel)."""
     requisitos = componentes.get(int(produto.id), {})
@@ -6589,7 +6599,8 @@ def _estoque_compartilhado_produto(
     if not requisitos:
         return 0, 0, 0
     comprometidos = _comprometido_principais(alugado_por_produto, componentes)
-    limites, livres = [], []
+    indisponiveis = _comprometido_principais(bloqueados or {}, componentes)
+    limites, livres, livres_sem_bloqueio = [], [], []
     for rid, quantia in requisitos.items():
         principal = produtos.get(rid)
         if principal is None or not principal.ativo or quantia < 1:
@@ -6597,10 +6608,11 @@ def _estoque_compartilhado_produto(
         estoque = max(0, int(principal.quantidade_disponivel or 0))
         usados = comprometidos.get(rid, 0)
         limites.append(estoque // quantia)
-        livres.append(max(0, estoque-usados)//quantia)
+        livres_sem_bloqueio.append(max(0, estoque-usados)//quantia)
+        livres.append(max(0, estoque-usados-indisponiveis.get(rid, 0))//quantia)
     teto = min(limites)
     disp = min(livres)
-    return teto, max(0, teto-disp), disp
+    return teto, max(0, teto-min(livres_sem_bloqueio)), disp
 
 
 def _produtos_sem_principal(db: Session, empresa_id: int) -> list[ProdutoServico]:
@@ -6770,6 +6782,10 @@ def _comprometimento_recursos_data(
             if qtd <= 0:
                 continue
             totais[item_estoque_id] = totais.get(item_estoque_id, 0) + qtd
+    for pid, qtd in _bloqueios_parciais_data(db, empresa_id, data_consulta).items():
+        if pid in produtos_combo:
+            for rid, por_unidade in mapa_produtos.get(pid, {}).items():
+                totais[rid] = totais.get(rid, 0) + qtd * por_unidade
     return totais
 
 
@@ -6852,7 +6868,7 @@ def _validar_estoque_antes_de_confirmar(db: Session, empresa: Empresa, item: Sol
         alugados = _alugado_por_produto_data(db, empresa.id, dia, excluir_solicitacao_id=item.id)
         for raiz_id, quantidade in consumo_principais.items():
             principal = produtos[raiz_id]
-            _, _ocupados, livres = _estoque_compartilhado_produto(principal, alugados, produtos, raizes)
+            _, _ocupados, livres = _estoque_compartilhado_produto(principal, alugados, produtos, raizes, _bloqueios_parciais_data(db, empresa.id, dia))
             if quantidade > livres:
                 raise HTTPException(409, f"Estoque insuficiente de {principal.nome} em {dia:%d/%m/%Y}: necessita {quantidade}, disponível {livres}.")
     if not _empresa_modulo_ativo(empresa, "recursos"):
@@ -9592,6 +9608,17 @@ def _bloqueio_data_empresa(db: Session, empresa_id: int, data_consulta: date) ->
     return resultado
 
 
+def _bloqueios_parciais_data(db, empresa_id, dia):
+    if not dia:
+        return {}
+    rows = db.query(BloqueioProduto.produto_id, func.sum(BloqueioProduto.quantidade)).filter(
+        BloqueioProduto.empresa_id == empresa_id, BloqueioProduto.ativo.is_(True),
+        BloqueioProduto.quantidade > 0, BloqueioProduto.data_inicio <= dia,
+        BloqueioProduto.data_fim >= dia,
+    ).group_by(BloqueioProduto.produto_id).all()
+    return {int(pid): int(qtd) for pid, qtd in rows}
+
+
 def _bloqueios_produtos_na_data(db: Session, empresa_id: int, data_consulta: date) -> dict[int, BloqueioProduto]:
     """Uma consulta por data; bloqueios de equipamento nunca são ignorados por link especial."""
     if not data_consulta:
@@ -9603,6 +9630,7 @@ def _bloqueios_produtos_na_data(db: Session, empresa_id: int, data_consulta: dat
     bloqueios = db.query(BloqueioProduto).filter(
         BloqueioProduto.empresa_id == empresa_id,
         BloqueioProduto.ativo.is_(True),
+        BloqueioProduto.quantidade.is_(None),
         BloqueioProduto.data_inicio <= data_consulta,
         BloqueioProduto.data_fim >= data_consulta,
     ).order_by(BloqueioProduto.data_inicio.asc(), BloqueioProduto.id.asc()).all()
@@ -9621,6 +9649,7 @@ def _bloqueio_produto_periodo(db: Session, empresa_id: int, produto_id: int,
         BloqueioProduto.empresa_id == empresa_id,
         BloqueioProduto.produto_id == produto_id,
         BloqueioProduto.ativo.is_(True),
+        BloqueioProduto.quantidade.is_(None),
         BloqueioProduto.data_inicio < fim_exclusivo,
         BloqueioProduto.data_fim >= inicio,
     ).order_by(BloqueioProduto.data_inicio.asc(), BloqueioProduto.id.asc()).first()
@@ -9719,6 +9748,7 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
     alugado_por_produto = _quantidades_produtos_reservas(reservas_do_dia)
 
     produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id)
+    bloqueados_parciais = _bloqueios_parciais_data(db, empresa.id, data_consulta)
     usa_recursos = _empresa_modulo_ativo(empresa, 'recursos')
     mapa_recursos = _mapa_recursos_produtos(db, empresa.id) if usa_recursos else {}
     comprometido_recursos = _comprometimento_recursos_data(
@@ -9733,7 +9763,7 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
     saida = []
     for produto in produtos:
         total, alugados, disponivel_fisico = _estoque_compartilhado_produto(
-            produto, alugado_por_produto, produtos_fisicos, raizes_produtos
+            produto, alugado_por_produto, produtos_fisicos, raizes_produtos, bloqueados_parciais
         )
         if usa_recursos:
             disponiveis, _detalhes = _limite_recursos_produto(
@@ -11229,6 +11259,7 @@ def criar_bloqueio_produto(
     produto_id: int = Form(...), data_inicio: str = Form(...), data_fim: str = Form(...),
     descricao: str = Form(""), db: Session = Depends(get_db),
     empresa: Empresa = Depends(empresa_logada),
+    quantidade: str = Form(""),
 ):
     produto = db.get(ProdutoServico, produto_id)
     if not produto or produto.empresa_id != empresa.id:
@@ -11242,9 +11273,18 @@ def criar_bloqueio_produto(
         return RedirectResponse("/painel/bloqueios?erro=" + quote("Confira o período do bloqueio.") + "#equipamentos", status_code=303)
     if (fim - inicio).days > 366:
         return RedirectResponse("/painel/bloqueios?erro=" + quote("O bloqueio pode ter até 366 dias.") + "#equipamentos", status_code=303)
+    qtd = None
+    if isinstance(quantidade, (str, int)) and str(quantidade).strip():
+        try:
+            qtd = int(quantidade)
+            if qtd < 1:
+                raise ValueError
+        except (ValueError, TypeError):
+            return RedirectResponse("/painel/bloqueios?erro=" + quote("Informe uma quantidade inteira maior que zero.") + "#equipamentos", status_code=303)
+    _bloquear_estoque_antes_de_reservar(db, empresa.id)
     db.add(BloqueioProduto(
         empresa_id=empresa.id, produto_id=produto.id, data_inicio=inicio, data_fim=fim,
-        descricao=(descricao or "").strip()[:160] or None, ativo=True,
+        descricao=(descricao or "").strip()[:160] or None, ativo=True, quantidade=qtd,
     ))
     db.commit()
     return RedirectResponse("/painel/bloqueios?salvo=equipamento#equipamentos", status_code=303)
@@ -20472,6 +20512,7 @@ def disponibilidade(request: Request, data: str = "", produto_id: int = 0, db: S
             })
 
     produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id)
+    bloqueados_parciais = _bloqueios_parciais_data(db, empresa.id, data_consulta)
     mapa_recursos = _mapa_recursos_produtos(db, empresa.id)
     comprometido_recursos = _comprometimento_recursos_data(db, empresa.id, data_consulta)
     itens_estoque = {item.id: item for item in _itens_estoque_empresa(db, empresa.id, somente_ativos=False)}
@@ -20481,7 +20522,7 @@ def disponibilidade(request: Request, data: str = "", produto_id: int = 0, db: S
     bloqueios_produto_dia = _bloqueios_produtos_na_data(db, empresa.id, data_consulta)
     for produto in produtos:
         total, alugados, disponivel_fisico = _estoque_compartilhado_produto(
-            produto, alugado_por_produto, produtos_fisicos, raizes_produtos
+            produto, alugado_por_produto, produtos_fisicos, raizes_produtos, bloqueados_parciais
         )
         disponiveis, recursos_detalhes = _limite_recursos_produto(
             produto,
@@ -20515,6 +20556,7 @@ def disponibilidade(request: Request, data: str = "", produto_id: int = 0, db: S
         dados = {
             "produto": produto,
             "bloqueio_produto": bloqueio_produto,
+            "quantidade_bloqueada": max(0, total - alugados - disponivel_fisico) if getattr(produto, "tipo_cadastro", "principal") != "opcional" else bloqueados_parciais.get(int(produto.id), 0),
             "total": total,
             "alugados": alugados,
             "disponivel_fisico": disponivel_fisico,
@@ -20561,9 +20603,10 @@ def api_estoque_produto(
 
     reservas_data = _reservas_ativas_na_data(db, empresa.id, data_consulta, solicitacao_id or None)
     produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id)
+    bloqueados_parciais = _bloqueios_parciais_data(db, empresa.id, data_consulta)
     alugado_por_produto = _alugado_por_produto_data(db, empresa.id, data_consulta, solicitacao_id or None)
     total, alugados, disponivel_fisico = _estoque_compartilhado_produto(
-        produto, alugado_por_produto, produtos_fisicos, raizes_produtos
+        produto, alugado_por_produto, produtos_fisicos, raizes_produtos, bloqueados_parciais
     )
     if _empresa_modulo_ativo(empresa, "recursos"):
         mapa = _mapa_recursos_produtos(db, empresa.id)
@@ -20589,6 +20632,7 @@ def api_estoque_produto(
         disponiveis = 0
     return JSONResponse({
         "bloqueado": bool(bloqueio_produto),
+        "quantidade_bloqueada": bloqueados_parciais.get(int(produto.id), 0),
         "motivo_bloqueio": (bloqueio_produto.descricao or "") if bloqueio_produto else "",
         "produto_id": produto.id,
         "produto": produto.nome,
@@ -21212,10 +21256,12 @@ def agenda_consumo_estoque(
     produtos = []
     controla_recursos = _empresa_modulo_ativo(empresa, "recursos")
     produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id)
+    bloqueados_parciais = _bloqueios_parciais_data(db, empresa.id, dia)
+    bloqueios_totais = _bloqueios_produtos_na_data(db, empresa.id, dia)
     for produto in produtos_db:
         pid = int(produto.id)
         total, reservado, livres = _estoque_compartilhado_produto(
-            produto, reservado_produtos, produtos_fisicos, raizes_produtos
+            produto, reservado_produtos, produtos_fisicos, raizes_produtos, bloqueados_parciais
         )
         if controla_recursos:
             disponivel, limitadores = _limite_recursos_produto(produto, mapa.get(pid, {}), recursos_por_id, comprometido, livres, )
@@ -21227,8 +21273,13 @@ def agenda_consumo_estoque(
         )
         if resultado_opcional is not None:
             total, reservado, livres = resultado_opcional
+        bloqueio_total = pid in bloqueios_totais
+        if bloqueio_total:
+            disponivel = 0
         produtos.append({
             "nome": produto.nome, "total": total, "reservado": reservado,
+            "bloqueio_total": bloqueio_total,
+            "bloqueados": max(bloqueados_parciais.get(pid, 0), total - reservado - livres, 0),
             "livre": disponivel, "fisico_livre": livres,
             "limitadores": [x for x in limitadores if x["capacidade_produto"] < livres],
             "ativo_vitrine": bool(produto.vitrine_ativo),

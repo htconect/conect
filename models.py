@@ -901,6 +901,7 @@ class BloqueioProduto(Base):
     produto_id = Column(Integer, ForeignKey("produtos_servicos.id", ondelete="CASCADE"), nullable=False, index=True)
     data_inicio = Column(Date, nullable=False, index=True)
     data_fim = Column(Date, nullable=False, index=True)
+    quantidade = Column(Integer, nullable=True)  # NULL: bloqueio comercial total legado
     descricao = Column(String(160), nullable=True)
     ativo = Column(Boolean, nullable=False, default=True)
     criado_em = Column(DateTime, server_default=func.now(), nullable=False)

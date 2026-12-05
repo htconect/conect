@@ -93,6 +93,7 @@
     <div>
       <b>{{ item.produto.nome }}</b>
       <small>{{ item.disponiveis }} disponível(is) · {{ item.alugados }} alugado(s)</small>
+      {% if item.quantidade_bloqueada %}<small><b>{{ item.quantidade_bloqueada }} un. indisponível(is) por bloqueio físico</b></small>{% endif %}
       {% if item.bloqueio_produto %}<small><b>Aluguel bloqueado nesta data</b>{% if item.bloqueio_produto.descricao %} · {{ item.bloqueio_produto.descricao }}{% endif %}</small>{% endif %}
       {% if item.conflito_produto %}<small><b>ATENÇÃO — PRODUTO EXCEDIDO</b></small>{% endif %}{% if item.conflito_recursos %}<small><b>ATENÇÃO — RECURSO EXCEDIDO</b></small>{% elif item.limitado_recursos %}<small>Limitado por recurso de estoque</small>{% endif %}
     </div>
