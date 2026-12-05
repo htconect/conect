@@ -101,6 +101,13 @@
   <div class="financeiro-alerta categorias-salvas-alerta"><i class="bi bi-check-circle" aria-hidden="true"></i> Categorias salvas: <b>{{ request.query_params.get('categorias_salvas', '0') }}</b>{% if request.query_params.get('categorias_bloqueadas') %} · <b>{{ request.query_params.get('categorias_bloqueadas') }}</b> não alterada(s) por possuírem vínculo{% endif %}.</div>
   {% endif %}
 
+  {% if total_creditos_pendentes > 0 %}
+  <div class="financeiro-alerta" role="status">
+    <b>InfinitePay — cartão a receber:</b> R$ {{ total_creditos_pendentes|moeda_br }}.
+    Pagamentos confirmados, com crédito previsto para o próximo dia útil. Já incluídos em A receber, mas não no saldo bancário.
+  </div>
+  {% endif %}
+
   {% if resumo_banco_antecipado.quantidade %}
   <div class="financeiro-alerta" role="status">
     <i class="bi bi-check-circle" aria-hidden="true"></i>
@@ -499,7 +506,7 @@
         {% for m in manuais_reais %}
           <tr class="linha-manual {{ 'linha-vinculada' if m.pagamento or m.organiza_lancamento_id or vinculos_titulo_por_manual.get(m.id) or vinculos_organiza_por_manual.get(m.id) else '' }}">
             <td><input form="manual-edit-{{ m.id }}" type="date" name="data" value="{{ m.data.isoformat() }}" class="input-data-mini" required></td>
-            <td class="hist-cell"><input form="manual-edit-{{ m.id }}" name="descricao" value="{{ m.descricao }}" class="input-desc-mini" required><small>{{ 'Online' if m.id in movimentos_online_ids else 'Manual' }}</small></td>
+            <td class="hist-cell"><input form="manual-edit-{{ m.id }}" name="descricao" value="{{ m.descricao }}" class="input-desc-mini" required><small>{{ 'Online' if m.id in movimentos_online_ids else 'Manual' }}</small>{% if m.id in ids_creditos_pendentes %}<small class="badge-pendente">Crédito previsto · {{ m.data.strftime('%d/%m/%Y') }}</small>{% endif %}</td>
             <td><input form="manual-edit-{{ m.id }}" name="valor" data-mascara="moeda" data-allow-negative="1" value="{{ m.valor|moeda_br }}" class="input-valor-mini {{ 'positivo' if m.valor >= 0 else 'negativo' }}" required></td>
             <td>
               <select form="manual-edit-{{ m.id }}" name="categoria" class="input-tipo-mini">

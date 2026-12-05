@@ -16713,6 +16713,61 @@ def proximo_dia_util_bancario(referencia: date) -> date:
     return candidato
 
 
+def _feriados_bancarios_infinitepay(ano: int) -> set[date]:
+    """Feriados bancários nacionais; Páscoa pelo calendário gregoriano."""
+    a = ano % 19
+    b, c = divmod(ano, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    mes, dia = divmod(h + l - 7 * m + 114, 31)
+    pascoa = date(ano, mes, dia + 1)
+    fixos = ((1, 1), (4, 21), (5, 1), (9, 7), (10, 12),
+             (11, 2), (11, 15), (11, 20), (12, 25))
+    return {date(ano, mes, dia) for mes, dia in fixos} | {
+        pascoa + timedelta(days=delta) for delta in (-48, -47, -2, 60)
+    }
+
+
+def _data_credito_infinitepay(data_pagamento: date, forma_pagamento: str) -> date:
+    """Plano D+1 da InfinitePay: somente cartão, PIX permanece imediato."""
+    if (forma_pagamento or "").strip().lower() != "cartao":
+        return data_pagamento
+    candidato = data_pagamento + timedelta(days=1)
+    while candidato.weekday() >= 5 or candidato in _feriados_bancarios_infinitepay(candidato.year):
+        candidato += timedelta(days=1)
+    return candidato
+
+
+def _filtro_credito_infinitepay_pendente(hoje: date):
+    """Movimentos automáticos de cartão ainda não disponíveis no saldo."""
+    pagamento_online = select(Pagamento.id).where(
+        Pagamento.id == LancamentoManualFinanceiro.pagamento_id,
+        Pagamento.empresa_id == LancamentoManualFinanceiro.empresa_id,
+        Pagamento.forma_pagamento == "cartao",
+        or_(func.lower(Pagamento.usuario_registro) == "infinitepay",
+            func.lower(Pagamento.conciliado_por) == "infinitepay"),
+    ).exists()
+    return and_(
+        LancamentoManualFinanceiro.tipo == "real",
+        LancamentoManualFinanceiro.data > hoje,
+        LancamentoManualFinanceiro.valor > 0,
+        pagamento_online,
+    )
+
+
+def _creditos_infinitepay_pendentes(db: Session, empresa_id: int, hoje: date, contas_ids):
+    return db.query(LancamentoManualFinanceiro).filter(
+        LancamentoManualFinanceiro.empresa_id == empresa_id,
+        LancamentoManualFinanceiro.conta_id.in_(contas_ids),
+        _filtro_credito_infinitepay_pendente(hoje),
+    ).all()
+
+
 def limite_importacao_banco_utc(ate_data: date) -> datetime:
     """Início do dia seguinte no Brasil, expresso em UTC ingênuo do banco.
 
@@ -17850,8 +17905,12 @@ def financeiro(
 
     banco_cards = q_banco_cards.all()
     manuais_cards = q_manual_cards.all()
+    creditos_pendentes = _creditos_infinitepay_pendentes(db, empresa.id, hoje, [c.id for c in contas])
+    ids_creditos_pendentes = {l.id for l in creditos_pendentes}
+    total_creditos_pendentes = sum(float(l.valor or 0) for l in creditos_pendentes)
     entradas = sum(float(l.valor or 0) for l in banco_cards if (l.valor or 0) > 0) + sum(
-        float(l.valor or 0) for l in manuais_cards if l.tipo == "real" and (l.valor or 0) > 0)
+        float(l.valor or 0) for l in manuais_cards if l.tipo == "real" and (l.valor or 0) > 0
+        and l.id not in ids_creditos_pendentes)
     saidas = sum(abs(float(l.valor or 0)) for l in banco_cards if (l.valor or 0) < 0) + sum(
         abs(float(l.valor or 0)) for l in manuais_cards if l.tipo == "real" and (l.valor or 0) < 0)
     saldo_real = entradas - saidas
@@ -18310,7 +18369,7 @@ def financeiro(
     )
     total_receber_posicao = (
         total_manual_receber_posicao + total_contratos_receber_posicao
-        + total_organiza_receber_posicao + total_interempresa_receber_posicao
+        + total_organiza_receber_posicao + total_interempresa_receber_posicao + total_creditos_pendentes
     )
     total_pagar_posicao = (
         total_manual_pagar_posicao + total_repasses_pagar_posicao
@@ -18330,6 +18389,7 @@ def financeiro(
         "semana_cards_inicio": semana_cards_inicio, "semana_cards_fim": semana_cards_fim,
         "timedelta": timedelta,
         "banco": banco, "manuais_reais": manuais_reais, "movimentos_online_ids": movimentos_online_ids,
+        "ids_creditos_pendentes": ids_creditos_pendentes, "total_creditos_pendentes": total_creditos_pendentes,
         "receber": receber, "pagar": pagar, "pagamentos_sistema": pagamentos_sistema,
         "contratos_receber": contratos_receber, "total_contratos_receber": total_contratos_receber,
         "quantidade_contratos_cards": quantidade_contratos_cards,
@@ -18439,6 +18499,7 @@ def _dados_relatorio_financeiro_categoria(
         LancamentoManualFinanceiro.tipo == "real",
         LancamentoManualFinanceiro.data >= inicio,
         LancamentoManualFinanceiro.data <= fim,
+        ~_filtro_credito_infinitepay_pendente(hoje_financeiro_brasil()),
     )
     if conta_id:
         q_banco = q_banco.filter(LancamentoBanco.conta_id == conta_id)
@@ -18762,7 +18823,10 @@ def _posicao_financeira_atual(db: Session, empresa_id: int, ate_data: Optional[d
             max(float(o.valor_repasse or 0) - vinculos_repasse.get(o.id, 0.0), 0.0) for o in origens if _copia_repasse_validada(db, o) is not None
         )
 
-    total_receber = receber_manual + receber_contratos + receber_organiza + receber_interempresa
+    receber_infinitepay = sum(float(l.valor or 0) for l in
+        _creditos_infinitepay_pendentes(db, empresa_id, corte_banco, ids_contas)
+        if l.pagamento and l.pagamento.data_pagamento <= corte_banco)
+    total_receber = receber_manual + receber_contratos + receber_organiza + receber_interempresa + receber_infinitepay
     total_pagar = pagar_manual + pagar_repasses + pagar_organiza
     return {
         "banco": saldo_banco,
@@ -19886,7 +19950,8 @@ def financeiro_lancar_pagamento_sistema(
         db.add(LancamentoManualFinanceiro(
             empresa_id=empresa.id,
             conta_id=conta.id if conta else None,
-            data=pagamento.data_pagamento,
+            data=(_data_credito_infinitepay(pagamento.data_pagamento, pagamento.forma_pagamento)
+                  if _pagamento_origem_infinitepay(pagamento) else pagamento.data_pagamento),
             descricao=f"{cliente_nome} - {forma}",
             valor=pagamento.valor or 0,
             categoria="aluguel",
@@ -20305,7 +20370,7 @@ def _movimento_origem_infinitepay(movimento: LancamentoManualFinanceiro) -> bool
     return "infinitepay" in str(getattr(movimento, "descricao", "") or "").casefold()
 
 
-def _sincronizar_movimento_infinitepay(db: Session, pagamento: Pagamento) -> None:
+def _sincronizar_movimento_infinitepay(db: Session, pagamento: Pagamento, recalcular_data: bool = True) -> None:
     """Mantém o movimento real da InfinitePay espelhado no pagamento confirmado."""
     if not _pagamento_origem_infinitepay(pagamento):
         return
@@ -20315,7 +20380,8 @@ def _sincronizar_movimento_infinitepay(db: Session, pagamento: Pagamento) -> Non
         LancamentoManualFinanceiro.tipo == "real",
     ).all()
     for movimento in movimentos:
-        movimento.data = pagamento.data_pagamento
+        if recalcular_data:
+            movimento.data = _data_credito_infinitepay(pagamento.data_pagamento, pagamento.forma_pagamento)
         movimento.valor = float(pagamento.valor or 0)
         movimento.recebido = True
 
@@ -20417,6 +20483,7 @@ def editar_pagamento_financeiro(
     novo_total = _total_pagamentos_com_repasse(db, item, total_sem_este + valor)
     validar_total_pagamentos(item, novo_total)
 
+    data_anterior, forma_anterior = pagamento.data_pagamento, pagamento.forma_pagamento
     pagamento.data_pagamento = datetime.strptime(data_pagamento, "%Y-%m-%d").date() if data_pagamento else date.today()
     pagamento.valor = valor
     pagamento.forma_pagamento = forma_pagamento
@@ -20431,7 +20498,8 @@ def editar_pagamento_financeiro(
     # Editar corrige o lançamento sem desfazer vínculos existentes.
     # Quando a origem é InfinitePay, o movimento automático espelhado acompanha
     # a correção de valor/data; vínculos bancários manuais continuam preservados.
-    _sincronizar_movimento_infinitepay(db, pagamento)
+    _sincronizar_movimento_infinitepay(db, pagamento,
+        recalcular_data=(data_anterior != pagamento.data_pagamento or forma_anterior != pagamento.forma_pagamento))
     _aplicar_total_pagamento_solicitacao(item, novo_total)
     db.commit()
     voltar = retorno.strip() if retorno.strip().startswith("/") else (request.headers.get("referer") or "/painel/financeiro")
@@ -23147,7 +23215,7 @@ def _registrar_pagamento_infinitepay(
         pagamento = Pagamento(
             empresa_id=empresa.id,
             solicitacao_id=item.id,
-            data_pagamento=date.today(),
+            data_pagamento=hoje_financeiro_brasil(),
             valor=float(cobranca.valor_centavos or 0) / 100.0,
             forma_pagamento=_forma_pagamento_infinitepay(capture_method),
             comprovante_no_nome_cliente=True,
@@ -23174,7 +23242,7 @@ def _registrar_pagamento_infinitepay(
         db.add(LancamentoManualFinanceiro(
             empresa_id=empresa.id,
             conta_id=conta.id if conta else None,
-            data=pagamento.data_pagamento,
+            data=_data_credito_infinitepay(pagamento.data_pagamento, pagamento.forma_pagamento),
             descricao=f"{cliente_nome} - InfinitePay - contrato #{item.id}",
             valor=pagamento.valor or 0,
             categoria="aluguel",
