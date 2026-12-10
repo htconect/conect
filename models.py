@@ -540,10 +540,15 @@ class MidiaImagem(Base):
 
 class ItemProdutoServicoEstoque(Base):
     __tablename__ = "itens_produto_servico_estoque"
-    __table_args__ = (UniqueConstraint("empresa_id", "nome", name="uq_item_produto_servico_empresa_nome"),)
+    __table_args__ = (
+        UniqueConstraint("empresa_id", "nome", name="uq_item_produto_servico_empresa_nome"),
+        UniqueConstraint("empresa_id", "recurso_origem_id", name="uq_recurso_compartilhado_empresa"),
+    )
 
     id = Column(Integer, primary_key=True)
     empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    # Se preenchido, a quantidade é uma autorização, não um novo estoque físico.
+    recurso_origem_id = Column(Integer, ForeignKey("itens_produto_servico_estoque.id", ondelete="RESTRICT"), nullable=True, index=True)
     nome = Column(String(140), nullable=False)
     quantidade_estoque = Column(Integer, nullable=False, default=0)
     tipo = Column(String(20), nullable=False, default="acessorio")  # principal ou acessorio

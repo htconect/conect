@@ -54,6 +54,13 @@
     {% for item in itens_estoque %}
     <form id="toggleRecurso{{ item.id }}" method="post" action="/painel/itens-estoque/{{ item.id }}/alternar"></form>
     {% endfor %}
+    {% if recursos_recebidos %}
+    <section class="novo-recurso"><h3>Recursos de empresas parceiras</h3>
+      <p class="texto-discreto">Disponíveis para vincular aos seus produtos/opcionais. Não fazem parte do patrimônio da sua empresa. O limite e a disponibilidade física são controlados pela origem.</p>
+      <div class="rec-grade">{% for item in recursos_recebidos %}<div class="rec-card" style="background:#ecfeff;border-color:#0891b2">
+        <b>{{ item.nome }}</b><small>{{ 'Limite autorizado: ' ~ item.quantidade_estoque if item.quantidade_estoque else 'Autorização suspensa' }}</small><small>Estoque de parceria · somente leitura</small>
+      </div>{% endfor %}</div>
+    </section>{% endif %}
     <details class="accordion interno novo-recurso">
       <summary>+ Adicionar item</summary>
       <form method="post" action="/painel/itens-estoque/novo" class="form-mobile-simples">

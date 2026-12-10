@@ -1,5 +1,13 @@
 {% extends "base.html" %}
 {% block conteudo %}
+{% if saldos_partilhados %}
+<section class="box" style="border-left:4px solid #0891b2">
+  <h3>Disponibilidade de recursos em parceria — {{ data_consulta.strftime('%d/%m/%Y') }}</h3>
+  <p class="texto-discreto">Saldo para novas reservas nessa data, considerando as duas empresas. Não representa unidades fisicamente presentes na loja.</p>
+  {% for r in saldos_partilhados %}<div><b>{{ r.nome }}</b> · {{ "Limite autorizado" if r.recebido else "Estoque próprio" }} {{ r.limite }} · <strong>{{ r.livre }} disponível(is)</strong></div>{% endfor %}
+</section>
+{% endif %}
+
 <style>
   .auditoria-estoque{max-width:1250px;margin:0 auto}
   .auditoria-estoque .cabecalho-auditoria{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center}

@@ -4721,6 +4721,18 @@ def _garantir_schema_financeiro_simplificado(bind):
             conn.execute(text("ALTER TABLE empresas ADD COLUMN financeiro_simplificado BOOLEAN NOT NULL DEFAULT false"))
 
 
+def _garantir_schema_recursos_compartilhados(bind):
+    with bind.begin() as conn:
+        if bind.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812249)"))
+        tabela = "itens_produto_servico_estoque"
+        if "recurso_origem_id" not in {c["name"] for c in inspect(conn).get_columns(tabela)}:
+            conn.execute(text("ALTER TABLE itens_produto_servico_estoque ADD COLUMN recurso_origem_id INTEGER REFERENCES itens_produto_servico_estoque(id) ON DELETE RESTRICT"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_recurso_compartilhado_empresa ON itens_produto_servico_estoque (empresa_id, recurso_origem_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_itens_produto_servico_estoque_recurso_origem_id ON itens_produto_servico_estoque (recurso_origem_id)"))
+
+
 @app.on_event("startup")
 def startup():
     # Tabela própria, sem alterar bloqueios gerais nem contratos existentes.
@@ -4733,6 +4745,7 @@ def startup():
             _garantir_colunas_v113_criticas()
             _garantir_schema_parceria_operacional(engine)
             _garantir_schema_financeiro_simplificado(engine)
+            _garantir_schema_recursos_compartilhados(engine)
             break
         except Exception as exc:
             codigo = getattr(getattr(exc, "orig", None), "pgcode", None)
@@ -5801,6 +5814,16 @@ def admin_editar_empresa(empresa_id: int, request: Request, db: Session = Depend
         raise HTTPException(404)
     empresas = db.query(Empresa).order_by(Empresa.nome).all()
     parceiros_ids = _ids_parceiras_operacionais(db, empresa.id)
+    recursos_proprios = [r for r in _itens_estoque_empresa(db, empresa.id, somente_ativos=False) if not r.recurso_origem_id]
+    nomes_empresas = {e.id: e.nome for e in empresas}
+    recursos_por_id = {r.id: r for r in recursos_proprios}
+    compartilhados = db.query(ItemProdutoServicoEstoque).filter(
+        ItemProdutoServicoEstoque.recurso_origem_id.in_(list(recursos_por_id))).all()
+    compartilhamentos_enviados = [
+        {"id": r.id, "recurso_id": r.recurso_origem_id, "recurso": recursos_por_id[r.recurso_origem_id].nome,
+         "parceira_id": r.empresa_id, "parceira": nomes_empresas.get(r.empresa_id, str(r.empresa_id)),
+         "quantidade": r.quantidade_estoque} for r in compartilhados
+    ]
     usuarios_empresa = db.query(UsuarioEmpresa).filter_by(empresa_id=empresa.id).order_by(UsuarioEmpresa.nome).all()
     equipes = db.query(Equipe).filter_by(empresa_id=empresa.id).order_by(Equipe.ordem.asc(), Equipe.nome.asc()).all()
     equipes_usuario = {u.id: [e.id for e in u.equipes] for u in usuarios_empresa}
@@ -5814,7 +5837,8 @@ def admin_editar_empresa(empresa_id: int, request: Request, db: Session = Depend
     return templates.TemplateResponse("admin/empresas.html",
                                       {"request": request, "empresas": empresas, "empresa": empresa,
                                        "usuarios_empresa": usuarios_empresa, "equipes": equipes,
-                                       "parceiros_ids": parceiros_ids, "equipes_usuario": equipes_usuario, "aceitos_mes": aceitos_mes,
+                                       "parceiros_ids": parceiros_ids, "recursos_proprios": recursos_proprios,
+                                       "compartilhamentos_enviados": compartilhamentos_enviados, "equipes_usuario": equipes_usuario, "aceitos_mes": aceitos_mes,
                                        "pendentes_humiat": pendentes_humiat, "movimentos_humiat": movimentos_humiat,
                                        "sistemas_humiat": _sistemas_humiat_lista(empresa),
                                        "google_calendar_oauth_disponivel": _google_calendar_oauth_disponivel()})
@@ -5848,6 +5872,40 @@ def admin_parceria_operacional(empresa_id: int, parceira_id: int = Form(...),
     return RedirectResponse(f"/admin/empresa/{empresa_id}#parcerias-operacionais", status_code=303)
 
 
+@app.post("/admin/empresa/{empresa_id}/recursos-compartilhados")
+def admin_compartilhar_recurso(empresa_id: int, recurso_id: int = Form(...),
+                              parceira_id: int = Form(...), quantidade: int = Form(...),
+                              db: Session = Depends(get_db), ok: bool = Depends(admin_geral_logado)):
+    if quantidade < 0 or quantidade > 1000000 or empresa_id == parceira_id:
+        raise HTTPException(400, "Informe um limite válido e outra empresa.")
+    # A mesma linha física é bloqueada na confirmação de contratos.
+    recurso = db.query(ItemProdutoServicoEstoque).filter_by(id=recurso_id, empresa_id=empresa_id).with_for_update().first()
+    if not recurso or recurso.recurso_origem_id or recurso.tipo == "principal":
+        raise HTTPException(400, "Selecione um recurso físico próprio.")
+    origem, destino = db.get(Empresa, empresa_id), db.get(Empresa, parceira_id)
+    if not origem or not destino:
+        raise HTTPException(404)
+    vinculo = db.query(ItemProdutoServicoEstoque).filter_by(empresa_id=parceira_id, recurso_origem_id=recurso.id).first()
+    if quantidade > 0 and (not origem.ativa or not destino.ativa or not recurso.ativo
+            or not origem.modulo_recursos_ativo or not destino.modulo_recursos_ativo
+            or parceira_id not in _ids_parceiras_operacionais(db, empresa_id)):
+        raise HTTPException(409, "Ative a parceria, o recurso e o módulo de recursos nas duas empresas.")
+    if quantidade > 0 and quantidade > int(recurso.quantidade_estoque or 0):
+        raise HTTPException(400, "O limite não pode superar o estoque físico cadastrado.")
+    if vinculo:
+        vinculo.quantidade_estoque = quantidade
+    elif quantidade:
+        nome = f"{recurso.nome} ({origem.nome})"[:140]
+        if db.query(ItemProdutoServicoEstoque.id).filter_by(empresa_id=parceira_id, nome=nome).first():
+            sufixo = f" [#{recurso.id}]"
+            nome = nome[:140-len(sufixo)] + sufixo
+        db.add(ItemProdutoServicoEstoque(empresa_id=parceira_id, recurso_origem_id=recurso.id,
+            nome=nome, quantidade_estoque=quantidade, tipo="acessorio", ativo=True,
+            conta_como_equipamento=recurso.conta_como_equipamento))
+    db.commit()
+    return RedirectResponse(f"/admin/empresa/{empresa_id}#recursos-compartilhados", status_code=303)
+
+
 @app.post("/admin/empresa/{empresa_id}/copiar-opcionais")
 def admin_copiar_opcionais(
         empresa_id: int, origem_id: int = Form(...),
@@ -5873,9 +5931,13 @@ def admin_copiar_opcionais(
             recurso_destino_id = None
             if opc.item_estoque_id:
                 recurso_origem = estoques_origem.get(opc.item_estoque_id)
+                if recurso_origem and recurso_origem.recurso_origem_id:
+                    continue  # Autorizações não são copiáveis.
                 if recurso_origem:
                     nome_recurso = recurso_origem.nome.strip()
                     recurso_destino = estoques_destino.get(nome_recurso.casefold())
+                    if recurso_destino and recurso_destino.recurso_origem_id:
+                        continue
                     if not recurso_destino:
                         recurso_destino = ItemProdutoServicoEstoque(
                             empresa_id=destino.id, nome=nome_recurso,
@@ -6007,6 +6069,8 @@ def admin_salvar_empresa(
     empresa.google_calendar_duracao_operacao_min = max(int(google_calendar_duracao_operacao_min or 30), 5)
 
     empresa.modulo_equipes_ativo = bool(modulo_equipes_ativo)
+    if not modulo_recursos_ativo and _vinculos_recursos_compartilhados(db, empresa.id):
+        raise HTTPException(409, "O módulo de recursos deve permanecer ativo enquanto houver vínculos de estoque compartilhado.")
     empresa.modulo_recursos_ativo = bool(modulo_recursos_ativo)
     empresa.modulo_opcionais_ativo = bool(modulo_opcionais_ativo)
     empresa.modulo_cupons_ativo = bool(modulo_cupons_ativo)
@@ -6836,13 +6900,14 @@ def _reservas_ativas_na_data(db: Session, empresa_id: int, data_consulta: date, 
     return q.all()
 
 
-def _comprometimento_recursos_data(
+def _comprometimento_recursos_local(
         db: Session,
         empresa_id: int,
         data_consulta: date,
         excluir_solicitacao_id: int | None = None,
         reservas: list[Solicitacao] | None = None,
         mapa_produtos: dict[int, dict[int, int]] | None = None,
+        incluir_bloqueios: bool = True,
 ) -> dict[int, int]:
     """Soma recursos comprometidos em lote, sem consultar ajustes reserva a reserva."""
     if mapa_produtos is None:
@@ -6887,11 +6952,80 @@ def _comprometimento_recursos_data(
             if qtd <= 0:
                 continue
             totais[item_estoque_id] = totais.get(item_estoque_id, 0) + qtd
-    for pid, qtd in _bloqueios_parciais_data(db, empresa_id, data_consulta).items():
+    for pid, qtd in (_bloqueios_parciais_data(db, empresa_id, data_consulta) if incluir_bloqueios else {}).items():
         if pid in produtos_combo:
             for rid, por_unidade in mapa_produtos.get(pid, {}).items():
                 totais[rid] = totais.get(rid, 0) + qtd * por_unidade
     return totais
+
+
+def _vinculos_recursos_compartilhados(db: Session, empresa_id: int):
+    R = ItemProdutoServicoEstoque
+    # Todas as autorizações das origens que a empresa possui ou utiliza.
+    origens_proprias = select(R.id).where(R.empresa_id == empresa_id, R.recurso_origem_id.is_(None)).correlate(None)
+    origens_recebidas = select(R.recurso_origem_id).where(R.empresa_id == empresa_id, R.recurso_origem_id.is_not(None)).correlate(None)
+    return db.query(R).filter(or_(R.recurso_origem_id.in_(origens_proprias),
+                                  R.recurso_origem_id.in_(origens_recebidas))).all()
+
+
+def _saldo_recurso_compartilhado(limite, uso_local, estoque_fisico, uso_fisico, autorizado=True):
+    """Quantidade que pode ser reservada AGORA, sem reservar a cota antecipadamente."""
+    if not autorizado:
+        return 0
+    return max(0, min(int(limite) - int(uso_local), int(estoque_fisico) - int(uso_fisico)))
+
+
+def _comprometimento_recursos_data(
+        db: Session, empresa_id: int, data_consulta: date,
+        excluir_solicitacao_id: int | None = None,
+        reservas: list[Solicitacao] | None = None,
+        mapa_produtos: dict[int, dict[int, int]] | None = None,
+) -> dict[int, int]:
+    locais = _comprometimento_recursos_local(db, empresa_id, data_consulta,
+                excluir_solicitacao_id, reservas, mapa_produtos)
+    vinculos = _vinculos_recursos_compartilhados(db, empresa_id)
+    if not vinculos:
+        return locais
+    origens = {r.id: r for r in db.query(ItemProdutoServicoEstoque).filter(
+        ItemProdutoServicoEstoque.id.in_({v.recurso_origem_id for v in vinculos})).all()}
+    # Não contar bloqueios comerciais da parceira como locações físicas do dono.
+    # Contar reservas confirmadas mesmo depois de suspender uma autorização.
+    consumos = {}
+    def uso(eid, bloqueios):
+        chave = (eid, bloqueios)
+        if chave not in consumos:
+            consumos[chave] = (locais.copy() if eid == empresa_id and bloqueios else
+                _comprometimento_recursos_local(db, eid, data_consulta,
+                    excluir_solicitacao_id, incluir_bloqueios=bloqueios))
+        return consumos[chave]
+    emprestados = {}
+    for v in vinculos:
+        oid = v.recurso_origem_id
+        emprestados[oid] = emprestados.get(oid, 0) + uso(v.empresa_id, False).get(v.id, 0)
+    resultado = dict(locais)
+    for oid, origem in origens.items():
+        if origem.empresa_id == empresa_id:
+            resultado[oid] = locais.get(oid, 0) + emprestados.get(oid, 0)
+    recebidos = [v for v in vinculos if v.empresa_id == empresa_id]
+    if recebidos:
+        parceiros = _ids_parceiras_operacionais(db, empresa_id)
+        empresas = {e.id: e for e in db.query(Empresa).filter(Empresa.id.in_(
+            {origens[v.recurso_origem_id].empresa_id for v in recebidos if v.recurso_origem_id in origens} | {empresa_id})).all()}
+        destino = empresas.get(empresa_id)
+        for v in recebidos:
+            origem = origens.get(v.recurso_origem_id)
+            dona = empresas.get(origem.empresa_id) if origem else None
+            autorizado = bool(origem and origem.ativo and origem.tipo != "principal" and dona and dona.ativa
+                and dona.modulo_recursos_ativo and destino and destino.ativa and destino.modulo_recursos_ativo
+                and dona.id in parceiros and v.ativo)
+            fisico = int(origem.quantidade_estoque or 0) if origem else 0
+            uso_fisico = (uso(origem.empresa_id, True).get(origem.id, 0) + emprestados.get(origem.id, 0)) if origem else 0
+            limite = int(v.quantidade_estoque or 0)
+            local = locais.get(v.id, 0)
+            livre = _saldo_recurso_compartilhado(limite, local, fisico, uso_fisico, autorizado)
+            # Interface existente: capacidade menos indisponibilidade = saldo.
+            resultado[v.id] = max(local, limite - livre)
+    return resultado
 
 
 def _bloquear_estoque_antes_de_reservar(db: Session, empresa_id: int) -> None:
@@ -6903,9 +7037,11 @@ def _bloquear_estoque_antes_de_reservar(db: Session, empresa_id: int) -> None:
     db.query(ProdutoServico.id).filter(
         ProdutoServico.empresa_id == empresa_id,
     ).order_by(ProdutoServico.id).with_for_update().all()
-    db.query(ItemProdutoServicoEstoque.id).filter(
-        ItemProdutoServicoEstoque.empresa_id == empresa_id,
-    ).order_by(ItemProdutoServicoEstoque.id).with_for_update().all()
+    R = ItemProdutoServicoEstoque
+    origens = select(R.recurso_origem_id).where(R.empresa_id == empresa_id,
+                    R.recurso_origem_id.is_not(None)).correlate(None)
+    db.query(R.id).filter(or_(R.empresa_id == empresa_id, R.id.in_(origens))
+    ).order_by(R.id).with_for_update().all()
 
 
 def _validar_estoque_antes_de_confirmar(db: Session, empresa: Empresa, item: Solicitacao) -> None:
@@ -7257,6 +7393,14 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
                     if qtd > 0:
                         total_rec[recurso_id] = total_rec.get(recurso_id, 0) + qtd
 
+        compartilhados_ids = set()
+        if usa_recursos_empresa:
+            for vinculo in _vinculos_recursos_compartilhados(db, empresa_id):
+                if vinculo.empresa_id == empresa_id:
+                    compartilhados_ids.add(vinculo.id)
+                else:
+                    compartilhados_ids.add(vinculo.recurso_origem_id)
+
         # Monta a mesma estrutura de resposta usada nas telas existentes.
         for item in alvos_empresa:
             sid = int(item.id)
@@ -7310,6 +7454,8 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
             ajustados = set(ajustes_por_solicitacao.get(sid, {}).keys())
             total_rec_data = recursos_por_data.get(item.data_evento, {})
             linhas_recursos = []
+            saldos_partilhados = (_comprometimento_recursos_data(db, empresa_id, item.data_evento,
+                excluir_solicitacao_id=sid) if compartilhados_ids.intersection(padrao) else {})
             if padrao:
                 for recurso in recursos_ordenados:
                     recurso_id = int(recurso.id)
@@ -7321,6 +7467,9 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
                     total_data = max(0, int(total_rec_data.get(recurso_id, 0)))
                     outros = max(total_data - (necessario if esta_ativo else 0), 0)
                     disponivel_antes = max(estoque_total - outros, 0)
+                    if recurso_id in compartilhados_ids:
+                        outros = saldos_partilhados.get(recurso_id, 0)
+                        disponivel_antes = max(estoque_total - outros, 0) if recurso.ativo else 0
                     falta = max(necessario - disponivel_antes, 0)
                     linhas_recursos.append({
                         "id": recurso_id,
@@ -7459,9 +7608,9 @@ def _salvar_vinculos_recursos_produto(
         recurso_utiliza: list[str],
         recurso_quantidade: list[str],
 ):
-    db.query(ProdutoServicoRecurso).filter_by(
-        empresa_id=empresa_id, produto_id=produto.id
-    ).delete(synchronize_session=False)
+    _bloquear_estoque_antes_de_reservar(db, empresa_id)
+    anteriores = _recursos_produto_edicao(db, empresa_id, produto.id)
+    novos = {}
     for idx, bruto_id in enumerate(recurso_item_id or []):
         try:
             item_id = int(bruto_id)
@@ -7477,12 +7626,25 @@ def _salvar_vinculos_recursos_produto(
         recurso = db.get(ItemProdutoServicoEstoque, item_id)
         if not recurso or recurso.empresa_id != empresa_id or not recurso.ativo:
             continue
-        db.add(ProdutoServicoRecurso(
-            empresa_id=empresa_id,
-            produto_id=produto.id,
-            item_estoque_id=item_id,
-            quantidade_por_unidade=max(1, qtd),
-        ))
+        novos[item_id] = max(1, qtd)
+    partilhados = {v.id if v.empresa_id == empresa_id else v.recurso_origem_id
+                   for v in _vinculos_recursos_compartilhados(db, empresa_id)}
+    if any(anteriores.get(rid, 0) != novos.get(rid, 0) for rid in partilhados):
+        ids_reservas = select(ReservaItem.solicitacao_id).where(
+            ReservaItem.empresa_id == empresa_id, ReservaItem.produto_id == produto.id)
+        comprometido = db.query(Solicitacao.id).filter(
+            Solicitacao.empresa_id == empresa_id,
+            Solicitacao.status.in_(STATUS_ESTOQUE_RESERVANTES),
+            or_(Solicitacao.data_evento >= date.today(), Solicitacao.retirada_data > date.today()),
+            or_(Solicitacao.produto_id == produto.id, Solicitacao.id.in_(ids_reservas)),
+            _filtro_reserva_fisica()).first()
+        if comprometido:
+            raise HTTPException(409, "Há contratos ativos com este produto. Crie outro modelo para alterar os recursos compartilhados.")
+    db.query(ProdutoServicoRecurso).filter_by(
+        empresa_id=empresa_id, produto_id=produto.id).delete(synchronize_session=False)
+    for item_id, qtd in novos.items():
+        db.add(ProdutoServicoRecurso(empresa_id=empresa_id, produto_id=produto.id,
+            item_estoque_id=item_id, quantidade_por_unidade=qtd))
 
 
 def _recursos_produto_edicao(db: Session, empresa_id: int, produto_id: int | None) -> dict[int, int]:
@@ -12433,7 +12595,8 @@ def recursos_painel(request: Request, db: Session = Depends(get_db), empresa: Em
         raise HTTPException(404)
     itens_estoque = _itens_estoque_empresa(db, empresa.id, somente_ativos=False)
     return templates.TemplateResponse("admin/recursos.html", {
-        "request": request, "empresa": empresa, "itens_estoque": itens_estoque,
+        "request": request, "empresa": empresa, "itens_estoque": [r for r in itens_estoque if not r.recurso_origem_id],
+        "recursos_recebidos": [r for r in itens_estoque if r.recurso_origem_id],
         "erro": request.query_params.get("erro", ""),
         "salvo": request.query_params.get("salvo", ""),
     })
@@ -12453,6 +12616,8 @@ def alternar_item_estoque(
     item = db.query(ItemProdutoServicoEstoque).filter_by(id=item_id, empresa_id=empresa.id).first()
     if item is None:
         raise HTTPException(404)
+    if item.recurso_origem_id:
+        raise HTTPException(403, "Recurso de outra empresa: altere a autorização no ADM geral.")
     item.ativo = not bool(item.ativo)
     db.flush()
     db.commit()
@@ -12482,6 +12647,8 @@ def salvar_itens_estoque(
         ids.append(int(bruto_id))
     if len(ids) != len(set(ids)) or any(rid not in por_id for rid in ids):
         raise HTTPException(404)
+    if any(por_id[rid].recurso_origem_id for rid in ids):
+        raise HTTPException(403, "Recursos compartilhados não são estoque próprio.")
     # O formulário antigo enviava só quantidades: conservar essa compatibilidade.
     if nome_recurso and len(nome_recurso) != len(ids):
         return RedirectResponse("/painel/recursos?erro=formulario", status_code=303)
@@ -12490,6 +12657,8 @@ def salvar_itens_estoque(
 
     if isinstance(conta_equipamento, list) and conta_equipamento and (len(conta_equipamento) != len(ids) or any(x not in {"auto", "1", "0"} for x in conta_equipamento)):
         return RedirectResponse("/painel/recursos?erro=formulario", status_code=303)
+    _bloquear_estoque_antes_de_reservar(db, empresa.id)
+    compartilhados_proprios = {v.recurso_origem_id for v in _vinculos_recursos_compartilhados(db, empresa.id)}
     nomes = {}
     quantidades = {}
     tipos = {}
@@ -12508,6 +12677,8 @@ def salvar_itens_estoque(
         tipo = str(tipo_recurso[pos] if tipo_recurso else getattr(por_id[rid], "tipo", "acessorio")).strip()
         if tipo not in {"principal", "acessorio"}:
             return RedirectResponse("/painel/recursos?erro=formulario", status_code=303)
+        if rid in compartilhados_proprios and tipo == "principal":
+            raise HTTPException(409, "O recurso compartilhado deve permanecer como item adicional.")
         nomes[rid] = nome
         quantidades[rid] = qtd
         tipos[rid] = tipo
@@ -14092,9 +14263,11 @@ def salvar_recursos_solicitacao(
         raise HTTPException(404)
     _proteger_edicao_repasse(item)
 
+    _bloquear_estoque_antes_de_reservar(db, empresa.id)
     mapa_produtos = _mapa_recursos_produtos(db, empresa.id)
     padrao = _requisitos_solicitacao_padrao(item, mapa_produtos)
     ids_validos = set(padrao.keys())
+    compartilhados = {r.id for r in _itens_estoque_empresa(db, empresa.id, False) if r.recurso_origem_id}
     db.query(SolicitacaoRecurso).filter_by(
         empresa_id=empresa.id, solicitacao_id=item.id
     ).delete(synchronize_session=False)
@@ -14111,12 +14284,16 @@ def salvar_recursos_solicitacao(
             qtd = int(recurso_quantidade[idx] if idx < len(recurso_quantidade) else 0)
         except (TypeError, ValueError):
             qtd = 0
+        if item_estoque_id in compartilhados and (max(0, qtd) if ativo else 0) < padrao[item_estoque_id]:
+            raise HTTPException(409, "O recurso de parceria obrigatório não pode ser reduzido no ajuste operacional.")
         db.add(SolicitacaoRecurso(
             empresa_id=empresa.id,
             solicitacao_id=item.id,
             item_estoque_id=item_estoque_id,
             quantidade=max(0, qtd) if ativo else 0,
         ))
+    if item.status in STATUS_ESTOQUE_RESERVANTES and _vinculos_recursos_compartilhados(db, empresa.id):
+        _validar_estoque_antes_de_confirmar(db, empresa, item)
     db.commit()
     return RedirectResponse(
         f"/painel/solicitacao/{item.id}#estoque-recursos-contrato", status_code=303
@@ -14135,9 +14312,12 @@ def restaurar_recursos_solicitacao(
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
     _proteger_edicao_repasse(item)
+    _bloquear_estoque_antes_de_reservar(db, empresa.id)
     db.query(SolicitacaoRecurso).filter_by(
         empresa_id=empresa.id, solicitacao_id=item.id
     ).delete(synchronize_session=False)
+    if item.status in STATUS_ESTOQUE_RESERVANTES and _vinculos_recursos_compartilhados(db, empresa.id):
+        _validar_estoque_antes_de_confirmar(db, empresa, item)
     db.commit()
     return RedirectResponse(
         f"/painel/solicitacao/{item.id}#estoque-recursos-contrato", status_code=303
@@ -15148,6 +15328,12 @@ def personalizar_horario_solicitacao(
     anterior = float(item.valor or 0)
     item.valor = valor_novo
     descricao = _aplicar_retirada_apos_aceite(db, item, plano)
+    if item.status in STATUS_ESTOQUE_RESERVANTES and _vinculos_recursos_compartilhados(db, empresa.id):
+        try:
+            _validar_estoque_antes_de_confirmar(db, empresa, item)
+        except HTTPException as exc:
+            db.rollback()
+            return RedirectResponse(url+"?erro="+quote(str(exc.detail)), status_code=303)
     _marcar_reenvio_contrato(item)
     usuario = str(request.session.get("usuario_nome") or request.session.get("usuario_sistema") or "Atendimento")[:80]
     db.add(HistoricoOpcionalContrato(empresa_id=empresa.id, solicitacao_id=item.id,
@@ -15227,6 +15413,7 @@ def salvar_edicao_solicitacao(
         raise HTTPException(404)
     _proteger_edicao_repasse(item)
     data_anterior_contrato = item.data_evento
+    status_anterior_contrato = item.status
 
     if status in ["aguardando_nova_data", "cancelada", "cancelado_cliente", "rejeitada"]:
         item.status = status
@@ -15274,6 +15461,10 @@ def salvar_edicao_solicitacao(
 
     _invalidar_geocodificacao(item)
     sincronizar_datas_operacao_com_contrato(db, item, data_anterior_contrato)
+    if (item.status in STATUS_ESTOQUE_RESERVANTES
+            and (item.data_evento != data_anterior_contrato or status_anterior_contrato not in STATUS_ESTOQUE_RESERVANTES)
+            and _vinculos_recursos_compartilhados(db, empresa.id)):
+        _validar_estoque_antes_de_confirmar(db, empresa, item)
     db.commit()
     _sincronizar_cliente_aluguel_organiza(db, empresa, item)
     _tentar_geocodificar_solicitacao(db, item)
@@ -15406,6 +15597,7 @@ def salvar_cliente_local_solicitacao(
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
     data_anterior_contrato = item.data_evento
+    status_anterior_contrato = item.status
 
     cliente = item.cliente
     cliente.nome = nome.strip() or cliente.nome
@@ -15452,6 +15644,10 @@ def salvar_cliente_local_solicitacao(
 
     _invalidar_geocodificacao(item)
     sincronizar_datas_operacao_com_contrato(db, item, data_anterior_contrato)
+    if (item.status in STATUS_ESTOQUE_RESERVANTES
+            and (item.data_evento != data_anterior_contrato or status_anterior_contrato not in STATUS_ESTOQUE_RESERVANTES)
+            and _vinculos_recursos_compartilhados(db, empresa.id)):
+        _validar_estoque_antes_de_confirmar(db, empresa, item)
     db.commit()
     _tentar_geocodificar_solicitacao(db, item)
     return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}", status_code=303)
@@ -21654,6 +21850,39 @@ def relatorio_estoque_operacao(
         "recursos_preparar": _soma(ids_preparar, "recursos"),
     }
 
+    vinculos = _vinculos_recursos_compartilhados(db, empresa.id)
+    enviados = {}
+    donos = {r.id for r in recursos_db if not r.recurso_origem_id}
+    for v in vinculos:
+        if v.recurso_origem_id in donos:
+            enviados.setdefault(v.empresa_id, {})[v.id] = v.recurso_origem_id
+    for eid, mapa_ids in enviados.items():
+        eventos = db.query(Agenda.solicitacao_id, Agenda.tipo_evento, Agenda.data, Agenda.status_operacional).filter(
+            Agenda.empresa_id == eid,
+            or_(and_(Agenda.data <= hoje, Agenda.status_operacional == "concluido"),
+                and_(Agenda.data == dia, Agenda.tipo_evento == "entrega"))).all()
+        entregas_concluidas = {sid for sid, tipo, d, st in eventos if tipo == "entrega" and d <= hoje and st == "concluido"}
+        retiradas_concluidas = {sid for sid, tipo, d, st in eventos if tipo == "retirada" and d <= hoje and st == "concluido"}
+        rua_parceira = entregas_concluidas - retiradas_concluidas
+        saidas_parceira = {sid for sid, tipo, d, st in eventos if tipo == "entrega" and d == dia}
+        preparar_parceira = {sid for sid, tipo, d, st in eventos if tipo == "entrega" and d == dia and st != "concluido"}
+        if not (rua_parceira or saidas_parceira):
+            continue
+        mapa_parceira = _mapa_recursos_produtos(db, eid)
+        pedidos = db.query(Solicitacao).options(selectinload(Solicitacao.itens), selectinload(Solicitacao.opcionais_contrato)).filter(
+            Solicitacao.empresa_id == eid, Solicitacao.id.in_(rua_parceira | saidas_parceira)).all()
+        for pedido in pedidos:
+            _, uso, _ = _requisitos_solicitacao_efetivos(db, pedido, mapa_parceira)
+            for proxy_id, origem_id in mapa_ids.items():
+                qtd = uso.get(proxy_id, 0)
+                if not qtd:
+                    continue
+                for chave, inclui in (("recursos_rua", pedido.id in rua_parceira),
+                    ("recursos_dia", pedido.id in saidas_parceira and pedido.status in STATUS_ESTOQUE_RESERVANTES and _reserva_fisica_local(pedido)),
+                    ("recursos_preparar", pedido.id in preparar_parceira and pedido.status in STATUS_ESTOQUE_RESERVANTES and _reserva_fisica_local(pedido))):
+                    if inclui:
+                        totais[chave][origem_id] = totais[chave].get(origem_id, 0) + qtd
+
     def _linhas(itens, tipo):
         linhas = []
         for item in itens:
@@ -21669,7 +21898,16 @@ def relatorio_estoque_operacao(
         return linhas
 
     linhas_produtos = _linhas(produtos_db, "produtos")
-    linhas_recursos = _linhas(recursos_db, "recursos")
+    linhas_recursos = _linhas([r for r in recursos_db if not r.recurso_origem_id], "recursos")
+    ids_partilhados = {v.id if v.empresa_id == empresa.id else v.recurso_origem_id for v in vinculos}
+    saldos_partilhados = []
+    if ids_partilhados:
+        ocupados = _comprometimento_recursos_data(db, empresa.id, dia)
+        for r in recursos_db:
+            if r.id in ids_partilhados:
+                saldos_partilhados.append({"nome": r.nome, "recebido": bool(r.recurso_origem_id),
+                    "limite": int(r.quantidade_estoque or 0),
+                    "livre": max(0, int(r.quantidade_estoque or 0) - ocupados.get(r.id, 0)) if r.ativo else 0})
     # Contratos com consumos em recursos removidos merecem conferência manual.
     ids_recursos = {int(r.id) for r in recursos_db}
     for sid, info in por_contrato.items():
@@ -21693,7 +21931,7 @@ def relatorio_estoque_operacao(
 
     return templates.TemplateResponse("admin/operacao_consumo_estoque.html", {
         "request": request, "empresa": empresa, "data_consulta": dia,
-        "produtos": linhas_produtos, "recursos": linhas_recursos,
+        "produtos": linhas_produtos, "recursos": linhas_recursos, "saldos_partilhados": saldos_partilhados,
         "contratos": contratos, "avisos": avisos, "avisos_cadastro": avisos_cadastro,
         "controle_estoque": _empresa_modulo_ativo(empresa, "recursos"),
         "hoje": hoje,
@@ -21797,6 +22035,8 @@ def agenda_consumo_estoque(
     # O resumo das reservas deve ser igual à rotina que controla a vitrine.
     comprometido = _comprometimento_recursos_data(db, empresa.id, dia, reservas=reservas, mapa_produtos=mapa)
     recursos = []
+    compartilhados_ids = {v.id if v.empresa_id == empresa.id else v.recurso_origem_id
+                          for v in _vinculos_recursos_compartilhados(db, empresa.id)}
     for item in recursos_db:
         rid = int(item.id)
         total = max(0, int(item.quantidade_estoque or 0)) if item.ativo else 0
@@ -21805,6 +22045,7 @@ def agenda_consumo_estoque(
             "nome": item.nome, "ativo": bool(item.ativo), "total": total,
             "ocupado": ocupado, "livre": max(0, total - ocupado),
             "falta": max(0, ocupado - total), "detalhes": consumos.get(rid, []),
+            "parceria": rid in compartilhados_ids, "recebido": bool(item.recurso_origem_id),
         })
     produtos = []
     controla_recursos = _empresa_modulo_ativo(empresa, "recursos")
@@ -25030,7 +25271,6 @@ async def salvar_opcionais_cliente(slug: str, solicitacao_id: str, request: Requ
         # Impede confirmações concorrentes de opcionais sobre a mesma JBL/TV.
         _bloquear_estoque_antes_de_reservar(db, empresa.id)
         # Verifica TODOS os recursos do novo contrato, considerando outros contratos na data.
-        comprometido = _comprometimento_recursos_data(db, empresa.id, item.data_evento, excluir_solicitacao_id=item.id)
         em_estoque = {int(x.id): x for x in _itens_estoque_empresa(db, empresa.id, somente_ativos=False)}
         _, uso, _ = _requisitos_solicitacao_efetivos(db, item)
         ajustes_existentes = {int(r.item_estoque_id): r for r in db.query(SolicitacaoRecurso).filter_by(
@@ -25046,10 +25286,15 @@ async def salvar_opcionais_cliente(slug: str, solicitacao_id: str, request: Requ
                 variacoes[rid] = variacoes.get(rid, 0)+max(1, int(opc.quantidade or 1))
         for rid, diferenca in variacoes.items():
             uso[rid] = max(0, uso.get(rid, 0) + diferenca)
-        for rid, qtd in uso.items():
-            recurso = em_estoque.get(rid)
-            if qtd > 0 and (not recurso or not recurso.ativo or qtd + comprometido.get(rid, 0) > int(recurso.quantidade_estoque or 0)):
-                return RedirectResponse(base_url+"?erro=estoque", status_code=303)
+        fim = plano_retirada["retirada_data"] if horario_mudou else item.retirada_data
+        fim = fim if fim and fim > item.data_evento else item.data_evento + timedelta(days=1)
+        for deslocamento in range((fim - item.data_evento).days):
+            dia = item.data_evento + timedelta(days=deslocamento)
+            comprometido = _comprometimento_recursos_data(db, empresa.id, dia, excluir_solicitacao_id=item.id)
+            for rid, qtd in uso.items():
+                recurso = em_estoque.get(rid)
+                if qtd > 0 and (not recurso or not recurso.ativo or qtd + comprometido.get(rid, 0) > int(recurso.quantidade_estoque or 0)):
+                    return RedirectResponse(base_url+"?erro=estoque", status_code=303)
         # Os ajustes manuais são a fonte efetiva deste contrato. Se existirem,
         # acompanham a inclusão/remoção para não esconder o consumo do opcional.
         for rid, diferenca in variacoes.items():

@@ -128,6 +128,30 @@
     </div>
   {% else %}<p class="texto-discreto">Nenhuma parceria operacional ativa.</p>{% endfor %}
 </div>
+<div class="box usuarios-empresa-box" id="recursos-compartilhados">
+  <div class="cabecalho-secao-usuarios"><div><p class="mini">Estoque</p><h2>Recursos compartilhados</h2></div></div>
+  <p class="texto-discreto">Autorize uma parceira a usar parte do seu estoque sem transferir patrimônio ou contratos. A quantidade é um limite simultâneo; não bloqueia o estoque para uso próprio antes da confirmação do aluguel.</p>
+  <form method="post" action="/admin/empresa/{{ empresa.id }}/recursos-compartilhados" class="form-usuario-organizado">
+    <label>Recurso físico desta empresa</label>
+    <select name="recurso_id" required><option value="">Selecione</option>{% for r in recursos_proprios if r.ativo %}<option value="{{ r.id }}">{{ r.nome }} — {{ r.quantidade_estoque }} no estoque</option>{% endfor %}</select>
+    <label>Empresa autorizada</label>
+    <select name="parceira_id" required><option value="">Selecione</option>{% for outra in empresas if outra.id in (parceiros_ids or []) and outra.ativa and outra.modulo_recursos_ativo %}<option value="{{ outra.id }}">{{ outra.nome }}</option>{% endfor %}</select>
+    <label>Limite de unidades simultâneas</label>
+    <input type="number" name="quantidade" min="1" value="1" required>
+    <button type="submit">Autorizar recurso</button>
+  </form>
+  {% for v in compartilhamentos_enviados or [] %}
+  <div class="card-lista"><div><b>{{ v.recurso }} → {{ v.parceira }}</b><small>{{ 'Autorização suspensa' if not v.quantidade else 'Limite simultâneo: ' ~ v.quantidade }}</small></div>
+    <form method="post" action="/admin/empresa/{{ empresa.id }}/recursos-compartilhados">
+      <input type="hidden" name="recurso_id" value="{{ v.recurso_id }}"><input type="hidden" name="parceira_id" value="{{ v.parceira_id }}">
+      <label>Limite (0 = suspender)</label><input type="number" name="quantidade" min="0" value="{{ v.quantidade }}" required>
+      <button type="submit" class="botao-mini">Salvar limite</button>
+    </form>
+  </div>
+  {% else %}<p class="texto-discreto">Nenhum recurso autorizado.</p>{% endfor %}
+  <small class="texto-discreto">Suspender uma autorização não libera as unidades já contratadas pela parceira.</small>
+</div>
+
 {% endif %}
 
 
