@@ -4704,6 +4704,11 @@ def _garantir_schema_parceria_operacional(bind):
         if "instrucoes_parceira" not in colunas:
             conn.execute(text("ALTER TABLE agenda ADD COLUMN instrucoes_parceira TEXT"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agenda_empresa_parceira_id ON agenda (empresa_parceira_id)"))
+        if "equipe_parceira_id" not in colunas:
+            conn.execute(text("ALTER TABLE agenda ADD COLUMN equipe_parceira_id INTEGER REFERENCES equipes(id) ON DELETE SET NULL"))
+        if "roteiro_parceira_salvo" not in colunas:
+            conn.execute(text("ALTER TABLE agenda ADD COLUMN roteiro_parceira_salvo BOOLEAN NOT NULL DEFAULT false"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agenda_equipe_parceira_id ON agenda (equipe_parceira_id)"))
 
 
 def _garantir_schema_financeiro_simplificado(bind):
@@ -12991,7 +12996,7 @@ def _ids_parceiras_operacionais(db: Session, empresa_id: int) -> set[int]:
 
 
 def _pode_operar_parceria(request: Request, db: Session) -> bool:
-    # Respeita usuários restritos a equipes; a parceria é uma fila sem equipe local.
+    # Gestão/atribuição da fila de parceiros requer visão de operações não roteirizadas.
     return bool(request.session.get("acesso_total") or (
         (request.session.get("acessos") or {}).get("operacao")
         and usuario_pode_ver_nao_roteirizados(request, db)
@@ -12999,7 +13004,8 @@ def _pode_operar_parceria(request: Request, db: Session) -> bool:
 
 
 def _agenda_parceira_autorizada(db: Session, request: Request, empresa: Empresa, agenda_id: int, *, lock=False):
-    if not _pode_operar_parceria(request, db):
+    gestor = _pode_operar_parceria(request, db)
+    if not gestor and not (request.session.get("acessos") or {}).get("operacao"):
         raise HTTPException(403, "Sem acesso à fila de parceiros.")
     q = db.query(Agenda).filter(Agenda.id == agenda_id, Agenda.empresa_parceira_id == empresa.id)
     if lock:
@@ -13010,6 +13016,11 @@ def _agenda_parceira_autorizada(db: Session, request: Request, empresa: Empresa,
             or item.solicitacao.empresa_id != item.empresa_id
             or not item.solicitacao.cliente or item.solicitacao.cliente.empresa_id != item.empresa_id):
         raise HTTPException(404)
+    if not gestor:
+        equipe = getattr(item, "equipe_parceira_id", None)
+        if not equipe or not getattr(item, "roteiro_parceira_salvo", False) or equipe not in {
+                e.id for e in equipes_visiveis_usuario(request, db, empresa.id)}:
+            raise HTTPException(403, "Operação não atribuída à sua equipe.")
     origem = db.get(Empresa, item.empresa_id)
     if not origem or not origem.ativa or not empresa.ativa:
         raise HTTPException(404)
@@ -13038,7 +13049,11 @@ def _dados_operacao_parceira(agenda: Agenda, nome_origem: str, nome_parceira: st
         {"rotulo": "Responsável no local", **contato(sol.local_responsavel_nome, sol.local_responsavel_telefone)},
         {"rotulo": "Responsável pela retirada", **contato(sol.retirada_responsavel_nome, sol.retirada_responsavel_telefone)},
     ]
+    equipe_parceira = getattr(agenda, "equipe_parceira", None)
     return {"id": agenda.id, "contrato_id": sol.id, "origem": nome_origem, "parceira": nome_parceira,
+            "equipe_parceira_id": getattr(agenda, "equipe_parceira_id", None),
+            "equipe_parceira_nome": equipe_parceira.nome if equipe_parceira else "",
+            "roteiro_parceira_salvo": bool(getattr(agenda, "roteiro_parceira_salvo", False)),
             "data": agenda.data, "hora": agenda.hora_inicio, "tipo": agenda.tipo_evento,
             "status": agenda.status_operacional, "data_evento": sol.data_evento,
             "hora_inicio": sol.hora_inicio, "hora_fim": sol.hora_fim,
@@ -13116,7 +13131,10 @@ def preparar_reservas(
         mostrar_retiradas = "1" if "mostrar_retiradas" in query else ""
         mostrar_concluidas = "1" if "mostrar_concluidas" in query else ""
 
-    pode_ver_parcerias = bool(empresa.ativa and _pode_operar_parceria(request, db))
+    pode_gerir_parcerias = _pode_operar_parceria(request, db)
+    pode_ver_parcerias = bool(empresa.ativa and (pode_gerir_parcerias or (
+        ids_equipes and (request.session.get("acessos") or {}).get("operacao")
+    )))
     mostrar_parcerias = _mostrar_parcerias_operacao(query, pode_ver_parcerias)
     q = db.query(Agenda).filter_by(empresa_id=empresa.id, empresa_parceira_id=None)
     pode_ver_nao_roteirizados = usuario_pode_ver_nao_roteirizados(request, db)
@@ -13236,10 +13254,25 @@ def preparar_reservas(
         ids_ativas = {p.id for p in parceiros}
         # A etapa enviada continua pertencendo à origem e fica na sua Operação,
         # inclusive no histórico sem parceria ativa. O filtro só esconde/exibe cards.
-        if mostrar_parcerias and tipos and situacao_rota != "nao_roteirizado":
-            escopos = [and_(Agenda.empresa_id == empresa.id, Agenda.empresa_parceira_id.isnot(None))]
-            if ids_ativas:
-                escopos.append(and_(Agenda.empresa_parceira_id == empresa.id, Agenda.empresa_id.in_(ids_ativas)))
+        escopos = []
+        if pode_gerir_parcerias:
+            escopos.append(and_(Agenda.empresa_id == empresa.id, Agenda.empresa_parceira_id.isnot(None)))
+        if ids_ativas:
+            recebido = and_(Agenda.empresa_parceira_id == empresa.id, Agenda.empresa_id.in_(ids_ativas))
+            if equipe_id:
+                if pode_gerir_parcerias:
+                    recebido = and_(recebido, or_(Agenda.equipe_parceira_id == equipe_id,
+                                                  Agenda.equipe_parceira_id.is_(None),
+                                                  ~Agenda.equipe_parceira_id.in_(select(Equipe.id).where(
+                                                      Equipe.empresa_id == empresa.id, Equipe.ativa == True))))
+                else:
+                    recebido = and_(recebido, Agenda.equipe_parceira_id == equipe_id,
+                                    Agenda.roteiro_parceira_salvo == True)
+            elif not pode_gerir_parcerias:
+                recebido = and_(recebido, Agenda.equipe_parceira_id.in_(ids_equipes),
+                                Agenda.roteiro_parceira_salvo == True)
+            escopos.append(recebido)
+        if mostrar_parcerias and tipos and escopos:
             cq = db.query(Agenda).join(Solicitacao, Agenda.solicitacao_id == Solicitacao.id).join(
                 Cliente, Solicitacao.cliente_id == Cliente.id
             ).filter(Cliente.empresa_id == Agenda.empresa_id,
@@ -13251,7 +13284,12 @@ def preparar_reservas(
             )
             if not mostrar_concluidas:
                 cq = cq.filter(Agenda.status_operacional != "concluido")
+            if situacao_rota == "roteirizado":
+                cq = cq.filter(or_(Agenda.roteiro_parceira_salvo == True, Agenda.status_operacional != "pendente"))
+            elif situacao_rota == "nao_roteirizado":
+                cq = cq.filter(Agenda.roteiro_parceira_salvo == False, Agenda.status_operacional == "pendente")
             compartilhadas = cq.options(
+                joinedload(Agenda.equipe_parceira),
                 joinedload(Agenda.solicitacao).joinedload(Solicitacao.cliente),
                 joinedload(Agenda.solicitacao).selectinload(Solicitacao.itens),
                 joinedload(Agenda.solicitacao).selectinload(Solicitacao.opcionais_contrato),
@@ -13342,7 +13380,7 @@ def preparar_reservas(
         "empresa": empresa,
         "itens": itens,
         "itens_timeline": itens_timeline,
-        "parceiros_operacionais": parceiros,
+        "parceiros_operacionais": parceiros if pode_gerir_parcerias else [],
         "pode_ver_parcerias": pode_ver_parcerias, "mostrar_parcerias": mostrar_parcerias,
         "itens_google": itens + [a for a in compartilhadas if a.empresa_id == empresa.id],
         "pausas_operacao": pausas_operacao,
@@ -13373,12 +13411,73 @@ def contrato_operacional_parceira(agenda_id: int, request: Request, db: Session 
     }, headers={"Cache-Control": "no-store, private"})
 
 
-def _retorno_operacao_parceria(item: Agenda, erro=""):
+def _retorno_operacao_parceria(item: Agenda, erro="", equipe_id=None):
     params = {"data_inicial": item.data.isoformat(), "data_final": item.data.isoformat(),
               "mostrar_entregas": "1", "mostrar_retiradas": "1", "mostrar_concluidas": "1"}
     if erro:
         params["op_erro"] = erro
+    if equipe_id:
+        params["equipe_id"] = str(equipe_id)
     return RedirectResponse("/painel/reservas?" + urlencode(params), status_code=303)
+
+
+def _validar_horario_roteiro_parceira(item: Agenda, data_operacao: str, previsao_entrega: str):
+    sol = item.solicitacao
+    try:
+        dia = date.fromisoformat(data_operacao)
+        hora = datetime.strptime(previsao_entrega, "%H:%M").time()
+    except (ValueError, TypeError):
+        raise ValueError("Informe data e horário válidos para a operação.")
+    if item.tipo_evento == "entrega":
+        if (dia, hora) > (sol.data_evento, sol.hora_inicio):
+            raise ValueError(f"A entrega não pode ser posterior ao início do evento ({sol.data_evento:%d/%m/%Y} às {sol.hora_inicio:%H:%M}).")
+    elif item.tipo_evento == "retirada":
+        if retirada_obrigatoria_ativa(sol):
+            esperado = (sol.retirada_data or sol.data_evento, sol.retirada_hora or sol.hora_fim or sol.hora_inicio)
+            if (dia, hora) != esperado:
+                raise ValueError("Respeite a data e o horário de retirada obrigatória do contrato.")
+        else:
+            fim = sol.hora_fim or sol.hora_inicio
+            dia_fim = sol.data_evento + timedelta(days=1) if fim < sol.hora_inicio else sol.data_evento
+            if (dia, hora) < (dia_fim, fim):
+                raise ValueError("A retirada não pode ocorrer antes do fim do evento.")
+    else:
+        raise ValueError("Tipo de operação inválido.")
+    return dia, hora
+
+
+@app.post("/painel/reservas/parceria/{agenda_id}/roteiro")
+def roteirizar_operacao_parceira(agenda_id: int, request: Request,
+        data_operacao: str = Form(...), previsao_entrega: str = Form(...),
+        equipe_id: int = Form(0), db: Session = Depends(get_db),
+        empresa: Empresa = Depends(empresa_logada)):
+    item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
+    if item.status_operacional != "pendente":
+        return _retorno_operacao_parceria(item, "Somente operações pendentes podem ser roteirizadas.")
+    equipes = {e.id: e for e in equipes_visiveis_usuario(request, db, empresa.id)}
+    if _empresa_modulo_ativo(empresa, "equipes"):
+        if equipe_id not in equipes:
+            raise HTTPException(403, "Selecione uma equipe ativa da sua empresa.")
+    elif equipe_id:
+        raise HTTPException(403, "Equipe não permitida.")
+    try:
+        dia, hora = _validar_horario_roteiro_parceira(item, data_operacao, previsao_entrega)
+    except ValueError as exc:
+        return _retorno_operacao_parceria(item, str(exc))
+    antes = f"{item.data:%d/%m/%Y} {item.hora_inicio:%H:%M}"
+    # Altera a agenda operacional compartilhada, nunca Solicitacao/ReservaItem/Pagamento.
+    item.data = dia
+    item.hora_inicio = hora
+    item.previsao_entrega = hora.strftime("%H:%M")
+    item.equipe_parceira_id = equipe_id or None
+    item.roteiro_parceira_salvo = True
+    item.roteirizado = True
+    usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
+    equipe_nome = equipes[equipe_id].nome if equipe_id else "Sem equipe"
+    registro = f"[{agora_utc()}] Roteiro da parceira {empresa.nome}: {usuario} — {equipe_nome}, {antes} → {dia:%d/%m/%Y} {hora:%H:%M}."
+    item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\n" + registro).strip()
+    db.commit()
+    return _retorno_operacao_parceria(item, equipe_id=equipe_id)
 
 
 @app.post("/painel/reservas/parceria/{agenda_id}/a-caminho")
@@ -13440,6 +13539,8 @@ def recolher_operacao_parceira(agenda_id: int, request: Request, db: Session = D
         return _retorno_operacao_parceria(item, "Somente operações pendentes podem voltar à equipe própria.")
     item.empresa_parceira_id = None
     item.instrucoes_parceira = None
+    item.equipe_parceira_id = None
+    item.roteiro_parceira_salvo = False
     item.equipe_id = None
     item.roteirizado = False
     item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\nOperação recolhida pela empresa de origem.").strip()
@@ -13547,18 +13648,24 @@ def calcular_tempos_operacao_manual(
 
     cfg = _config_rota(db, empresa.id)
 
+    ids_parceiras = _ids_parceiras_operacionais(db, empresa.id)
+    ids_ativas = {e.id for e in db.query(Empresa).filter(Empresa.id.in_(ids_parceiras), Empresa.ativa == True).all()} if ids_parceiras else set()
+    escopos = [and_(Agenda.empresa_id == empresa.id, Agenda.empresa_parceira_id.is_(None),
+                   Agenda.equipe_id == equipe_id, Agenda.roteirizado == True)]
+    if ids_ativas and empresa.ativa:
+        escopos.append(and_(Agenda.empresa_parceira_id == empresa.id, Agenda.empresa_id.in_(ids_ativas),
+                            Agenda.equipe_parceira_id == equipe_id, Agenda.roteiro_parceira_salvo == True))
     agendas = (
         db.query(Agenda)
         .options(joinedload(Agenda.solicitacao).joinedload(Solicitacao.cliente))
-        .filter(
-            Agenda.empresa_id == empresa.id,
-            Agenda.equipe_id == equipe_id,
-            Agenda.roteirizado == True,
-            Agenda.data >= inicio,
-            Agenda.data <= fim,
-        )
+        .filter(or_(*escopos), Agenda.data >= inicio, Agenda.data <= fim)
         .all()
     )
+    agendas = [a for a in agendas if a.empresa_id == empresa.id or (
+        a.solicitacao and a.solicitacao.empresa_id == a.empresa_id
+        and a.solicitacao.cliente and a.solicitacao.cliente.empresa_id == a.empresa_id
+        and contrato_aprovado_para_operacao(a.solicitacao)
+    )]
     pausas = (
         db.query(PausaOperacional)
         .filter(
@@ -13583,6 +13690,8 @@ def calcular_tempos_operacao_manual(
     solicitacoes_vistas = set()
     for agenda_item in agendas:
         sol = agenda_item.solicitacao
+        if agenda_item.empresa_id != empresa.id:
+            continue  # Apenas leitura dos dados operacionais da origem.
         if not sol or sol.id in solicitacoes_vistas:
             continue
         solicitacoes_vistas.add(sol.id)
@@ -22082,6 +22191,8 @@ def atualizar_roteiro(
     item.previsao_entrega = previsao_entrega
     item.equipe_id = equipe.id if equipe else None
     item.empresa_parceira_id = parceiro.id if parceiro else None
+    item.equipe_parceira_id = None
+    item.roteiro_parceira_salvo = False
     item.instrucoes_parceira = instrucoes_parceira.strip()[:2000] if parceiro else None
     item.roteirizado = True
     item.link_localizacao = link_localizacao

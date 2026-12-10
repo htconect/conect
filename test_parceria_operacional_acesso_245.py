@@ -101,6 +101,18 @@ class ParceriaAcessoTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             self.call("concluir_operacao_parceira",request=req)
         self.assertEqual(ctx.exception.status_code,403)
+    def test_restrito_somente_equipe_parceira_atribuida(self):
+        req=NS(session={"acessos":{"operacao":True}})
+        self.db.agenda.equipe_parceira_id=17
+        self.db.agenda.roteiro_parceira_salvo=True
+        self.ns["equipes_visiveis_usuario"]=lambda req,db,eid:[NS(id=18)]
+        with self.assertRaises(HTTPException) as ctx:
+            self.call("concluir_operacao_parceira",request=req)
+        self.assertEqual(ctx.exception.status_code,403)
+        self.ns["equipes_visiveis_usuario"]=lambda req,db,eid:[NS(id=17)]
+        self.call("iniciar_operacao_parceira",request=req)
+        self.assertEqual(self.db.agenda.status_operacional,"a_caminho")
+
     def test_parceria_desativada_ou_contrato_cancelado(self):
         self.db.pares[0].ativa=False
         with self.assertRaises(HTTPException):

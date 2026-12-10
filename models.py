@@ -943,9 +943,12 @@ class Agenda(Base):
     # A empresa_id e a solicitacao_id continuam pertencendo à empresa de origem.
     empresa_parceira_id = Column(Integer, ForeignKey("empresas.id"), nullable=True, index=True)
     instrucoes_parceira = Column(Text, nullable=True)
+    equipe_parceira_id = Column(Integer, ForeignKey("equipes.id", ondelete="SET NULL"), nullable=True, index=True)
+    roteiro_parceira_salvo = Column(Boolean, nullable=False, default=False, server_default=false())
 
     solicitacao = relationship("Solicitacao", back_populates="agenda")
-    equipe = relationship("Equipe")
+    equipe = relationship("Equipe", foreign_keys=[equipe_id])
+    equipe_parceira = relationship("Equipe", foreign_keys=[equipe_parceira_id])
 
 
 class PausaOperacional(Base):

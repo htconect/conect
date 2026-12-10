@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
 from database import Base
-from models import Empresa, Cliente, ProdutoServico, Solicitacao, ReservaItem, SolicitacaoOpcional, Agenda
+from models import Empresa, Cliente, ProdutoServico, Solicitacao, ReservaItem, SolicitacaoOpcional, Agenda, Equipe
 import app
 
 
@@ -86,13 +86,34 @@ class ParceriaSQLTest(unittest.TestCase):
         self.atribuir(ag2,self.b,self.a)
         self.assertEqual(ag2.empresa_parceira_id,self.a.id)
         self.assertEqual(self.db.query(Solicitacao).count(),2)
+    def test_roteiro_parceira_independente(self):
+        self.b.modulo_equipes_ativo=True
+        eq=Equipe(empresa_id=self.b.id,nome="Equipe Vivi",ativa=True)
+        errada=Equipe(empresa_id=self.a.id,nome="Equipe KRJ",ativa=True)
+        self.db.add_all([eq,errada]);self.db.commit()
+        self.atribuir(self.ag,self.a,self.b)
+        with self.assertRaises(HTTPException):
+            app.roteirizar_operacao_parceira(self.ag.id,self.req,self.dia.isoformat(),"12:00",errada.id,db=self.db,empresa=self.b)
+        resposta=app.roteirizar_operacao_parceira(self.ag.id,self.req,self.dia.isoformat(),"18:01",eq.id,db=self.db,empresa=self.b)
+        self.assertIn("op_erro",resposta.headers["location"])
+        self.assertFalse(self.ag.roteiro_parceira_salvo)
+        app.roteirizar_operacao_parceira(self.ag.id,self.req,self.dia.isoformat(),"12:00",eq.id,db=self.db,empresa=self.b)
+        self.assertEqual(self.ag.equipe_parceira_id,eq.id)
+        self.assertIsNone(self.ag.equipe_id)
+        self.assertEqual(self.sol.hora_inicio,time(18))
+        self.assertEqual(self.ag.hora_inicio,time(12))
+        for emp in (self.a,self.b):
+            self.assertEqual(self.lista(emp)[0]["dados"]["hora"],time(12))
+            self.assertEqual(self.lista(emp)[0]["dados"]["equipe_parceira_nome"],eq.nome)
+
     def test_migracao_idempotente(self):
         app._garantir_schema_parceria_operacional(self.engine)
         app._garantir_schema_parceria_operacional(self.engine)
-        self.assertTrue({"empresa_parceira_id","instrucoes_parceira"} <= {x["name"] for x in inspect(self.engine).get_columns("agenda")})
+        self.assertTrue({"empresa_parceira_id","instrucoes_parceira","equipe_parceira_id","roteiro_parceira_salvo"} <= {x["name"] for x in inspect(self.engine).get_columns("agenda")})
         old=create_engine("sqlite:///:memory:")
         with old.begin() as conn:
             conn.execute(text("CREATE TABLE empresas (id INTEGER PRIMARY KEY)"))
+            conn.execute(text("CREATE TABLE equipes (id INTEGER PRIMARY KEY)"))
             conn.execute(text("CREATE TABLE agenda (id INTEGER PRIMARY KEY, empresa_id INTEGER)"))
             conn.execute(text("INSERT INTO agenda (id,empresa_id) VALUES (1,1)"))
         app._garantir_schema_parceria_operacional(old)

@@ -118,17 +118,21 @@
     {% elif linha.tipo_linha == 'parceria' %}
     {% set d = linha.dados %}
     {% set concluido = d.status == 'concluido' %}
-    <details class="linha-preparo linha-operacao operacao-parceria {{ d.tipo }} {% if concluido %}concluido{% endif %}" data-parceria-id="{{ d.id }}">
+    <details class="linha-preparo linha-operacao operacao-parceria {{ d.tipo }} {% if concluido %}concluido{% endif %}" data-parceria-id="{{ d.id }}"{% if not linha.enviado %} data-operacao-chave="agenda-{{ d.id }}" data-operacao-data="{{ d.data.isoformat() }}" data-operacao-equipe-id="{{ d.equipe_parceira_id or '' }}"{% endif %}>
       <summary>
         <div class="bolinha-operacao" aria-label="{{ d.tipo }}"></div>
-        <div class="operacao-data-card"><small>{{ d.hora.strftime('%H:%M') if d.hora else '--' }}</small><strong>{{ d.data.strftime('%d/%m') }}</strong></div>
+        <div class="operacao-data-card"><small>{{ d.hora.strftime('%H:%M') if d.hora else '--' }}{% if d.tipo == 'entrega' and d.hora_inicio %} / {{ d.hora_inicio.strftime('%H:%M') }}{% endif %}</small><strong>{{ d.data.strftime('%d/%m') }}</strong></div>
         <div class="info-agenda operacao-info-card">
           {% for i in d.itens %}<b>{{ i.quantidade }}x {{ i.nome }}</b>{% endfor %}
           <small>{{ d.contatos[0].nome }} · {{ d.endereco.bairro or '-' }}</small>
           <em>{{ 'RETIRADA' if d.tipo == 'retirada' else 'ENTREGA' }} · PARCERIA</em>
           <small><b>{{ 'Enviada para ' ~ d.parceira if linha.enviado else 'Recebida de ' ~ d.origem }}</b></small>
+          {% if not linha.enviado %}<small class="tempo-equipe-resumo" data-equipe-tempo hidden></small><small class="tempo-operacao-resumo" data-tempo-resumo hidden></small>{% endif %}
         </div>
-        <div class="status-rota-card {{ 'status-encerrado' if concluido else 'status-roteirizado' }}">{{ 'Encerrado' if concluido else ('A caminho' if d.status == 'a_caminho' else 'Roteirizado') }}</div>
+        <div class="status-rota-card {{ 'status-encerrado' if concluido else ('status-roteirizado' if d.roteiro_parceira_salvo or d.status == 'a_caminho' else 'status-nao-roteirizado') }}">
+          {{ 'Encerrado' if concluido else ('A caminho' if d.status == 'a_caminho' else ('Roteirizado' if d.roteiro_parceira_salvo else 'Não roteirizado')) }}
+          {% if d.equipe_parceira_nome %}<small>{{ d.equipe_parceira_nome }}</small>{% endif %}
+        </div>
         <span class="seta-card seta-expandir">⌄</span>
       </summary>
       <div class="preparo-acoes form-operacao">
@@ -143,6 +147,29 @@
         {% else %}
           <p class="texto-discreto">Serviço para {{ d.origem }}. Não efetue cobranças; o financeiro pertence à empresa de origem.</p>
           {% include 'admin/operacao_parceria_dados.html' %}
+          {% if d.status == 'pendente' %}
+          {% set bloqueada = d.tipo == 'retirada' and d.retirada_obrigatoria %}
+          <form class="box roteiro-parceria-form" method="post" action="/painel/reservas/parceria/{{ d.id }}/roteiro"
+                data-tipo="{{ d.tipo }}" data-limite-data="{{ d.data_evento.isoformat() }}" data-limite-hora="{{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '' }}"
+                onsubmit="return validarRoteiroParceria(this)">
+            <b>Roteirizar com sua equipe</b>
+            <p class="texto-discreto">{% if d.tipo == 'entrega' %}Horário máximo da entrega: {{ d.data_evento.strftime('%d/%m/%Y') }} às {{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '--' }}. Defina seu horário sem alterar o contrato.{% elif bloqueada %}A retirada obrigatória deve seguir a data e hora do contrato.{% else %}Defina a retirada após o término do evento.{% endif %}</p>
+            <div class="linha">
+              {% if equipes %}
+              <div><label>Equipe</label><select name="equipe_id" required>
+                <option value="">Selecione</option>
+                {% for e in equipes %}<option value="{{ e.id }}" {% if d.equipe_parceira_id == e.id or (not d.equipe_parceira_id and e.id == equipe_id) %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}
+              </select></div>
+              {% else %}<input type="hidden" name="equipe_id" value="0">{% endif %}
+              <div><label>Data da {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</label>
+                <input type="date" name="data_operacao" required value="{{ (d.retirada_data or d.data_evento).isoformat() if bloqueada else d.data.isoformat() }}" {% if d.tipo == 'entrega' %}max="{{ d.data_evento.isoformat() }}"{% endif %} {% if bloqueada %}readonly{% endif %} onchange="atualizarLimiteRoteiroParceria(this.form)"></div>
+              <div><label>Hora da {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</label>
+                <input type="time" name="previsao_entrega" required value="{{ (d.retirada_hora or d.hora_fim or d.hora_inicio).strftime('%H:%M') if bloqueada else (d.hora.strftime('%H:%M') if d.hora else '') }}" {% if d.tipo == 'entrega' and d.data == d.data_evento and d.hora_inicio %}max="{{ d.hora_inicio.strftime('%H:%M') }}"{% endif %} {% if bloqueada %}readonly{% endif %}></div>
+            </div>
+            <button type="submit" class="botao-mini principal">Salvar roteiro</button>
+          </form>
+          {% endif %}
+          <div class="tempo-operacao-calculado" data-tempo-detalhe hidden></div>
           <div class="acoes-rota operacao-acoes-novas">
             <a class="botao-mini principal" href="/painel/reservas/parceria/{{ d.id }}/contrato">Ver contrato operacional</a>
             {% if d.maps %}<a class="botao-mini" href="{{ d.maps }}" target="_blank" rel="noopener noreferrer">Google Maps</a><a class="botao-mini" href="{{ d.waze }}" target="_blank" rel="noopener noreferrer">Waze</a>{% endif %}
@@ -796,6 +823,7 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
       border-left:6px solid #0891b2!important;
       opacity:1!important;
     }
+    .lista-roteirizacao .linha-operacao.operacao-parceria .operacao-data-card{display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:3px}
     .lista-roteirizacao .linha-operacao.operacao-parceria .operacao-info-card>em,
     body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao.operacao-parceria .operacao-info-card>em{
       background:#155e75!important;
@@ -1045,6 +1073,27 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
     })();
 
     
+
+    function atualizarLimiteRoteiroParceria(form){
+      if(!form || form.dataset.tipo !== 'entrega') return;
+      const data = form.querySelector('[name="data_operacao"]');
+      const hora = form.querySelector('[name="previsao_entrega"]');
+      if(data.value === form.dataset.limiteData) hora.max = form.dataset.limiteHora;
+      else hora.removeAttribute('max');
+    }
+    function validarRoteiroParceria(form){
+      atualizarLimiteRoteiroParceria(form);
+      if(form.dataset.tipo === 'entrega'){
+        const data = form.querySelector('[name="data_operacao"]').value;
+        const hora = form.querySelector('[name="previsao_entrega"]').value;
+        if(data > form.dataset.limiteData || (data === form.dataset.limiteData && hora > form.dataset.limiteHora)){
+          alert('O horário da entrega não pode ser posterior ao início do evento.');
+          return false;
+        }
+        if(data < form.dataset.limiteData) return confirm('Entrega antes do dia do evento. Confirma a antecipação?');
+      }
+      return true;
+    }
 
     function validarDataOperacao(form){
       const dataContrato = form.dataset.dataEvento;
