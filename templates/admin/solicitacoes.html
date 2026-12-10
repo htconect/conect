@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block conteudo %}
 <p><a class="voltar" href="/painel">← Voltar ao painel</a></p>
-<h1>{{ total_equipamentos }} equipamentos</h1><p class="texto-discreto">{% if modo_agenda %}{{ total_ativos_agenda }} contratos locais · {{ itens|length }} registros exibidos{% else %}{{ itens|length }} contratos e reservas nos filtros selecionados{% endif %}</p>
+{% if modo_agenda %}
+<h1>Agenda</h1>
+<p style="font-size:.9rem;font-weight:750;color:var(--cor-primaria,#155bb5)">{{ total_equipamentos }} equipamentos no período · {{ total_ativos_agenda }} contratos</p>
+{% else %}
+<h1>{{ total_equipamentos }} equipamentos</h1><p class="texto-discreto">{{ itens|length }} contratos e reservas nos filtros selecionados</p>
+{% endif %}
 
 <form method="get" class="filtro-periodo filtro-periodo-contratos" style="margin-bottom:14px">
   {% if modo_agenda %}<input type="hidden" name="locacao" value="1"><a href="/painel/solicitacoes">Consultar histórico geral, incluindo repasses</a>{% endif %}
@@ -28,7 +33,7 @@
   </div>
 </form>
 
-{% if resumo_dias %}<div class="texto-discreto" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0" aria-label="Resumo diário">{% for dia,r in resumo_dias.items() %}<span><b>{{ dia.strftime('%d/%m') }}: {{ r.equipamentos }} equip.</b> · {{ r.contratos }} contrato(s)</span>{% endfor %}</div>{% endif %}
+{% if not modo_agenda and resumo_dias %}<div class="texto-discreto" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0" aria-label="Resumo diário">{% for dia,r in resumo_dias.items() %}<span><b>{{ dia.strftime('%d/%m') }}: {{ r.equipamentos }} equip.</b> · {{ r.contratos }} contrato(s)</span>{% endfor %}</div>{% endif %}
 <div class="lista-agenda agenda-compacta">
 {% for s in itens %}
   {% set item_nome = s.produto.nome if s.produto else "A definir" %}
@@ -45,7 +50,7 @@
       <b>{{ s.hora_inicio.strftime('%H:%M') if s.hora_inicio else '-' }} · {{ s.cliente.nome if s.cliente else 'Cliente' }}</b>
       <small>
         {% if s.itens %}{% for ri in s.itens %}{% if not loop.first %} + {% endif %}{% if (ri.quantidade or 1) > 1 %}{{ ri.quantidade }}x {% endif %}{{ ri.nome }}{% endfor %}{% else %}{{ item_nome }}{% endif %}
-        · {{ mapa_equipamentos.get(s.id, 0) }} equip. · {{ s.bairro or '-' }}
+        {% if not modo_agenda %}· {{ mapa_equipamentos.get(s.id, 0) }} equip. {% endif %}· {{ s.bairro or '-' }}
       </small>
       {% if eh_credito %}<small class="financeiro-mini">Situação: Em crédito</small>{% elif eh_cancelado %}<small class="financeiro-mini">Situação: Cancelado</small>{% endif %}
       {% if not modo_agenda and s.empresa_transferida_id %}<small class="financeiro-mini">Repasse registrado · empresa #{{ s.empresa_transferida_id }}</small>{% elif s.transferencia_origem_id %}<small class="financeiro-mini">Recebido por repasse</small>{% endif %}
