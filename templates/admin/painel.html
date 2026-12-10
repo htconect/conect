@@ -280,7 +280,7 @@ document.addEventListener('DOMContentLoaded', function(){
         <summary>
             <span class="pendencia-grupo-icone"><i class="bi bi-bank"></i></span>
             <span class="pendencia-grupo-texto">
-                <b>Financeiro</b>
+                <b>{{ "Saldo de contratos" if empresa.financeiro_simplificado else "Financeiro" }}</b>
                 <small>
                     {% if pendencias_a_receber|length %}{{ pendencias_a_receber|length }} a receber{% endif %}
                     {% if pendencias_financeiras|length %}{% if pendencias_a_receber|length %} · {% endif %}{{ pendencias_financeiras|length }} vínculo{% if pendencias_financeiras|length != 1 %}s{% endif %}{% endif %}

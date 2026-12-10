@@ -620,7 +620,7 @@
     <div class="linha-item-mobile pagamento-consulta">
       <div>
         <b>R$ {{ p.valor|moeda_br }} · {{ p.forma_pagamento }}</b>
-        <small>{{ p.data_pagamento.strftime('%d/%m/%Y') }} · {{ "Conciliado" if p.conciliado_em else "Pendente" }}</small>
+        <small>{{ p.data_pagamento.strftime('%d/%m/%Y') }} · {{ "Registrado" if empresa.financeiro_simplificado else ("Conciliado" if p.conciliado_em else "Pendente") }}</small>
         <div class="pagamento-detalhes-consulta">
           <span><strong>Data:</strong> {{ p.data_pagamento.strftime('%d/%m/%Y') }}</span>
           <span><strong>Comprovante no nome do cliente:</strong> {{ "Sim" if p.comprovante_no_nome_cliente else "Não" }}</span>
@@ -662,7 +662,7 @@
             <label class="pagamento-edicao-observacao">Observação
               <input name="observacoes_pagamento" value="{{ p.observacoes or '' }}">
             </label>
-            {% if p.conciliado_em %}
+            {% if p.conciliado_em and not empresa.financeiro_simplificado %}
               <p class="texto-discreto pagamento-vinculo-aviso">Este pagamento está vinculado/conciliado. A edição corrige o pagamento sem excluir o vínculo.</p>
             {% endif %}
             <button class="btn-krj-primary" type="submit">Salvar correção</button>

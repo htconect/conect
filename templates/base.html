@@ -59,7 +59,7 @@
           <strong>Consultas</strong>
           <a href="/painel/relatorios"><i class="bi bi-bar-chart-line"></i> Relatórios</a>
           <a href="/painel/marketing"><i class="bi bi-megaphone"></i> Origem e campanhas</a>
-          <a href="/painel/evolucao-financeira"><i class="bi bi-graph-up-arrow"></i> Evolução financeira</a>
+          {% if not (empresa is defined and empresa and empresa.financeiro_simplificado) %}<a href="/painel/evolucao-financeira"><i class="bi bi-graph-up-arrow"></i> Evolução financeira</a>{% endif %}
           <strong>Conta</strong>
           <a href="/painel/perfil"><i class="bi bi-person"></i> Meu perfil</a>
           <a href="/painel/alterar-senha"><i class="bi bi-shield-lock"></i> Senha do Humiat ID</a>
@@ -101,7 +101,7 @@
     <a class="{% if request.url.path.startswith('/painel/solicitacoes') or request.url.path.startswith('/painel/solicitacao/') or request.url.path.startswith('/painel/contrato-novo') %}ativo{% endif %}" href="/painel/solicitacoes"><i class="bi bi-file-earmark-check"></i><span>Contratos</span></a>
     <a class="{% if request.url.path.startswith('/painel/agenda') %}ativo{% endif %}" href="/painel/agenda"><i class="bi bi-calendar3-week"></i><span>Agenda</span></a>
     <a class="{% if request.url.path.startswith('/painel/reservas') %}ativo{% endif %}" href="/painel/reservas"><i class="bi bi-truck"></i><span>Operação</span></a>
-    <a class="{% if request.url.path.startswith('/painel/financeiro') or request.url.path.startswith('/painel/evolucao-financeira') %}ativo{% endif %}" href="/painel/financeiro"><i class="bi bi-bank"></i><span>Financeiro</span></a>
+    <a class="{% if request.url.path.startswith('/painel/financeiro') or request.url.path.startswith('/painel/evolucao-financeira') %}ativo{% endif %}" href="/painel/financeiro"><i class="bi {{ 'bi-cash-coin' if empresa is defined and empresa and empresa.financeiro_simplificado else 'bi-bank' }}"></i><span>{{ 'Recebimentos' if empresa is defined and empresa and empresa.financeiro_simplificado else 'Financeiro' }}</span></a>
     {% if empresa is defined and empresa and empresa.inteligencia_ativa %}<a class="{% if request.url.path.startswith('/painel/inteligencia-logistica') %}ativo{% endif %}" href="/painel/inteligencia-logistica"><i class="bi bi-stars"></i><span>Inteligência</span></a>{% endif %}
 
     <span class="sidebar-adminator-titulo">Cadastros</span>
@@ -117,7 +117,7 @@
     <span class="sidebar-adminator-titulo">Consultas</span>
     <a class="{% if request.url.path.startswith('/painel/relatorios') %}ativo{% endif %}" href="/painel/relatorios"><i class="bi bi-bar-chart-line"></i><span>Relatórios</span></a>
     <a class="{% if request.url.path.startswith('/painel/marketing') %}ativo{% endif %}" href="/painel/marketing"><i class="bi bi-megaphone"></i><span>Origem e campanhas</span></a>
-    <a class="{% if request.url.path.startswith('/painel/evolucao-financeira') %}ativo{% endif %}" href="/painel/evolucao-financeira"><i class="bi bi-graph-up-arrow"></i><span>Evolução financeira</span></a>
+    {% if not (empresa is defined and empresa and empresa.financeiro_simplificado) %}<a class="{% if request.url.path.startswith('/painel/evolucao-financeira') %}ativo{% endif %}" href="/painel/evolucao-financeira"><i class="bi bi-graph-up-arrow"></i><span>Evolução financeira</span></a>{% endif %}
   </nav>
 
   <div class="sidebar-adminator-rodape">
@@ -506,7 +506,7 @@ button:disabled, .botao:disabled, .botao[aria-disabled="true"]{transform:none!im
     <i class="bi bi-truck"></i><span>Operação</span>
   </a>
   <a class="nav-item {% if request.url.path.startswith('/painel/financeiro') or request.url.path.startswith('/painel/evolucao-financeira') %}ativo{% endif %}" href="/painel/financeiro">
-    <i class="bi bi-bank"></i><span>Financeiro</span>
+    <i class="bi {{ 'bi-cash-coin' if empresa is defined and empresa and empresa.financeiro_simplificado else 'bi-bank' }}"></i><span>{{ 'Recebimentos' if empresa is defined and empresa and empresa.financeiro_simplificado else 'Financeiro' }}</span>
   </a>
   {% if empresa is defined and empresa and empresa.inteligencia_ativa %}<a class="nav-item {% if request.url.path.startswith('/painel/inteligencia-logistica') %}ativo{% endif %}" href="/painel/inteligencia-logistica">
     <i class="bi bi-stars"></i><span>Inteligência</span>

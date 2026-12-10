@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<style>
+.recebimentos-wrap{max-width:1100px;margin:0 auto}
+.recebimentos-filtro{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+.recebimentos-filtro>div{flex:1;min-width:140px}
+.recebimentos-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
+.recebimentos-kpi{border:1px solid #dbe3ee;border-radius:16px;padding:16px;background:#fff;min-width:0}
+.recebimentos-kpi small{display:block;color:#475569;font-weight:600;line-height:1.35}
+.recebimentos-kpi strong{display:block;font-size:clamp(19px,2.2vw,27px);margin:7px 0;overflow-wrap:anywhere}
+.recebimentos-kpi.valor-recebido{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}
+.recebimentos-kpi.valor-pendente{background:#fffbeb;border-color:#fde68a;color:#92400e}
+.recebimentos-formas{width:100%;border-collapse:collapse}
+.recebimentos-formas th,.recebimentos-formas td{padding:11px 9px;border-bottom:1px solid #e2e8f0;text-align:left}
+.recebimentos-formas td:last-child,.recebimentos-formas th:last-child{text-align:right}
+.recebimentos-formas tfoot td{font-weight:800}
+@media(max-width:850px){.recebimentos-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:370px){.recebimentos-kpis{grid-template-columns:1fr}}
+</style>
+{% endblock %}
+{% block conteudo %}
+<div class="recebimentos-wrap">
+  <div class="hero-admin"><div><p class="mini">Relatório</p><h1>Contratos e recebimentos</h1><p>Acompanhe o resultado dos contratos da sua empresa.</p></div></div>
+  <div class="box">
+    <form method="get" action="/painel/financeiro" class="recebimentos-filtro">
+      <div><label for="recebimentosInicio">De</label><input id="recebimentosInicio" type="date" name="data_inicial" value="{{ inicio.isoformat() }}" required></div>
+      <div><label for="recebimentosFim">Até</label><input id="recebimentosFim" type="date" name="data_final" value="{{ fim.isoformat() }}" required></div>
+      <button type="submit" class="botao">Filtrar</button>
+      <a href="/painel/financeiro" class="botao-secundario">Este mês</a>
+    </form>
+  </div>
+  <div class="recebimentos-kpis">
+    <div class="recebimentos-kpi"><small>Contratos confirmados</small><strong>{{ total_contratos }}</strong><small>Eventos no período</small></div>
+    <div class="recebimentos-kpi"><small>Valor contratado</small><strong>R$ {{ valor_contratado|moeda_br }}</strong><small>Contratos do período</small></div>
+    <div class="recebimentos-kpi valor-recebido"><small>Recebido no período</small><strong>R$ {{ total_recebido|moeda_br }}</strong><small>Data do pagamento</small></div>
+    <div class="recebimentos-kpi valor-pendente"><small>A receber</small><strong>R$ {{ a_receber|moeda_br }}</strong><small>Saldo atual dos contratos do período</small></div>
+  </div>
+  <section class="box">
+    <h2>Recebimentos por forma de pagamento</h2>
+    <p class="texto-discreto">{{ inicio.strftime('%d/%m/%Y') }} a {{ fim.strftime('%d/%m/%Y') }}</p>
+    {% if formas %}
+    <table class="recebimentos-formas">
+      <thead><tr><th>Forma</th><th>Pagamentos</th><th>Valor recebido</th></tr></thead>
+      <tbody>{% for linha in formas %}<tr><td>{{ linha.forma }}</td><td>{{ linha.quantidade }}</td><td>R$ {{ linha.valor|moeda_br }}</td></tr>{% endfor %}</tbody>
+      <tfoot><tr><td>Total</td><td>{{ formas|sum(attribute='quantidade') }}</td><td>R$ {{ total_recebido|moeda_br }}</td></tr></tfoot>
+    </table>
+    {% else %}<p>Nenhum pagamento registrado no período.</p>{% endif %}
+    <p class="texto-discreto" style="margin-top:14px">O relatório soma pagamentos registrados nos contratos da empresa, inclusive sinais de eventos de outros meses. São valores brutos registrados, não saldo bancário nem lucro. Cópias operacionais de repasses não contam como contratos próprios; somente pagamentos registrados efetivamente pela empresa entram nos recebimentos.</p>
+    <a class="botao-secundario" href="/painel/solicitacoes">Consultar contratos</a>
+  </section>
+</div>
+{% endblock %}

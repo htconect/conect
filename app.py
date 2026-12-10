@@ -4706,6 +4706,16 @@ def _garantir_schema_parceria_operacional(bind):
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agenda_empresa_parceira_id ON agenda (empresa_parceira_id)"))
 
 
+def _garantir_schema_financeiro_simplificado(bind):
+    """Acrescenta o modo por empresa, sem alterar o financeiro existente."""
+    with bind.begin() as conn:
+        if bind.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812247)"))
+        if "financeiro_simplificado" not in {c["name"] for c in inspect(conn).get_columns("empresas")}:
+            conn.execute(text("ALTER TABLE empresas ADD COLUMN financeiro_simplificado BOOLEAN NOT NULL DEFAULT false"))
+
+
 @app.on_event("startup")
 def startup():
     # Tabela própria, sem alterar bloqueios gerais nem contratos existentes.
@@ -4717,6 +4727,7 @@ def startup():
             _garantir_schema_contagem_equipamentos_232()
             _garantir_colunas_v113_criticas()
             _garantir_schema_parceria_operacional(engine)
+            _garantir_schema_financeiro_simplificado(engine)
             break
         except Exception as exc:
             codigo = getattr(getattr(exc, "orig", None), "pgcode", None)
@@ -5248,6 +5259,18 @@ def _empresa_cache_obter(db: Session, empresa_id: int) -> Empresa | None:
     return db.merge(empresa, load=False)
 
 
+def _rota_financeiro_completo(path: str, method: str) -> bool:
+    if path == "/painel/financeiro" and method in {"GET", "HEAD"}:
+        return False
+    return (
+        path == "/painel/financeiro" or path.startswith("/painel/financeiro/")
+        or path == "/painel/evolucao-financeira" or path.startswith("/painel/evolucao-financeira/")
+        or path == "/painel/relatorios/financeiro" or path.startswith("/painel/relatorios/financeiro/")
+        or path == "/painel/relatorios/evolucao-vendas" or path.startswith("/painel/relatorios/evolucao-vendas/")
+        or (path.startswith("/painel/pagamento/") and path.endswith("/conciliar"))
+    )
+
+
 def empresa_logada(request: Request, db: Session = Depends(get_db)) -> Empresa:
     empresa_id = request.session.get("empresa_id")
     if not empresa_id:
@@ -5256,7 +5279,10 @@ def empresa_logada(request: Request, db: Session = Depends(get_db)) -> Empresa:
     # GET/HEAD são consultas: reutilizam a empresa já conhecida da sessão.
     # Qualquer gravação invalida o cache e lê o registro atual antes de salvar.
     empresa = None
-    if request.method in {"GET", "HEAD"}:
+    rota_completa = _rota_financeiro_completo(request.url.path, request.method)
+    # O modo financeiro deve refletir o banco nas rotas protegidas, inclusive
+    # quando o ADM alterou a opção em outro processo.
+    if request.method in {"GET", "HEAD"} and not rota_completa and request.url.path != "/painel/financeiro":
         empresa = _empresa_cache_obter(db, int(empresa_id))
     else:
         empresa_cache_invalidar(int(empresa_id))
@@ -5270,6 +5296,10 @@ def empresa_logada(request: Request, db: Session = Depends(get_db)) -> Empresa:
         empresa_cache_invalidar(int(empresa_id))
         request.session.clear()
         raise HTTPException(status_code=303, headers={"Location": "/empresa/login"})
+    if rota_completa and empresa.financeiro_simplificado:
+        if request.method in {"GET", "HEAD"}:
+            raise HTTPException(303, headers={"Location": "/painel/financeiro"})
+        raise HTTPException(403, "Esta empresa utiliza o relatório simplificado de recebimentos.")
     return empresa
 
 
@@ -5615,6 +5645,7 @@ def admin_criar_empresa(
         modulo_recursos_ativo: Optional[str] = Form(None),
         modulo_opcionais_ativo: Optional[str] = Form(None),
         modulo_cupons_ativo: Optional[str] = Form(None),
+        modo_financeiro: Optional[str] = Form(None),
         utiliza_brinde: Optional[str] = Form(None),
         inteligencia_ativa: Optional[str] = Form(None),
         lokafest_ativo: Optional[str] = Form(None),
@@ -5696,6 +5727,7 @@ def admin_criar_empresa(
         modulo_recursos_ativo=bool(modulo_recursos_ativo),
         modulo_opcionais_ativo=bool(modulo_opcionais_ativo),
         modulo_cupons_ativo=bool(modulo_cupons_ativo),
+        financeiro_simplificado=(modo_financeiro == "simplificado"),
         utiliza_brinde=bool(utiliza_brinde),
         inteligencia_ativa=bool(inteligencia_ativa),
         lokafest_ativo=lokafest_habilitado,
@@ -5890,6 +5922,7 @@ def admin_salvar_empresa(
         modulo_recursos_ativo: Optional[str] = Form(None),
         modulo_opcionais_ativo: Optional[str] = Form(None),
         modulo_cupons_ativo: Optional[str] = Form(None),
+        modo_financeiro: Optional[str] = Form(None),
         utiliza_brinde: Optional[str] = Form(None),
         inteligencia_ativa: Optional[str] = Form(None),
         lokafest_ativo: Optional[str] = Form(None),
@@ -5972,6 +6005,8 @@ def admin_salvar_empresa(
     empresa.modulo_recursos_ativo = bool(modulo_recursos_ativo)
     empresa.modulo_opcionais_ativo = bool(modulo_opcionais_ativo)
     empresa.modulo_cupons_ativo = bool(modulo_cupons_ativo)
+    if modo_financeiro in {"completo", "simplificado"}:
+        empresa.financeiro_simplificado = modo_financeiro == "simplificado"
     empresa.utiliza_brinde = bool(utiliza_brinde)
     empresa.inteligencia_ativa = bool(inteligencia_ativa)
     empresa.lokafest_ativo = bool(lokafest_ativo) or "LOKAFEST" in sistemas
@@ -10296,7 +10331,7 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
             .all()
         )
 
-        pendencias_financeiras = (
+        pendencias_financeiras = [] if empresa.financeiro_simplificado else (
             db.query(Pagamento)
             .options(joinedload(Pagamento.solicitacao).joinedload(Solicitacao.cliente))
             .filter(Pagamento.empresa_id == empresa.id, Pagamento.conciliado_em.is_(None))
@@ -17812,6 +17847,64 @@ def evolucao_vendas_salvar_historico(
     )
 
 
+def _periodo_recebimentos_contratos(data_inicial: str, data_final: str, hoje: date):
+    primeiro = hoje.replace(day=1)
+    ultimo = date(hoje.year, hoje.month, monthrange(hoje.year, hoje.month)[1])
+    try:
+        inicio = date.fromisoformat(data_inicial) if data_inicial else primeiro
+        fim = date.fromisoformat(data_final) if data_final else ultimo
+    except ValueError:
+        raise HTTPException(400, "Informe datas válidas.")
+    if inicio > fim:
+        fim = inicio
+    return inicio, fim
+
+
+def _dados_recebimentos_contratos(db: Session, empresa_id: int, inicio: date, fim: date) -> dict:
+    # Número de contratos comerciais próprios, não cópias operacionais de repasse.
+    # O envio de entrega/retirada à parceira não muda os números da origem.
+    total_contratos, valor_contratado, saldo = db.query(
+        func.count(Solicitacao.id),
+        func.coalesce(func.sum(Solicitacao.valor), 0),
+        func.coalesce(func.sum(case(
+            ((func.coalesce(Solicitacao.valor, 0) - func.coalesce(Solicitacao.valor_pago, 0)) > 0,
+             func.coalesce(Solicitacao.valor, 0) - func.coalesce(Solicitacao.valor_pago, 0)),
+            else_=0)), 0),
+    ).filter(
+        Solicitacao.empresa_id == empresa_id,
+        Solicitacao.transferencia_origem_id.is_(None),
+        Solicitacao.cancelado_em.is_(None),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+        Solicitacao.data_evento.between(inicio, fim),
+    ).one()
+
+    # Entrou = pagamento registrado na empresa na data do recebimento.
+    # Não soma valor_pago de cópias, repasses prometidos, nem extrato bancário.
+    pagamentos = db.query(
+        Pagamento.forma_pagamento,
+        func.count(Pagamento.id),
+        func.coalesce(func.sum(Pagamento.valor), 0),
+    ).join(Solicitacao, Pagamento.solicitacao_id == Solicitacao.id).filter(
+        Pagamento.empresa_id == empresa_id,
+        Solicitacao.empresa_id == empresa_id,
+        Pagamento.data_pagamento.between(inicio, fim),
+    ).group_by(Pagamento.forma_pagamento).all()
+    formas = {}
+    for forma, quantidade, valor in pagamentos:
+        chave = str(forma or "").strip().casefold()
+        rotulo = {"pix": "PIX", "dinheiro": "Dinheiro", "cartao": "Cartão", "cartão": "Cartão"}.get(chave, (forma or "Não informado"))
+        linha = formas.setdefault(rotulo, {"forma": rotulo, "quantidade": 0, "valor": 0.0})
+        linha["quantidade"] += int(quantidade or 0)
+        linha["valor"] += float(valor or 0)
+    return {
+        "total_contratos": int(total_contratos or 0),
+        "valor_contratado": float(valor_contratado or 0),
+        "a_receber": float(saldo or 0),
+        "total_recebido": sum(linha["valor"] for linha in formas.values()),
+        "formas": sorted(formas.values(), key=lambda linha: (-linha["valor"], linha["forma"])),
+    }
+
+
 @app.get("/painel/financeiro", response_class=HTMLResponse)
 def financeiro(
         request: Request,
@@ -17829,6 +17922,13 @@ def financeiro(
 ):
     if not usuario_pode_financeiro(request, empresa, db):
         raise HTTPException(403, "Usuário sem permissão para visualizar o financeiro.")
+
+    if empresa.financeiro_simplificado:
+        inicio, fim = _periodo_recebimentos_contratos(data_inicial, data_final, hoje_financeiro_brasil())
+        return templates.TemplateResponse("admin/recebimentos_contratos.html", {
+            "request": request, "empresa": empresa, "inicio": inicio, "fim": fim,
+            **_dados_recebimentos_contratos(db, empresa.id, inicio, fim),
+        })
 
     # GET financeiro é somente leitura. A correção de ordem antiga não roda em toda abertura.
     contas = garantir_contas_financeiras(db, empresa.id)

@@ -8,6 +8,14 @@
 <div class="relatorios-wrap">
   <div class="hero-admin relatorios-hero"><div><p class="mini">Área de trabalho</p><h1>Relatórios</h1><p>Consulte os números da empresa sem misturar análise com a operação do dia a dia.</p></div></div>
   <div class="relatorios-grid">
+    {% if empresa.financeiro_simplificado %}
+    <a class="relatorio-card {% if not pode_financeiro %}bloqueado{% endif %}" href="/painel/financeiro">
+      <div class="relatorio-icone"><i class="bi bi-cash-coin"></i></div>
+      <h3>Contratos e recebimentos</h3>
+      <p>Quantidade de contratos, valores contratados, pagamentos registrados e saldo a receber.</p>
+      <span>{% if pode_financeiro %}Abrir relatório →{% else %}Requer acesso ao Financeiro{% endif %}</span>
+    </a>
+    {% else %}
     <a class="relatorio-card {% if not pode_financeiro %}bloqueado{% endif %}" href="/painel/relatorios/financeiro">
       <div class="relatorio-icone"><i class="bi bi-cash-coin"></i></div>
       <h3>Financeiro mensal por categoria</h3>
@@ -32,6 +40,7 @@
       <p>Contas a receber/pagar, contratos e repasses podem entrar aqui sem sobrecarregar o Financeiro.</p>
       <span>Estrutura pronta para ampliar</span>
     </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}
