@@ -109,13 +109,35 @@
 </div>
 {% endif %}
 
+{% if empresa %}
+<div class="box usuarios-empresa-box" id="parcerias-operacionais">
+  <div class="cabecalho-secao-usuarios"><div><p class="mini">Operação</p><h2>Parcerias operacionais</h2></div></div>
+  <p class="texto-discreto">Autorize outra empresa a receber entregas e retiradas pelo próprio login. A autorização é bilateral. Contrato, estoque, valores e cobrança continuam separados.</p>
+  <form method="post" action="/admin/empresa/{{ empresa.id }}/parceria-operacional" class="form-usuario-organizado">
+    <label>Empresa parceira</label>
+    <select name="parceira_id" required><option value="">Selecione</option>{% for outra in empresas if outra.id != empresa.id and outra.ativa and outra.id not in (parceiros_ids or []) %}<option value="{{ outra.id }}">{{ outra.nome }}</option>{% endfor %}</select>
+    <input type="hidden" name="ativa" value="1">
+    <button type="submit">Ativar parceria</button>
+  </form>
+  {% for outra in empresas if outra.id in (parceiros_ids or []) %}
+    <div class="card-lista"><div><b>{{ outra.nome }}</b><small>Parceria bilateral ativa</small></div>
+      <form method="post" action="/admin/empresa/{{ empresa.id }}/parceria-operacional" onsubmit="return confirm('Desativar parceria operacional?')">
+        <input type="hidden" name="parceira_id" value="{{ outra.id }}"><input type="hidden" name="ativa" value="0">
+        <button class="botao-mini">Desativar</button>
+      </form>
+    </div>
+  {% else %}<p class="texto-discreto">Nenhuma parceria operacional ativa.</p>{% endfor %}
+</div>
+{% endif %}
+
+
 {% if empresa and empresa.modulo_equipes_ativo %}
 <div class="box usuarios-empresa-box">
   <div class="cabecalho-secao-usuarios"><div><p class="mini">Operação</p><h2>Equipes</h2></div></div>
   <p class="texto-discreto">Cadastre as equipes disponíveis para entrega e retirada. A equipe será escolhida somente ao salvar a roteirização.</p>
   <form method="post" action="/admin/empresa/{{ empresa.id }}/equipes" class="form-usuario-organizado">
-    <input type="hidden" name="equipe_id" id="equipe_id">
-    <div class="linha"><div><label>Nome da equipe</label><input name="nome" id="equipe_nome" placeholder="Equipe 1" required></div><div><label>Ordem</label><input name="ordem" id="equipe_ordem" type="number" value="0"></div></div>
+    <input type="hidden" name="equipe_id" id="equipe_id" value="0">
+    <div class="linha"><div><label>Nome da equipe</label><input name="nome" id="equipe_nome" placeholder="Equipe 1" maxlength="80" required></div><div><label>Ordem</label><input name="ordem" id="equipe_ordem" type="number" value="0"></div></div>
     <label class="check"><input type="checkbox" name="ativo" id="equipe_ativa" value="1" checked> Equipe ativa</label>
     <div class="acoes-formulario"><button id="botao_salvar_equipe">Criar equipe</button><button type="button" class="botao-secundario" onclick="limparEquipe()">Limpar</button></div>
   </form>
@@ -312,7 +334,7 @@ function editarEquipe(equipe){
   document.getElementById('botao_salvar_equipe').textContent='Salvar equipe';
 }
 function limparEquipe(){
-  document.getElementById('equipe_id').value='';
+  document.getElementById('equipe_id').value='0';
   document.getElementById('equipe_nome').value='';
   document.getElementById('equipe_ordem').value='0';
   document.getElementById('equipe_ativa').checked=true;

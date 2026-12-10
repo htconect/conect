@@ -910,6 +910,16 @@ class BloqueioProduto(Base):
     empresa = relationship("Empresa")
 
 
+class ParceriaOperacional(Base):
+    """Vínculo bilateral aprovado pelo administrador geral; não concede acesso a contratos alheios."""
+    __tablename__ = "parcerias_operacionais"
+    __table_args__ = (UniqueConstraint("empresa_a_id", "empresa_b_id", name="uq_parceria_operacional"),)
+    id = Column(Integer, primary_key=True)
+    empresa_a_id = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    empresa_b_id = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    ativa = Column(Boolean, nullable=False, default=True)
+
+
 class Agenda(Base):
     __tablename__ = "agenda"
 
@@ -929,6 +939,9 @@ class Agenda(Base):
     tipo_evento = Column(String(20), default="entrega")  # entrega ou retirada
     status_operacional = Column(String(20), default="pendente")  # pendente ou concluido
     observacoes_operacionais = Column(Text, nullable=True)
+    # A empresa_id e a solicitacao_id continuam pertencendo à empresa de origem.
+    empresa_parceira_id = Column(Integer, ForeignKey("empresas.id"), nullable=True, index=True)
+    instrucoes_parceira = Column(Text, nullable=True)
 
     solicitacao = relationship("Solicitacao", back_populates="agenda")
     equipe = relationship("Equipe")

@@ -28,6 +28,11 @@
                       onchange="this.form.submit()"> <i class="bi bi-arrow-return-left"></i> Retirar</label>
         <label><input type="checkbox" name="mostrar_concluidas" value="1" {% if mostrar_concluidas %}checked{% endif %}
                       onchange="this.form.submit()"> <i class="bi bi-check-circle"></i> Encerrado</label>
+        {% if pode_ver_parcerias %}
+        <input type="hidden" name="filtro_parcerias_aplicado" value="1">
+        <label title="Incluir entregas e retiradas enviadas e recebidas de empresas parceiras"><input type="checkbox" name="mostrar_parcerias" value="1" {% if mostrar_parcerias %}checked{% endif %}
+                      onchange="this.form.submit()"> <i class="bi bi-link-45deg"></i> Parcerias</label>
+        {% endif %}
     </div>
 </form>
 
@@ -46,8 +51,8 @@
 <section class="operacao-ferramentas">
     {% if empresa.google_calendar_ativo and empresa.google_calendar_operacao %}
     <form method="post" action="/painel/reservas/google-calendar/sincronizar" class="acoes google-sync-form">
-        {% for a in itens %}<input type="hidden" name="agenda_ids" value="{{ a.id }}">{% endfor %}
-        <button type="submit" class="botao-mini principal" {% if not itens %}disabled{% endif %}><i class="bi bi-calendar-check"></i> Sincronizar Google</button>
+        {% for a in itens_google|default(itens) %}<input type="hidden" name="agenda_ids" value="{{ a.id }}">{% endfor %}
+        <button type="submit" class="botao-mini principal" {% if not (itens_google|default(itens)) %}disabled{% endif %}><i class="bi bi-calendar-check"></i> Sincronizar Google</button>
     </form>
     {% endif %}
     <button type="button" class="botao-mini principal" id="calcularTemposOperacao">
@@ -109,6 +114,55 @@
                 <form method="post" action="/painel/reservas/pausa-loja/{{ p.id }}/excluir" onsubmit="return confirm('Excluir este card Parada na loja?')"><button type="submit" class="botao-mini">Excluir</button></form>
             </div>
         </div>
+    </details>
+    {% elif linha.tipo_linha == 'parceria' %}
+    {% set d = linha.dados %}
+    {% set concluido = d.status == 'concluido' %}
+    <details class="linha-preparo linha-operacao operacao-parceria {{ d.tipo }} {% if concluido %}concluido{% endif %}" data-parceria-id="{{ d.id }}">
+      <summary>
+        <div class="bolinha-operacao" aria-label="{{ d.tipo }}"></div>
+        <div class="operacao-data-card"><small>{{ d.hora.strftime('%H:%M') if d.hora else '--' }}</small><strong>{{ d.data.strftime('%d/%m') }}</strong></div>
+        <div class="info-agenda operacao-info-card">
+          {% for i in d.itens %}<b>{{ i.quantidade }}x {{ i.nome }}</b>{% endfor %}
+          <small>{{ d.contatos[0].nome }} · {{ d.endereco.bairro or '-' }}</small>
+          <em>{{ 'RETIRADA' if d.tipo == 'retirada' else 'ENTREGA' }} · PARCERIA</em>
+          <small><b>{{ 'Enviada para ' ~ d.parceira if linha.enviado else 'Recebida de ' ~ d.origem }}</b></small>
+        </div>
+        <div class="status-rota-card {{ 'status-encerrado' if concluido else 'status-roteirizado' }}">{{ 'Encerrado' if concluido else ('A caminho' if d.status == 'a_caminho' else 'Roteirizado') }}</div>
+        <span class="seta-card seta-expandir">⌄</span>
+      </summary>
+      <div class="preparo-acoes form-operacao">
+        {% if linha.enviado %}
+          <p class="texto-discreto">A empresa {{ d.parceira }} executa esta etapa. Estoque e contrato continuam em {{ d.origem }}.</p>
+          <a class="link-detalhe" href="/painel/solicitacao/{{ d.contrato_id }}">Ver contrato</a>
+          {% if d.status == 'pendente' %}
+          <form method="post" action="/painel/reservas/parceria/{{ d.id }}/recolher" onsubmit="return confirm('Recolher esta operação da empresa parceira? Confirme que ela foi avisada.')">
+            <button type="submit" class="botao-mini">Voltar à equipe própria</button>
+          </form>
+          {% endif %}
+        {% else %}
+          <p class="texto-discreto">Serviço para {{ d.origem }}. Não efetue cobranças; o financeiro pertence à empresa de origem.</p>
+          {% include 'admin/operacao_parceria_dados.html' %}
+          <div class="acoes-rota operacao-acoes-novas">
+            <a class="botao-mini principal" href="/painel/reservas/parceria/{{ d.id }}/contrato">Ver contrato operacional</a>
+            {% if d.maps %}<a class="botao-mini" href="{{ d.maps }}" target="_blank" rel="noopener noreferrer">Google Maps</a><a class="botao-mini" href="{{ d.waze }}" target="_blank" rel="noopener noreferrer">Waze</a>{% endif %}
+            {% if d.status == 'pendente' %}
+            <form method="post" action="/painel/reservas/parceria/{{ d.id }}/a-caminho">
+              <button type="submit" class="botao-mini">Marcar a caminho</button>
+            </form>
+            {% elif d.status == 'a_caminho' %}
+            <form method="post" action="/painel/reservas/parceria/{{ d.id }}/voltar-pendente" onsubmit="return confirm('Voltar a operação para pendente?')">
+              <button type="submit" class="botao-mini">Voltar a pendente</button>
+            </form>
+            {% endif %}
+            {% if not concluido %}
+            <form method="post" action="/painel/reservas/parceria/{{ d.id }}/concluir" onsubmit="return confirm('Confirmar a conclusão desta operação?')">
+              <button type="submit" class="botao-mini principal">Concluir {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</button>
+            </form>
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
     </details>
     {% else %}
     {% set a = linha.agenda %}
@@ -214,7 +268,7 @@
         </summary>
 
         <form id="sincronizar-data-{{ a.id }}" method="post" action="/painel/agenda/{{ a.id }}/sincronizar-data-contrato"></form>
-        <form id="roteiro-{{ a.id }}" method="post" action="/painel/agenda/{{ a.id }}/roteiro"
+        <form id="roteiro-{{ a.id }}" method="post" action="/painel/reservas/{{ a.id }}/roteiro"
               class="preparo-acoes form-operacao"
               data-data-evento="{{ a.solicitacao.data_evento.isoformat() if a.solicitacao and a.solicitacao.data_evento else '' }}"
               data-tipo="{{ tipo }}" onsubmit="return validarDataOperacao(this)">
@@ -245,7 +299,7 @@
             {% endif %}
 
             <div class="linha">
-                <div><label>Equipe</label><select name="equipe_id" data-required-functional="1" data-required-message="Selecione a equipe para continuar."><option value="">Selecione</option>{% for e in equipes %}<option value="{{ e.id }}" {% if a.equipe_id == e.id %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}</select></div>
+                <div><label>Responsável</label><select name="equipe_id" data-required-functional="1" data-required-message="Selecione o responsável para continuar." onchange="const campo=this.form.querySelector('[data-instrucoes-parceria]'); if(campo) campo.hidden=!this.value.startsWith('empresa:')"><option value="">Selecione</option><optgroup label="Equipes próprias">{% for e in equipes %}<option value="{{ e.id }}" {% if a.equipe_id == e.id %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}</optgroup>{% if parceiros_operacionais and not concluido %}<optgroup label="Empresas parceiras">{% for p in parceiros_operacionais %}<option value="empresa:{{ p.id }}">{{ p.nome }} — Parceira</option>{% endfor %}</optgroup>{% endif %}</select></div>
                 <div>
                     <label>{{ 'Data da busca' if tipo == 'retirada' else 'Data da entrega' }}</label>
                     <input type="date" name="data_operacao" value="{{ data_entrega }}" {% if retirada_obrigatoria %}readonly disabled{% endif %}>
@@ -258,6 +312,13 @@
                     {% if retirada_obrigatoria %}<input type="hidden" name="previsao_entrega" value="{{ hora_entrega if hora_entrega != '--' else '' }}">{% endif %}
                 </div>
             </div>
+
+            {% if parceiros_operacionais and not concluido %}
+            <div data-instrucoes-parceria hidden>
+              <label>Instruções à parceira (opcional, apenas operacionais)</label>
+              <textarea name="instrucoes_parceira" maxlength="2000" placeholder="Ex.: portaria, montagem e acesso ao local. Não informe valores ou dados de cobrança."></textarea>
+            </div>
+            {% endif %}
 
             <div class="descricao-roteiro">
                 <span><b>Contrato:</b> {{ data_contrato_texto }} às {{ hora_contrato_texto }}</span>
@@ -725,6 +786,21 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
       background:#ECFDF3 !important;
       border-color:#ABEFC6;
       opacity:1;
+    }
+    /* Identificação de parceria independente do estado da entrega/retirada.
+       Mantém os indicadores originais de tipo e de encerramento. */
+    .lista-roteirizacao .linha-operacao.operacao-parceria,
+    body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao.operacao-parceria{
+      background:#cffafe!important;
+      border:2px solid #0891b2!important;
+      border-left:6px solid #0891b2!important;
+      opacity:1!important;
+    }
+    .lista-roteirizacao .linha-operacao.operacao-parceria .operacao-info-card>em,
+    body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao.operacao-parceria .operacao-info-card>em{
+      background:#155e75!important;
+      color:#fff!important;
+      font-weight:800!important;
     }
     .lista-roteirizacao .linha-operacao summary{
       display:grid;

@@ -1,0 +1,18 @@
+{# Recebe exclusivamente o DTO permitido pela lista branca, sem objetos de contrato ou financeiro. #}
+<div class="box" style="margin:10px 0">
+  <b>Local e contatos</b>
+  {% if d.local_nome %}<p>{{ d.local_nome }}</p>{% endif %}
+  <p>{{ d.endereco.endereco }}{% if d.endereco.numero %}, {{ d.endereco.numero }}{% endif %}{% if d.endereco.complemento %} · {{ d.endereco.complemento }}{% endif %}{% if d.endereco.bairro %} · {{ d.endereco.bairro }}{% endif %}{% if d.endereco.cidade %} · {{ d.endereco.cidade }}{% endif %}{% if d.endereco.estado %} / {{ d.endereco.estado }}{% endif %}{% if d.endereco.cep %} · CEP {{ d.endereco.cep }}{% endif %}</p>
+  {% if d.acesso_local %}<p><b>Acesso:</b> {{ d.acesso_local }}</p>{% endif %}
+  {% for contato in d.contatos if contato.nome or contato.telefone %}
+  <p><b>{{ contato.rotulo }}:</b> {{ contato.nome }}{% if contato.telefone %} · {{ contato.telefone }}{% endif %}{% if contato.whatsapp %} <a href="{{ contato.whatsapp }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>{% endif %}</p>
+  {% endfor %}
+  <p><b>Evento:</b> {{ d.data_evento.strftime('%d/%m/%Y') if d.data_evento else '-' }} · {{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '-' }}{% if d.hora_fim %} às {{ d.hora_fim.strftime('%H:%M') }}{% endif %}</p>
+  {% if d.retirada_obrigatoria %}<p><b>Retirada obrigatória:</b> {{ d.retirada_data.strftime('%d/%m/%Y') if d.retirada_data else '-' }}{% if d.retirada_hora %} às {{ d.retirada_hora.strftime('%H:%M') }}{% endif %}</p>{% endif %}
+  <b>Equipamentos</b>
+  <ul>{% for i in d.itens %}<li>{{ i.quantidade }}x {{ i.nome }}</li>{% endfor %}</ul>
+  <b>Opcionais contratados</b>
+  <ul>{% for i in d.opcionais %}<li>{{ i.quantidade }}x {{ i.nome }}</li>{% else %}<li>Nenhum opcional.</li>{% endfor %}</ul>
+  {% if d.recursos %}<b>Componentes para levar (estoque da origem)</b><ul>{% for r in d.recursos %}<li>{{ r.quantidade }}x {{ r.nome }}</li>{% endfor %}</ul>{% endif %}
+  {% if d.instrucoes %}<b>Instruções operacionais</b><p style="white-space:pre-wrap">{{ d.instrucoes }}</p>{% endif %}
+</div>

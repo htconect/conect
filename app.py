@@ -1,6 +1,6 @@
 import os
 import logging
-from models import LancamentoOrganiza
+from models import LancamentoOrganiza, ParceriaOperacional
 from datetime import datetime, date, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Optional
@@ -4691,6 +4691,21 @@ def _garantir_coluna_bloqueio_quantidade(bind):
             conn.execute(text("ALTER TABLE bloqueios_produto ADD COLUMN quantidade INTEGER"))
 
 
+def _garantir_schema_parceria_operacional(bind):
+    """Migração independente, idempotente e obrigatória no startup leve."""
+    with bind.begin() as conn:
+        if bind.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812245)"))
+        ParceriaOperacional.__table__.create(bind=conn, checkfirst=True)
+        colunas = {c["name"] for c in inspect(conn).get_columns("agenda")}
+        if "empresa_parceira_id" not in colunas:
+            conn.execute(text("ALTER TABLE agenda ADD COLUMN empresa_parceira_id INTEGER REFERENCES empresas(id)"))
+        if "instrucoes_parceira" not in colunas:
+            conn.execute(text("ALTER TABLE agenda ADD COLUMN instrucoes_parceira TEXT"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agenda_empresa_parceira_id ON agenda (empresa_parceira_id)"))
+
+
 @app.on_event("startup")
 def startup():
     # Tabela própria, sem alterar bloqueios gerais nem contratos existentes.
@@ -4701,6 +4716,7 @@ def startup():
             _garantir_coluna_bloqueio_quantidade(engine)
             _garantir_schema_contagem_equipamentos_232()
             _garantir_colunas_v113_criticas()
+            _garantir_schema_parceria_operacional(engine)
             break
         except Exception as exc:
             codigo = getattr(getattr(exc, "orig", None), "pgcode", None)
@@ -5108,6 +5124,7 @@ def _criar_ou_obter_retirada_prevista(db: Session, reserva: Solicitacao, entrega
         solicitacao_id=reserva.id,
         tipo_evento="retirada",
         status_operacional="pendente",
+        empresa_parceira_id=None,  # Somente a origem pode atribuir a retirada, separadamente.
         data=data_prevista,
         hora_inicio=hora_prevista,
         hora_fim=None,
@@ -5746,6 +5763,7 @@ def admin_editar_empresa(empresa_id: int, request: Request, db: Session = Depend
     if not empresa:
         raise HTTPException(404)
     empresas = db.query(Empresa).order_by(Empresa.nome).all()
+    parceiros_ids = _ids_parceiras_operacionais(db, empresa.id)
     usuarios_empresa = db.query(UsuarioEmpresa).filter_by(empresa_id=empresa.id).order_by(UsuarioEmpresa.nome).all()
     equipes = db.query(Equipe).filter_by(empresa_id=empresa.id).order_by(Equipe.ordem.asc(), Equipe.nome.asc()).all()
     equipes_usuario = {u.id: [e.id for e in u.equipes] for u in usuarios_empresa}
@@ -5759,10 +5777,38 @@ def admin_editar_empresa(empresa_id: int, request: Request, db: Session = Depend
     return templates.TemplateResponse("admin/empresas.html",
                                       {"request": request, "empresas": empresas, "empresa": empresa,
                                        "usuarios_empresa": usuarios_empresa, "equipes": equipes,
-                                       "equipes_usuario": equipes_usuario, "aceitos_mes": aceitos_mes,
+                                       "parceiros_ids": parceiros_ids, "equipes_usuario": equipes_usuario, "aceitos_mes": aceitos_mes,
                                        "pendentes_humiat": pendentes_humiat, "movimentos_humiat": movimentos_humiat,
                                        "sistemas_humiat": _sistemas_humiat_lista(empresa),
                                        "google_calendar_oauth_disponivel": _google_calendar_oauth_disponivel()})
+
+
+@app.post("/admin/empresa/{empresa_id}/parceria-operacional")
+def admin_parceria_operacional(empresa_id: int, parceira_id: int = Form(...),
+                               ativa: str = Form("1"), db: Session = Depends(get_db),
+                               ok: bool = Depends(admin_geral_logado)):
+    if empresa_id == parceira_id or not db.get(Empresa, empresa_id) or not db.get(Empresa, parceira_id):
+        raise HTTPException(400, "Selecione outra empresa válida.")
+    a, b = sorted((empresa_id, parceira_id))
+    # Serializa a alteração do vínculo em relação à atribuição.
+    for eid in (a, b):
+        db.query(Empresa.id).filter(Empresa.id == eid).with_for_update().first()
+    parceria = db.query(ParceriaOperacional).filter_by(empresa_a_id=a, empresa_b_id=b).first()
+    habilitar = ativa == "1"
+    if not habilitar:
+        pendente = db.query(Agenda.id).filter(
+            or_(and_(Agenda.empresa_id == a, Agenda.empresa_parceira_id == b),
+                and_(Agenda.empresa_id == b, Agenda.empresa_parceira_id == a)),
+            Agenda.status_operacional != "concluido",
+        ).first()
+        if pendente:
+            raise HTTPException(409, "Recolha ou conclua as operações compartilhadas antes de desativar a parceria.")
+    if parceria:
+        parceria.ativa = habilitar
+    elif habilitar:
+        db.add(ParceriaOperacional(empresa_a_id=a, empresa_b_id=b, ativa=True))
+    db.commit()
+    return RedirectResponse(f"/admin/empresa/{empresa_id}#parcerias-operacionais", status_code=303)
 
 
 @app.post("/admin/empresa/{empresa_id}/copiar-opcionais")
@@ -6182,19 +6228,38 @@ def admin_criar_usuario_empresa(
 
 
 @app.post("/admin/empresa/{empresa_id}/equipes")
-def admin_salvar_equipe(empresa_id: int, nome: str = Form(...), equipe_id: Optional[int] = Form(None), ordem: int = Form(0), ativo: Optional[str] = Form("1"), db: Session = Depends(get_db), ok: bool = Depends(admin_geral_logado)):
+def admin_salvar_equipe(empresa_id: int, nome: str = Form(...), equipe_id: str = Form(""), ordem: str = Form("0"), ativo: Optional[str] = Form(None), db: Session = Depends(get_db), ok: bool = Depends(admin_geral_logado)):
     empresa = db.get(Empresa, empresa_id)
     if not empresa or not _empresa_modulo_ativo(empresa, "equipes"):
         raise HTTPException(404)
-    equipe = db.get(Equipe, equipe_id) if equipe_id else None
-    if equipe and equipe.empresa_id != empresa.id: raise HTTPException(404)
+
+    # Formulários HTML podem enviar campos numéricos vazios na criação.
+    # Converta explicitamente só depois de aceitar o formulário como texto.
+    try:
+        eid = int(str(equipe_id or "").strip() or "0")
+        ordem_num = int(str(ordem or "").strip() or "0")
+    except ValueError:
+        raise HTTPException(400, "Informe uma ordem e um identificador de equipe válidos.")
+    if eid < 0 or not -2147483648 <= ordem_num <= 2147483647:
+        raise HTTPException(400, "Identificador ou ordem de equipe inválidos.")
+    nome_limpo = (nome or "").strip()
+    if not nome_limpo or len(nome_limpo) > 80:
+        raise HTTPException(400, "Informe um nome de equipe de até 80 caracteres.")
+
+    equipe = db.get(Equipe, eid) if eid else None
+    if eid and (not equipe or equipe.empresa_id != empresa.id):
+        raise HTTPException(404)
     if not equipe:
         equipe = Equipe(empresa_id=empresa.id)
         db.add(equipe)
-    equipe.nome = nome.strip()
-    equipe.ordem = int(ordem or 0)
-    equipe.ativa = bool(ativo)
-    db.commit()
+    equipe.nome = nome_limpo
+    equipe.ordem = ordem_num
+    equipe.ativa = str(ativo or "").strip().lower() in {"1", "true", "on", "yes"}
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Já existe uma equipe com esse nome nesta empresa.")
     return RedirectResponse(f"/admin/empresa/{empresa_id}", status_code=303)
 
 
@@ -12882,6 +12947,84 @@ def equipes_visiveis_usuario(request: Request, db: Session, empresa_id: int):
     return q.join(UsuarioEquipe, UsuarioEquipe.equipe_id == Equipe.id).filter(UsuarioEquipe.usuario_id == usuario_id).order_by(Equipe.nome).all()
 
 
+def _ids_parceiras_operacionais(db: Session, empresa_id: int) -> set[int]:
+    pares = db.query(ParceriaOperacional).filter(
+        ParceriaOperacional.ativa == True,
+        or_(ParceriaOperacional.empresa_a_id == empresa_id, ParceriaOperacional.empresa_b_id == empresa_id),
+    ).all()
+    return {p.empresa_b_id if p.empresa_a_id == empresa_id else p.empresa_a_id for p in pares}
+
+
+def _pode_operar_parceria(request: Request, db: Session) -> bool:
+    # Respeita usuários restritos a equipes; a parceria é uma fila sem equipe local.
+    return bool(request.session.get("acesso_total") or (
+        (request.session.get("acessos") or {}).get("operacao")
+        and usuario_pode_ver_nao_roteirizados(request, db)
+    ))
+
+
+def _agenda_parceira_autorizada(db: Session, request: Request, empresa: Empresa, agenda_id: int, *, lock=False):
+    if not _pode_operar_parceria(request, db):
+        raise HTTPException(403, "Sem acesso à fila de parceiros.")
+    q = db.query(Agenda).filter(Agenda.id == agenda_id, Agenda.empresa_parceira_id == empresa.id)
+    if lock:
+        q = q.with_for_update()
+    item = q.first()
+    if (not item or item.empresa_id not in _ids_parceiras_operacionais(db, empresa.id)
+            or not contrato_aprovado_para_operacao(item.solicitacao)
+            or item.solicitacao.empresa_id != item.empresa_id
+            or not item.solicitacao.cliente or item.solicitacao.cliente.empresa_id != item.empresa_id):
+        raise HTTPException(404)
+    origem = db.get(Empresa, item.empresa_id)
+    if not origem or not origem.ativa or not empresa.ativa:
+        raise HTTPException(404)
+    return item, origem
+
+
+def _dados_operacao_parceira(agenda: Agenda, nome_origem: str, nome_parceira: str) -> dict:
+    """Lista branca: não passa objeto Solicitacao, pagamentos, valores, tokens ou observações financeiras ao template."""
+    sol = agenda.solicitacao
+    cliente = sol.cliente
+    endereco = dados_endereco_solicitacao(sol)
+    destino = endereco_rota_solicitacao(sol)
+    itens = [{"nome": r.nome, "quantidade": r.quantidade or 1} for r in sol.itens]
+    opcionais = [{"nome": o.nome, "quantidade": o.quantidade or 1} for o in sol.opcionais_contrato]
+    analise = getattr(sol, "analise_estoque_view", None) or {}
+    recursos = [{"nome": r["nome"], "quantidade": r["necessario"]} for r in analise.get("recursos", []) if r.get("necessario", 0) > 0]
+    def contato(nome, telefone):
+        telefone = str(telefone or "").strip()
+        digitos = re.sub(r"\D", "", telefone)
+        if len(digitos) in (10, 11):
+            digitos = "55" + digitos
+        return {"nome": nome or "", "telefone": telefone,
+                "whatsapp": f"https://wa.me/{digitos}" if len(digitos) in (12, 13) and digitos.startswith("55") else ""}
+    contatos = [
+        {"rotulo": "Cliente", **contato(cliente.nome if cliente else "", cliente.telefone if cliente else "")},
+        {"rotulo": "Responsável no local", **contato(sol.local_responsavel_nome, sol.local_responsavel_telefone)},
+        {"rotulo": "Responsável pela retirada", **contato(sol.retirada_responsavel_nome, sol.retirada_responsavel_telefone)},
+    ]
+    return {"id": agenda.id, "contrato_id": sol.id, "origem": nome_origem, "parceira": nome_parceira,
+            "data": agenda.data, "hora": agenda.hora_inicio, "tipo": agenda.tipo_evento,
+            "status": agenda.status_operacional, "data_evento": sol.data_evento,
+            "hora_inicio": sol.hora_inicio, "hora_fim": sol.hora_fim,
+            "retirada_obrigatoria": sol.retirada_obrigatoria,
+            "retirada_data": sol.retirada_data, "retirada_hora": sol.retirada_hora,
+            "local_nome": sol.local_nome, "acesso_local": sol.acesso_local, "endereco": endereco,
+            "destino": destino, "maps": f"https://www.google.com/maps/dir/?api=1&destination={quote(destino)}" if destino else "",
+            "waze": f"https://www.waze.com/ul?q={quote(destino)}&navigate=yes" if destino else "",
+            "itens": itens, "opcionais": opcionais, "recursos": recursos, "contatos": contatos,
+            "instrucoes": agenda.instrucoes_parceira or ""}
+
+
+def _mostrar_parcerias_operacao(query, autorizado: bool) -> bool:
+    """Inclui parcerias por padrão; só um desmarque explícito do formulário as oculta."""
+    if not autorizado:
+        return False
+    if "mostrar_parcerias" in query:
+        return query.get("mostrar_parcerias") == "1"
+    return "filtro_parcerias_aplicado" not in query
+
+
 @app.get("/painel/reservas", response_class=HTMLResponse)
 def preparar_reservas(
         request: Request,
@@ -12938,7 +13081,9 @@ def preparar_reservas(
         mostrar_retiradas = "1" if "mostrar_retiradas" in query else ""
         mostrar_concluidas = "1" if "mostrar_concluidas" in query else ""
 
-    q = db.query(Agenda).filter_by(empresa_id=empresa.id)
+    pode_ver_parcerias = bool(empresa.ativa and _pode_operar_parceria(request, db))
+    mostrar_parcerias = _mostrar_parcerias_operacao(query, pode_ver_parcerias)
+    q = db.query(Agenda).filter_by(empresa_id=empresa.id, empresa_parceira_id=None)
     pode_ver_nao_roteirizados = usuario_pode_ver_nao_roteirizados(request, db)
     if equipe_id:
         # Usuário restrito só passa a enxergar o card quando ele for roteirizado
@@ -13047,6 +13192,45 @@ def preparar_reservas(
         {"tipo_linha": "pausa", "pausa": p, "data": p.data, "hora": p.hora_inicio or time.max, "id": p.id}
         for p in pausas_operacao
     )
+    parceiros = []
+    compartilhadas = []
+    if pode_ver_parcerias:
+        ids_parceiras = _ids_parceiras_operacionais(db, empresa.id)
+        if ids_parceiras:
+            parceiros = db.query(Empresa).filter(Empresa.id.in_(ids_parceiras), Empresa.ativa == True).order_by(Empresa.nome).all()
+        ids_ativas = {p.id for p in parceiros}
+        # A etapa enviada continua pertencendo à origem e fica na sua Operação,
+        # inclusive no histórico sem parceria ativa. O filtro só esconde/exibe cards.
+        if mostrar_parcerias and tipos and situacao_rota != "nao_roteirizado":
+            escopos = [and_(Agenda.empresa_id == empresa.id, Agenda.empresa_parceira_id.isnot(None))]
+            if ids_ativas:
+                escopos.append(and_(Agenda.empresa_parceira_id == empresa.id, Agenda.empresa_id.in_(ids_ativas)))
+            cq = db.query(Agenda).join(Solicitacao, Agenda.solicitacao_id == Solicitacao.id).join(
+                Cliente, Solicitacao.cliente_id == Cliente.id
+            ).filter(Cliente.empresa_id == Agenda.empresa_id,
+                or_(*escopos),
+                Agenda.data >= inicio_filtro, Agenda.data <= fim_filtro,
+                Agenda.tipo_evento.in_(tipos), Solicitacao.empresa_id == Agenda.empresa_id,
+                Solicitacao.itens.any(),
+                Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), _filtro_agenda_empresa_executora(),
+            )
+            if not mostrar_concluidas:
+                cq = cq.filter(Agenda.status_operacional != "concluido")
+            compartilhadas = cq.options(
+                joinedload(Agenda.solicitacao).joinedload(Solicitacao.cliente),
+                joinedload(Agenda.solicitacao).selectinload(Solicitacao.itens),
+                joinedload(Agenda.solicitacao).selectinload(Solicitacao.opcionais_contrato),
+            ).all()
+            _anexar_analise_estoque(db, [a.solicitacao for a in compartilhadas])
+            empresas_ids = {eid for a in compartilhadas for eid in (a.empresa_id, a.empresa_parceira_id)}
+            nomes = {p.id: p.nome for p in db.query(Empresa).filter(Empresa.id.in_(empresas_ids)).all()} if empresas_ids else {}
+            for a in compartilhadas:
+                enviado = a.empresa_id == empresa.id
+                if not enviado and a.empresa_id not in ids_ativas:
+                    continue
+                dados = _dados_operacao_parceira(a, nomes.get(a.empresa_id, ""), nomes.get(a.empresa_parceira_id, ""))
+                itens_timeline.append({"tipo_linha": "parceria", "dados": dados, "enviado": enviado,
+                                      "data": a.data, "hora": hora_roteirizada(a), "id": a.id})
     itens_timeline.sort(key=lambda linha: (linha.get("data") or date.max, linha.get("hora") or time.max, 1 if linha["tipo_linha"] == "pausa" else 0, linha.get("id") or 0))
 
     cfg_operacao = _config_rota(db, empresa.id)
@@ -13106,9 +13290,9 @@ def preparar_reservas(
     for agenda_item in itens:
         agenda_item.google_calendar_status_view = _google_calendar_status_operacao(empresa, agenda_item)
 
-    mapa_qtd = mapa_equipamentos(db, [a.solicitacao for a in itens])
+    mapa_qtd = mapa_equipamentos(db, [a.solicitacao for a in itens + compartilhadas])
     resumo_dias = {}
-    for a in itens:
+    for a in itens + compartilhadas:
         dia = resumo_dias.setdefault(a.data, {"entrega": 0, "retirada": 0, "contratos": set(), "equipamentos": 0})
         dia[a.tipo_evento or "entrega"] = dia.get(a.tipo_evento or "entrega", 0) + mapa_qtd.get(a.solicitacao_id, 0)
         if a.solicitacao_id not in dia["contratos"]:
@@ -13123,8 +13307,11 @@ def preparar_reservas(
         "empresa": empresa,
         "itens": itens,
         "itens_timeline": itens_timeline,
+        "parceiros_operacionais": parceiros,
+        "pode_ver_parcerias": pode_ver_parcerias, "mostrar_parcerias": mostrar_parcerias,
+        "itens_google": itens + [a for a in compartilhadas if a.empresa_id == empresa.id],
         "pausas_operacao": pausas_operacao,
-        "total_itens": len(itens) + len(pausas_operacao),
+        "total_itens": len(itens) + len(compartilhadas) + len(pausas_operacao),
         "data_inicial": data_inicial,
         "data_final": data_final,
         "mostrar_entregas": mostrar_entregas,
@@ -13139,6 +13326,90 @@ def preparar_reservas(
         "url_maps_loja": url_maps_loja,
         "hoje_iso": date.today().isoformat(),
     })
+
+
+@app.get("/painel/reservas/parceria/{agenda_id}/contrato", response_class=HTMLResponse)
+def contrato_operacional_parceira(agenda_id: int, request: Request, db: Session = Depends(get_db),
+                                  empresa: Empresa = Depends(empresa_logada)):
+    item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id)
+    _anexar_analise_estoque(db, [item.solicitacao])
+    return templates.TemplateResponse("admin/contrato_operacional_parceira.html", {
+        "request": request, "empresa": empresa, "dados": _dados_operacao_parceira(item, origem.nome, empresa.nome),
+    }, headers={"Cache-Control": "no-store, private"})
+
+
+def _retorno_operacao_parceria(item: Agenda, erro=""):
+    params = {"data_inicial": item.data.isoformat(), "data_final": item.data.isoformat(),
+              "mostrar_entregas": "1", "mostrar_retiradas": "1", "mostrar_concluidas": "1"}
+    if erro:
+        params["op_erro"] = erro
+    return RedirectResponse("/painel/reservas?" + urlencode(params), status_code=303)
+
+
+@app.post("/painel/reservas/parceria/{agenda_id}/a-caminho")
+def iniciar_operacao_parceira(agenda_id: int, request: Request, db: Session = Depends(get_db),
+                              empresa: Empresa = Depends(empresa_logada)):
+    item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
+    if item.status_operacional == "pendente":
+        item.status_operacional = "a_caminho"
+        usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
+        item.observacoes_operacionais = ((item.observacoes_operacionais or "") + f"\n[{agora_utc()}] A caminho: {empresa.nome} — {usuario}.").strip()
+        db.commit()
+    return _retorno_operacao_parceria(item)
+
+
+@app.post("/painel/reservas/parceria/{agenda_id}/voltar-pendente")
+def voltar_pendente_operacao_parceira(agenda_id: int, request: Request, db: Session = Depends(get_db),
+                                      empresa: Empresa = Depends(empresa_logada)):
+    item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
+    if item.status_operacional == "a_caminho":
+        item.status_operacional = "pendente"
+        usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
+        item.observacoes_operacionais = ((item.observacoes_operacionais or "") + f"\n[{agora_utc()}] Retorno a pendente: {empresa.nome} — {usuario}.").strip()
+        db.commit()
+    return _retorno_operacao_parceria(item)
+
+
+@app.post("/painel/reservas/parceria/{agenda_id}/concluir")
+def concluir_operacao_parceira(agenda_id: int, request: Request, db: Session = Depends(get_db),
+                               empresa: Empresa = Depends(empresa_logada)):
+    item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
+    if item.status_operacional == "concluido":
+        return _retorno_operacao_parceria(item)
+    if item.tipo_evento == "retirada":
+        if valor_falta(item.solicitacao) > 0.009:
+            return _retorno_operacao_parceria(item, "Não foi possível encerrar. Solicite liberação à empresa de origem.")
+        entrega = db.query(Agenda).filter_by(empresa_id=item.empresa_id, solicitacao_id=item.solicitacao_id, tipo_evento="entrega").first()
+        if entrega and entrega.status_operacional != "concluido":
+            return _retorno_operacao_parceria(item, "A entrega ainda não foi concluída.")
+    item.status_operacional = "concluido"
+    usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
+    registro = f"[{agora_utc()}] Operação concluída pela parceira {empresa.nome}: {usuario}."
+    item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\n" + registro).strip()
+    if item.tipo_evento == "entrega":
+        # Cria apenas a retirada normal na origem. Nunca replica a empresa executora.
+        criar_retirada_apos_entrega(db, item)
+    db.commit()
+    return _retorno_operacao_parceria(item)
+
+
+@app.post("/painel/reservas/parceria/{agenda_id}/recolher")
+def recolher_operacao_parceira(agenda_id: int, request: Request, db: Session = Depends(get_db),
+                               empresa: Empresa = Depends(empresa_logada)):
+    if not _pode_operar_parceria(request, db):
+        raise HTTPException(403)
+    item = db.query(Agenda).filter_by(id=agenda_id, empresa_id=empresa.id).with_for_update().first()
+    if not item or not item.empresa_parceira_id:
+        raise HTTPException(404)
+    if item.status_operacional != "pendente":
+        return _retorno_operacao_parceria(item, "Somente operações pendentes podem voltar à equipe própria.")
+    item.empresa_parceira_id = None
+    item.instrucoes_parceira = None
+    item.equipe_id = None
+    item.roteirizado = False
+    item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\nOperação recolhida pela empresa de origem.").strip()
+    db.commit()
+    return _retorno_operacao_parceria(item)
 
 
 @app.post("/painel/reservas/pausa-loja")
@@ -14260,6 +14531,11 @@ def transferir_solicitacao_empresa(
     for eid in sorted(ids_empresas):
         _bloquear_estoque_antes_de_reservar(db, eid)
     db.refresh(item, with_for_update=True)
+    if db.query(Agenda.id).filter(
+        Agenda.solicitacao_id.in_([sid for sid in (item.id, item.transferencia_copia_id) if sid]),
+        Agenda.empresa_parceira_id.isnot(None), Agenda.status_operacional != "concluido",
+    ).first():
+        raise HTTPException(409, "Recolha ou conclua a parceria operacional antes de realizar o repasse total.")
     if not item.transferencia_copia_id and item.empresa_transferida_id:
         legadas = db.query(Solicitacao).filter_by(transferencia_origem_id=item.id,
             empresa_id=item.empresa_transferida_id, cancelado_em=None).all()
@@ -21619,6 +21895,7 @@ def corrigir_data_operacao_pelo_contrato(
 
 
 @app.post("/painel/agenda/{agenda_id}/roteiro")
+@app.post("/painel/reservas/{agenda_id}/roteiro")
 def atualizar_roteiro(
         request: Request,
         agenda_id: int,
@@ -21627,19 +21904,64 @@ def atualizar_roteiro(
         data_evento: str = Form(""),
         data_operacao: str = Form(""),
         status_operacional: str = Form("pendente"),
-        equipe_id: int = Form(...),
+        equipe_id: str = Form(...),
         link_localizacao: str = Form(""),
+        instrucoes_parceira: str = Form(""),
         db: Session = Depends(get_db),
         empresa: Empresa = Depends(empresa_logada)
 ):
-    item = db.get(Agenda, agenda_id)
-    if not item or item.empresa_id != empresa.id:
+    responsavel = str(equipe_id or "").strip()
+    if responsavel.startswith("empresa:"):
+        # Repasse total trava primeiro a solicitação. Atribuição usa a mesma ordem
+        # para não deixar uma operação externa concorrente com a transferência.
+        ref = db.query(Agenda.solicitacao_id).filter_by(id=agenda_id, empresa_id=empresa.id).first()
+        if not ref:
+            raise HTTPException(404)
+        db.query(Solicitacao.id).filter(Solicitacao.id == ref[0], Solicitacao.empresa_id == empresa.id).with_for_update().first()
+    item = db.query(Agenda).filter_by(id=agenda_id, empresa_id=empresa.id).with_for_update().first()
+    if not item:
         raise HTTPException(404)
 
-    equipe = db.query(Equipe).filter_by(id=equipe_id, empresa_id=empresa.id, ativa=True).first()
-    permitidas = {e.id for e in equipes_visiveis_usuario(request, db, empresa.id)}
-    if not equipe or equipe.id not in permitidas:
-        raise HTTPException(403, "Equipe não permitida para este usuário.")
+    if item.empresa_parceira_id:
+        raise HTTPException(409, "Recolha a operação compartilhada antes de alterar a equipe.")
+    parceiro = None
+    equipe = None
+    if responsavel.startswith("empresa:"):
+        if not _pode_operar_parceria(request, db):
+            raise HTTPException(403)
+        try:
+            pid = int(responsavel.split(":", 1)[1])
+        except ValueError:
+            raise HTTPException(400, "Empresa parceira inválida.")
+        for eid in sorted({empresa.id, pid}):
+            db.query(Empresa.id).filter(Empresa.id == eid).with_for_update().first()
+        if pid not in _ids_parceiras_operacionais(db, empresa.id):
+            raise HTTPException(403, "Empresa sem parceria operacional ativa.")
+        parceiro = db.get(Empresa, pid)
+        if not parceiro or not parceiro.ativa or not contrato_aprovado_para_operacao(item.solicitacao):
+            raise HTTPException(400, "Empresa ou contrato indisponível para parceria.")
+        if item.status_operacional != "pendente" or status_operacional != "pendente":
+            raise HTTPException(409, "Somente operação pendente pode ser compartilhada.")
+        if (item.solicitacao.empresa_id != empresa.id or not empresa.ativa
+                or not item.solicitacao.cliente or item.solicitacao.cliente.empresa_id != empresa.id):
+            raise HTTPException(404)
+        em_rota = db.query(RotaInteligenteParada.id).join(RotaInteligente, RotaInteligente.id == RotaInteligenteParada.rota_id).filter(
+            RotaInteligente.empresa_id == empresa.id,
+            RotaInteligenteParada.solicitacao_id == item.solicitacao_id,
+            RotaInteligenteParada.tipo == item.tipo_evento,
+            RotaInteligenteParada.status == "em_andamento",
+        ).first()
+        if em_rota:
+            raise HTTPException(409, "A operação está em andamento em uma rota. Encerre ou revise a rota antes de compartilhar.")
+    else:
+        try:
+            eid = int(responsavel)
+        except ValueError:
+            raise HTTPException(400, "Selecione uma equipe válida.")
+        equipe = db.query(Equipe).filter_by(id=eid, empresa_id=empresa.id, ativa=True).first()
+        permitidas = {e.id for e in equipes_visiveis_usuario(request, db, empresa.id)}
+        if not equipe or equipe.id not in permitidas:
+            raise HTTPException(403, "Equipe não permitida para este usuário.")
 
     status_anterior = item.status_operacional
     data_anterior = item.data
@@ -21658,7 +21980,9 @@ def atualizar_roteiro(
         return RedirectResponse(destino, status_code=303)
 
     item.previsao_entrega = previsao_entrega
-    item.equipe_id = equipe.id
+    item.equipe_id = equipe.id if equipe else None
+    item.empresa_parceira_id = parceiro.id if parceiro else None
+    item.instrucoes_parceira = instrucoes_parceira.strip()[:2000] if parceiro else None
     item.roteirizado = True
     item.link_localizacao = link_localizacao
     item.status_operacional = novo_status
@@ -21704,6 +22028,8 @@ def atualizar_roteiro(
         f"{item.data.strftime('%d/%m/%Y') if item.data else '-'} "
         f"{item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '-'}."
     )
+    if parceiro:
+        registro += f" Responsável externo: {parceiro.nome}."
     item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\n" + registro).strip()
 
     if item.tipo_evento == "entrega" and status_anterior != "concluido" and item.status_operacional == "concluido":
@@ -21715,6 +22041,26 @@ def atualizar_roteiro(
     # Inteligência quando o usuário solicitar gerar/recalcular a rota.
     db.commit()
     destino = request.headers.get("referer") or "/painel/reservas"
+    if parceiro:
+        partes = urlparse(destino)
+        if partes.path == "/painel/reservas" and partes.query:
+            qs = dict(parse_qsl(partes.query, keep_blank_values=True))
+            # Ao enviar explicitamente, deixa o filtro de parcerias marcado para
+            # mostrar imediatamente o card na empresa que enviou.
+            qs["mostrar_parcerias"] = "1"
+            qs["filtro_parcerias_aplicado"] = "1"
+            if qs.get("situacao_rota") == "nao_roteirizado":
+                qs["situacao_rota"] = "todos"
+            # A operação deve permanecer visível após salvar, inclusive se a data foi movida.
+            dia = item.data.isoformat()
+            inicio_atual = qs.get("data_inicial") or qs.get("data_inicio") or dia
+            fim_atual = qs.get("data_final") or qs.get("data_fim") or dia
+            if not inicio_atual <= dia <= fim_atual:
+                qs["data_inicial"] = qs["data_final"] = dia
+            qs["mostrar_retiradas" if item.tipo_evento == "retirada" else "mostrar_entregas"] = "1"
+            destino = "/painel/reservas?" + urlencode(qs)
+        else:
+            return _retorno_operacao_parceria(item)
     return RedirectResponse(destino, status_code=303)
 
 
@@ -25987,6 +26333,10 @@ def _montar_candidatos_rota(db: Session, empresa: Empresa, data_operacao: date, 
     for ag in agendas:
         sol = ag.solicitacao
         tipo_agenda = ag.tipo_evento if ag.tipo_evento in ("entrega", "retirada") else "entrega"
+        if ag.empresa_parceira_id:
+            if tipo_agenda == "retirada":
+                retiradas_existentes.add(ag.solicitacao_id)
+            continue
         if tipo_agenda == "entrega" and ag.data == data_operacao and ag.status_operacional != "concluido":
             adicionar(ag, "entrega")
             entregas_do_dia.append(candidatos[-1])
@@ -27717,7 +28067,7 @@ def aplicar_rota_inteligente_na_operacao(
                 tipo_evento=parada.tipo,
             ).first()
 
-        if not agenda or agenda.status_operacional == "concluido":
+        if not agenda or agenda.empresa_parceira_id or agenda.status_operacional == "concluido":
             ignoradas += 1
             continue
 
@@ -27803,6 +28153,14 @@ def iniciar_parada_inteligente(
     parada = db.query(RotaInteligenteParada).filter_by(id=parada_id, rota_id=rota_id).first()
     if not rota or not parada:
         raise HTTPException(status_code=404)
+
+    if parada.solicitacao_id and parada.tipo in ("entrega", "retirada"):
+        compartilhada = db.query(Agenda.id).filter(
+            Agenda.empresa_id == empresa.id, Agenda.solicitacao_id == parada.solicitacao_id,
+            Agenda.tipo_evento == parada.tipo, Agenda.empresa_parceira_id.isnot(None),
+        ).first()
+        if compartilhada:
+            raise HTTPException(409, "Operação atribuída a empresa parceira. Recalcule a rota.")
     if parada.status == "concluido":
         return RedirectResponse(f"/painel/inteligencia-logistica/rota/{rota.id}?erro=Esta parada já foi concluída", status_code=303)
 
@@ -27964,6 +28322,14 @@ def concluir_parada_inteligente(rota_id: int, parada_id: int, db: Session = Depe
     parada = db.query(RotaInteligenteParada).filter_by(id=parada_id, rota_id=rota_id).first()
     if not rota or not parada:
         raise HTTPException(status_code=404)
+
+    if parada.solicitacao_id and parada.tipo in ("entrega", "retirada"):
+        compartilhada = db.query(Agenda.id).filter(
+            Agenda.empresa_id == empresa.id, Agenda.solicitacao_id == parada.solicitacao_id,
+            Agenda.tipo_evento == parada.tipo, Agenda.empresa_parceira_id.isnot(None),
+        ).first()
+        if compartilhada:
+            raise HTTPException(409, "Operação atribuída a empresa parceira. Recalcule a rota.")
 
     if parada.tipo == "retirada" and parada.solicitacao_id:
         entrega = db.query(Agenda).filter_by(
