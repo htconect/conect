@@ -2382,6 +2382,8 @@ def garantir_colunas_novas():
         """)
         comandos.append("CREATE INDEX IF NOT EXISTS ix_usuarios_empresa_usuario ON usuarios_empresa (usuario)")
     cols_emp = colunas("empresas")
+    if "vitrine_combos_periodo_json" not in cols_emp:
+        comandos.append("ALTER TABLE empresas ADD COLUMN vitrine_combos_periodo_json TEXT")
     if "itens_produto_servico_estoque" in tabelas and "tipo" not in colunas("itens_produto_servico_estoque"):
         comandos.append("ALTER TABLE itens_produto_servico_estoque ADD COLUMN tipo VARCHAR(20) NOT NULL DEFAULT 'acessorio'")
     if "itens_produto_servico_estoque" in tabelas and "conta_como_equipamento" not in colunas("itens_produto_servico_estoque"):
@@ -4733,6 +4735,118 @@ def _garantir_schema_recursos_compartilhados(bind):
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_itens_produto_servico_estoque_recurso_origem_id ON itens_produto_servico_estoque (recurso_origem_id)"))
 
 
+COMBOS_PERIODOS = {
+    "natal": {"nome": "Combo Natal", "inicio": "2026-12-24", "retirada_data": "2026-12-26"},
+    "ano_novo": {"nome": "Combo Ano Novo", "inicio": "2026-12-31", "retirada_data": "2027-01-02"},
+}
+
+
+def _item_elegivel_combo_periodo(nome, categoria, tipo):
+    texto = f"{nome or ''} {categoria or ''}".casefold()
+    return tipo != "opcional" and not re.search(r"\b(?:pro|individual|individuais)\b", texto)
+
+
+def _precos_iniciais_combo_periodo(nome, categoria):
+    import unicodedata
+    texto = unicodedata.normalize("NFKD", f"{nome or ''} {categoria or ''}".casefold())
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    if "just dance" in texto:
+        residencial, empresa = 1100, 1300
+    elif "fliperama" in texto:
+        residencial, empresa = 750, 950
+    elif "jbl" in texto and any(t in texto for t in ("portatil", "iphone", "heineken")):
+        residencial, empresa = 850, 1050
+    else:
+        residencial, empresa = 750, 950
+    return {"residencial": float(residencial), "empresa": float(empresa)}
+
+
+def _config_inicial_combos_periodo(produtos):
+    precos = {str(p.id): _precos_iniciais_combo_periodo(p.nome, p.vitrine_categoria) for p in produtos
+              if _item_elegivel_combo_periodo(p.nome, p.vitrine_categoria, p.tipo_cadastro)}
+    return {chave: {**cfg, "precos": dict(precos)} for chave, cfg in COMBOS_PERIODOS.items()}
+
+
+def _garantir_schema_combos_periodo(engine):
+    """Migração aditiva: aplica o preço inicial uma única vez, apenas às duas locadoras."""
+    with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812252)"))
+        if "vitrine_combos_periodo_json" not in {c["name"] for c in inspect(conn).get_columns("empresas")}:
+            conn.execute(text("ALTER TABLE empresas ADD COLUMN vitrine_combos_periodo_json TEXT"))
+        empresas = conn.execute(text("""
+            SELECT id FROM empresas WHERE vitrine_combos_periodo_json IS NULL
+            AND (lower(slug) IN ('karaokerj','karaoke-rj','vivioke','vivi-oke','viviokê')
+                 OR lower(nome) IN ('karaokê rj','karaoke rj','viviokê','vivioke','vivi okê','vivi oke'))
+        """)).all()
+        for (eid,) in empresas:
+            produtos = conn.execute(text("""
+                SELECT id, nome, vitrine_categoria, tipo_cadastro FROM produtos_servicos
+                WHERE empresa_id=:eid AND ativo=true AND vitrine_ativo=true
+            """), {"eid": eid}).all()
+            cfg = _config_inicial_combos_periodo(produtos)
+            conn.execute(text("""
+                UPDATE empresas SET vitrine_combos_periodo_json=:cfg
+                WHERE id=:eid AND vitrine_combos_periodo_json IS NULL
+            """), {"eid": eid, "cfg": json.dumps(cfg, ensure_ascii=False)})
+
+
+def _combos_periodo_empresa(empresa):
+    try:
+        bruto = json.loads(getattr(empresa, "vitrine_combos_periodo_json", None) or "{}")
+    except (ValueError, TypeError):
+        bruto = {}
+    if not isinstance(bruto, dict):
+        bruto = {}
+    return {chave: {**padrao, **(bruto.get(chave) or {}), "nome": padrao["nome"]}
+            if isinstance(bruto.get(chave), dict) else {**padrao, "precos": {}}
+            for chave, padrao in COMBOS_PERIODOS.items()}
+
+
+def _oferta_combo_data(empresa, dia, tipo="residencial"):
+    """Selecionar qualquer dia de locação ativa a mesma oferta; retirada excluída."""
+    for chave, cfg in _combos_periodo_empresa(empresa).items():
+        try:
+            inicio, fim = date.fromisoformat(cfg["inicio"]), date.fromisoformat(cfg["retirada_data"])
+            precos_tipos = cfg.get("precos") or {}
+            precos = {pid: valores.get(tipo) if isinstance(valores, dict) else valores for pid, valores in precos_tipos.items()}
+            precos_empresa = {pid: valores.get("empresa") if isinstance(valores, dict) else valores for pid, valores in precos_tipos.items()}
+            precos = {pid: valor for pid, valor in precos.items() if valor is not None}
+            if precos_tipos and inicio <= dia < fim:
+                return {"automatico": True, "chave": chave, "nome": cfg["nome"],
+                        "inicio": inicio.isoformat(), "retirada_data": fim.isoformat(),
+                        "ultimo_dia": (fim - timedelta(days=1)).isoformat(), "dias": (fim-inicio).days,
+                        "precos": precos, "precos_empresa": precos_empresa}
+        except (ValueError, TypeError, KeyError):
+            continue
+    return None
+
+
+def _aplicar_combo_catalogo(itens, oferta):
+    resultado = []
+    for reg in itens:
+        pid = str(reg["produto"].id)
+        if pid not in oferta["precos"]:
+            continue
+        preco = float(oferta["precos"][pid])
+        preco_empresa = float((oferta.get("precos_empresa") or {}).get(pid) or preco)
+        reg.update(preco=preco, preco_normal=preco_empresa, preco_modo="especifico",
+                   promocao=preco_empresa > preco, sob_consulta=False,
+                   duracao_rotulo=f'{oferta["dias"]} dias')
+        resultado.append(reg)
+    return resultado
+
+
+def _oferta_combo_valida(empresa, dia, oferta, itens, tipo="residencial"):
+    atual = _oferta_combo_data(empresa, dia, tipo)
+    if not atual or atual["chave"] != oferta.get("chave") or atual["inicio"] != dia.isoformat() or atual["retirada_data"] != oferta.get("retirada_data"):
+        return False
+    return bool(itens) and all(str(reg.get("produto_id")) in atual["precos"] and
+        atual["precos"][str(reg.get("produto_id"))] == (oferta.get("precos") or {}).get(str(reg.get("produto_id")))
+        for reg in itens)
+
+
 @app.on_event("startup")
 def startup():
     # Tabela própria, sem alterar bloqueios gerais nem contratos existentes.
@@ -4746,6 +4860,7 @@ def startup():
             _garantir_schema_parceria_operacional(engine)
             _garantir_schema_financeiro_simplificado(engine)
             _garantir_schema_recursos_compartilhados(engine)
+            _garantir_schema_combos_periodo(engine)
             break
         except Exception as exc:
             codigo = getattr(getattr(exc, "orig", None), "pgcode", None)
@@ -6709,14 +6824,14 @@ def _mapa_recursos_produtos(db: Session, empresa_id: int) -> dict[int, dict[int,
     return mapa
 
 
-def _produtos_principais_e_raizes(db: Session, empresa_id: int) -> tuple[dict[int, ProdutoServico], dict[int, dict[int, int]]]:
+def _produtos_principais_e_raizes(db: Session, empresa_id: int, produtos_carregados=None) -> tuple[dict[int, ProdutoServico], dict[int, dict[int, int]]]:
     """Para cada produto, informa {principal: quantidade necessária por unidade}.
 
     Produtos avulsos consomem a própria unidade. Combos consomem APENAS os
     principais explicitamente selecionados + seus recursos/opcionais próprios.
     Nunca herdam recursos de um produto principal.
     """
-    produtos = {int(p.id): p for p in db.query(ProdutoServico).filter_by(empresa_id=empresa_id).all()}
+    produtos = {int(p.id): p for p in (produtos_carregados if produtos_carregados is not None else db.query(ProdutoServico).filter_by(empresa_id=empresa_id).all())}
     componentes: dict[int, dict[int, int]] = {}
     for pid, produto in produtos.items():
         if not produto.eh_combo and getattr(produto, 'tipo_cadastro', 'principal') != 'opcional':
@@ -7133,6 +7248,146 @@ def _analise_estoque_vazia() -> dict:
     }
 
 
+def _consumos_recursos_periodo_lote(db: Session, empresas_ids, datas, contexto=None):
+    """Snapshot somente leitura, restrito às empresas e datas relevantes.
+    Nenhum SELECT por contrato ou por dia; não persiste cache entre requisições.
+    """
+    empresas_ids, datas = set(empresas_ids), sorted(set(datas))
+    totais, por_contrato, bloqueios = {}, {}, {}
+    if not empresas_ids or not datas:
+        return totais, por_contrato, bloqueios
+    mapa = {}
+    produtos_por_dia, parciais_por_dia, totais_bloqueados = {}, {}, {}
+    usa_recursos = contexto is None or contexto.get("usa_recursos", True)
+    combos = set()
+    if usa_recursos:
+        for r in db.query(ProdutoServicoRecurso).join(
+            ItemProdutoServicoEstoque, ItemProdutoServicoEstoque.id == ProdutoServicoRecurso.item_estoque_id,
+        ).filter(ProdutoServicoRecurso.empresa_id.in_(empresas_ids),
+                 ItemProdutoServicoEstoque.tipo != "principal").all():
+            mapa.setdefault(r.empresa_id, {}).setdefault(r.produto_id, {})[r.item_estoque_id] = max(1, int(r.quantidade_por_unidade or 1))
+        combos = {pid for (pid,) in db.query(ProdutoServico.id).filter(
+            ProdutoServico.empresa_id.in_(empresas_ids),
+            or_(ProdutoServico.eh_combo == True, ProdutoServico.tipo_cadastro == 'opcional')).all()}
+    reservas = db.query(Solicitacao).options(
+        selectinload(Solicitacao.itens), selectinload(Solicitacao.opcionais_contrato)
+    ).filter(Solicitacao.empresa_id.in_(empresas_ids),
+        Solicitacao.data_evento <= datas[-1],
+        or_(Solicitacao.data_evento.in_(datas), Solicitacao.retirada_data > datas[0]),
+        Solicitacao.status.in_(STATUS_ESTOQUE_RESERVANTES), _filtro_reserva_fisica()).all()
+    ids = [r.id for r in reservas]
+    ajustes = {}
+    if ids and usa_recursos:
+        for r in db.query(SolicitacaoRecurso).filter(
+            SolicitacaoRecurso.empresa_id.in_(empresas_ids),
+            SolicitacaoRecurso.solicitacao_id.in_(ids)).all():
+            ajustes.setdefault(r.solicitacao_id, {})[r.item_estoque_id] = max(0, int(r.quantidade or 0))
+    for r in reservas:
+        mp = mapa.get(r.empresa_id, {})
+        efetivo = _requisitos_solicitacao_padrao(r, mp) if usa_recursos else {}
+        quantidades = _quantidades_produtos_reservas([r]) if contexto is not None else {}
+        minimo = {}
+        linhas = [i for i in (r.itens or []) if i.produto_id]
+        if not linhas and r.produto_id:
+            linhas = [r]
+        for linha in linhas:
+            if linha.produto_id in combos:
+                for rid, qtd in mp.get(linha.produto_id, {}).items():
+                    minimo[rid] = minimo.get(rid, 0) + max(1, int(getattr(linha, "quantidade", 1) or 1)) * qtd
+        for rid in efetivo:
+            if rid in ajustes.get(r.id, {}):
+                efetivo[rid] = max(ajustes[r.id][rid], minimo.get(rid, 0))
+        fim = r.retirada_data if r.retirada_data and r.retirada_data > r.data_evento else r.data_evento + timedelta(days=1)
+        for dia in datas:
+            if not r.data_evento <= dia < fim:
+                continue
+            if contexto is not None:
+                produtos = produtos_por_dia.setdefault((r.empresa_id, dia), {})
+                for pid, qtd in quantidades.items():
+                    produtos[pid] = produtos.get(pid, 0) + qtd
+            por_contrato[(r.id, dia)] = efetivo
+            total = totais.setdefault((r.empresa_id, dia), {})
+            for rid, qtd in efetivo.items():
+                if qtd > 0:
+                    total[rid] = total.get(rid, 0) + qtd
+    for b in db.query(BloqueioProduto).filter(
+        BloqueioProduto.empresa_id.in_(empresas_ids), BloqueioProduto.ativo.is_(True),
+        (or_(BloqueioProduto.quantidade > 0, BloqueioProduto.quantidade.is_(None))
+         if contexto is not None else BloqueioProduto.quantidade > 0), BloqueioProduto.data_inicio <= datas[-1],
+        BloqueioProduto.data_fim >= datas[0]).all():
+        for dia in datas:
+            if b.data_inicio <= dia <= b.data_fim:
+                if contexto is not None:
+                    chave = (b.empresa_id, dia)
+                    if b.quantidade is None:
+                        totais_bloqueados.setdefault(chave, set()).add(b.produto_id)
+                    else:
+                        parciais = parciais_por_dia.setdefault(chave, {})
+                        parciais[b.produto_id] = parciais.get(b.produto_id, 0) + int(b.quantidade)
+                if b.quantidade is None or b.produto_id not in combos:
+                    continue
+                total = bloqueios.setdefault((b.empresa_id, dia), {})
+                for rid, qtd in mapa.get(b.empresa_id, {}).get(b.produto_id, {}).items():
+                    total[rid] = total.get(rid, 0) + int(b.quantidade) * qtd
+    if contexto is not None:
+        contexto.update(mapa=mapa, produtos=produtos_por_dia,
+                        parciais=parciais_por_dia, bloqueados=totais_bloqueados)
+    return totais, por_contrato, bloqueios
+
+
+def _calcular_saldos_parceria_lote(empresa_id, alvos, vinculos, origens, empresas, parceiros,
+                                  totais, por_contrato, bloqueios):
+    """Mesmo saldo da validação individual, excluindo o próprio contrato em memória."""
+    resultado = {}
+    recebidos = [v for v in vinculos if v.empresa_id == empresa_id]
+    for sid, dia in alvos:
+        proprio = por_contrato.get((sid, dia), {})
+        def uso(eid, rid, com_bloqueios):
+            qtd = totais.get((eid, dia), {}).get(rid, 0)
+            if eid == empresa_id:
+                qtd -= proprio.get(rid, 0)
+            if com_bloqueios:
+                qtd += bloqueios.get((eid, dia), {}).get(rid, 0)
+            return max(0, qtd)
+        emprestados = {}
+        for v in vinculos:
+            oid = v.recurso_origem_id
+            emprestados[oid] = emprestados.get(oid, 0) + uso(v.empresa_id, v.id, False)
+        saldos = {}
+        for oid, origem in origens.items():
+            if origem.empresa_id == empresa_id:
+                saldos[oid] = uso(empresa_id, oid, True) + emprestados.get(oid, 0)
+        destino = empresas.get(empresa_id)
+        for v in recebidos:
+            origem = origens.get(v.recurso_origem_id)
+            dona = empresas.get(origem.empresa_id) if origem else None
+            autorizado = bool(origem and origem.ativo and origem.tipo != "principal" and dona and dona.ativa
+                and dona.modulo_recursos_ativo and destino and destino.ativa and destino.modulo_recursos_ativo
+                and dona.id in parceiros and v.ativo)
+            fisico = int(origem.quantidade_estoque or 0) if origem else 0
+            uso_fisico = (uso(origem.empresa_id, origem.id, True) + emprestados.get(origem.id, 0)) if origem else 0
+            limite = int(v.quantidade_estoque or 0)
+            local = uso(empresa_id, v.id, True)
+            livre = _saldo_recurso_compartilhado(limite, local, fisico, uso_fisico, autorizado)
+            saldos[v.id] = max(local, limite - livre)
+        resultado[sid] = saldos
+    return resultado
+
+
+def _saldos_parceria_lote(db: Session, empresa_id, alvos, vinculos):
+    if not alvos or not vinculos:
+        return {}
+    origens = {r.id: r for r in db.query(ItemProdutoServicoEstoque).filter(
+        ItemProdutoServicoEstoque.id.in_({v.recurso_origem_id for v in vinculos})).all()}
+    ids = {empresa_id} | {v.empresa_id for v in vinculos} | {r.empresa_id for r in origens.values()}
+    recebidos = any(v.empresa_id == empresa_id for v in vinculos)
+    empresas = {e.id: e for e in db.query(Empresa).filter(Empresa.id.in_(ids)).all()} if recebidos else {}
+    parceiros = _ids_parceiras_operacionais(db, empresa_id) if recebidos else set()
+    totais, por_contrato, bloqueios = _consumos_recursos_periodo_lote(db, ids, {dia for _, dia in alvos})
+    return _calcular_saldos_parceria_lote(empresa_id, alvos, vinculos, origens, empresas,
+                                        parceiros, totais, por_contrato, bloqueios)
+
+
 def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
     """Calcula estoque de vários contratos em lote, evitando consultas N+1.
 
@@ -7393,13 +7648,12 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
                     if qtd > 0:
                         total_rec[recurso_id] = total_rec.get(recurso_id, 0) + qtd
 
-        compartilhados_ids = set()
-        if usa_recursos_empresa:
-            for vinculo in _vinculos_recursos_compartilhados(db, empresa_id):
-                if vinculo.empresa_id == empresa_id:
-                    compartilhados_ids.add(vinculo.id)
-                else:
-                    compartilhados_ids.add(vinculo.recurso_origem_id)
+        vinculos_partilhados = _vinculos_recursos_compartilhados(db, empresa_id) if usa_recursos_empresa else []
+        compartilhados_ids = {v.id if v.empresa_id == empresa_id else v.recurso_origem_id for v in vinculos_partilhados}
+        saldos_por_contrato = _saldos_parceria_lote(db, empresa_id, [
+            (int(item.id), item.data_evento) for item in alvos_empresa
+            if item.data_evento and compartilhados_ids.intersection(padrao_por_solicitacao.get(int(item.id), {}))
+        ], vinculos_partilhados)
 
         # Monta a mesma estrutura de resposta usada nas telas existentes.
         for item in alvos_empresa:
@@ -7454,8 +7708,7 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
             ajustados = set(ajustes_por_solicitacao.get(sid, {}).keys())
             total_rec_data = recursos_por_data.get(item.data_evento, {})
             linhas_recursos = []
-            saldos_partilhados = (_comprometimento_recursos_data(db, empresa_id, item.data_evento,
-                excluir_solicitacao_id=sid) if compartilhados_ids.intersection(padrao) else {})
+            saldos_partilhados = saldos_por_contrato.get(sid, {})
             if padrao:
                 for recurso in recursos_ordenados:
                     recurso_id = int(recurso.id)
@@ -8579,6 +8832,11 @@ def _pedido_vitrine_solicitacao(db: Session, item: Solicitacao) -> dict:
         duracao_maxima = duracao_snapshot
     return {
         "data_evento": item.data_evento,
+        "oferta_periodo": ({"retirada_data": item.retirada_data.isoformat(),
+                            "dias": (item.retirada_data-item.data_evento).days,
+                            "nome": "Reserva por período"}
+                           if getattr(item, "retirada_obrigatoria", False) and getattr(item, "retirada_data", None) and item.data_evento
+                           and item.retirada_data > item.data_evento else None),
         "tipo_evento": tipo_evento,
         "tipo_evento_nome": TIPOS_EVENTO_VITRINE.get(tipo_evento, tipo_evento.title()),
         "itens": itens,
@@ -8739,7 +8997,7 @@ def _criar_pre_reserva_vitrine(
         cortesia_retirada=cortesia_retirada,
         retirada_obrigatoria=True if pedido.get("oferta_periodo") else retirada_mesmo_dia,
         retirada_data=(date.fromisoformat(pedido["oferta_periodo"]["retirada_data"]) if pedido.get("oferta_periodo") else (pedido["data_evento"] if retirada_mesmo_dia else None)),
-        retirada_hora=(fim_pedido if retirada_mesmo_dia else None),
+        retirada_hora=(fim_pedido if retirada_mesmo_dia and not pedido.get("oferta_periodo") else None),
     )
     db.add(item)
     db.flush()
@@ -9937,16 +10195,77 @@ def _erro_bloqueio_produto(db: Session, empresa_id: int, produto: ProdutoServico
     return None
 
 
+def _estoque_vitrine_lote(db, empresa, datas, produtos, produtos_fisicos, raizes, ignorar_bloqueio):
+    """Uma leitura de reservas, recursos e bloqueios para todo o período da vitrine."""
+    eid = empresa.id
+    usa_recursos = _empresa_modulo_ativo(empresa, "recursos")
+    vinculos = _vinculos_recursos_compartilhados(db, eid) if usa_recursos else []
+    origens = {r.id: r for r in db.query(ItemProdutoServicoEstoque).filter(
+        ItemProdutoServicoEstoque.id.in_({v.recurso_origem_id for v in vinculos})).all()} if vinculos else {}
+    ids = {eid} | {v.empresa_id for v in vinculos} | {r.empresa_id for r in origens.values()}
+    recebidos = any(v.empresa_id == eid for v in vinculos)
+    empresas = {e.id: e for e in db.query(Empresa).filter(Empresa.id.in_(ids)).all()} if recebidos else {}
+    parceiros = _ids_parceiras_operacionais(db, eid) if recebidos else set()
+    contexto = {"usa_recursos": usa_recursos}
+    totais, por_contrato, bloqueios = _consumos_recursos_periodo_lote(db, ids, datas, contexto)
+    compartilhados = _calcular_saldos_parceria_lote(
+        eid, [(dia, dia) for dia in datas], vinculos, origens, empresas,
+        parceiros, totais, por_contrato, bloqueios
+    ) if vinculos else {}
+    mapa_recursos = contexto["mapa"].get(eid, {})
+    itens_estoque = {r.id: r for r in _itens_estoque_empresa(db, eid, somente_ativos=False)} if usa_recursos else {}
+    bloqueios_globais = set()
+    if not ignorar_bloqueio:
+        if len(datas) == 1:
+            if _bloqueio_data_empresa(db, eid, datas[0]):
+                bloqueios_globais.add(datas[0])
+        else:
+            for b in db.query(BloqueioData).filter(
+                BloqueioData.empresa_id == eid, BloqueioData.ativo == True,
+                BloqueioData.data_inicio <= datas[-1], BloqueioData.data_fim >= datas[0]).all():
+                bloqueios_globais.update(dia for dia in datas if b.data_inicio <= dia <= b.data_fim)
+    saldos_recursos, disponibilidade, dias_limite = {}, {}, {}
+    for dia in datas:
+        chave = (eid, dia)
+        comprometido = dict(totais.get(chave, {}))
+        for rid, qtd in bloqueios.get(chave, {}).items():
+            comprometido[rid] = comprometido.get(rid, 0) + qtd
+        comprometido.update(compartilhados.get(dia, {}))
+        for rid, item in itens_estoque.items():
+            saldo = max(0, int(item.quantidade_estoque or 0) - comprometido.get(rid, 0)) if item.ativo else 0
+            saldos_recursos[rid] = min(saldos_recursos.get(rid, saldo), saldo)
+        for produto in produtos:
+            pid = int(produto.id)
+            _, _, fisico = _estoque_compartilhado_produto(
+                produto, contexto["produtos"].get(chave, {}), produtos_fisicos,
+                raizes, contexto["parciais"].get(chave, {})
+            )
+            if usa_recursos:
+                saldo, _ = _limite_recursos_produto(produto, mapa_recursos.get(pid, {}),
+                                                   itens_estoque, comprometido, fisico)
+            else:
+                saldo = 0 if getattr(produto, "tipo_cadastro", "principal") == "opcional" else fisico
+            if dia in bloqueios_globais or pid in contexto["bloqueados"].get(chave, set()):
+                saldo = 0
+            saldo = max(0, int(saldo))
+            if pid not in disponibilidade or saldo < disponibilidade[pid]:
+                disponibilidade[pid] = saldo
+                dias_limite[pid] = dia
+    return disponibilidade, mapa_recursos, saldos_recursos, dias_limite
+
+
 def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
-                          tipo_evento: str = "residencial", apenas_disponibilidade: bool = False, ignorar_bloqueio: bool = False) -> list[dict]:
+                          tipo_evento: str = "residencial", apenas_disponibilidade: bool = False, ignorar_bloqueio: bool = False, fim_exclusivo: date | None = None, carregar_fotos: bool = True) -> list[dict]:
     """Vitrine completa ou verificação leve de estoque da reserva.
 
     A conferência final precisa de disponibilidade, não de fotos, preços e
     opcionais já escolhidos. Essas consultas continuam no catálogo público.
     """
     tipo_evento = _normalizar_tipo_evento_vitrine(tipo_evento)
-    bloqueio_data = None if ignorar_bloqueio else _bloqueio_data_empresa(db, empresa.id, data_consulta)
-    bloqueios_produto = _bloqueios_produtos_na_data(db, empresa.id, data_consulta)
+    dias = (fim_exclusivo - data_consulta).days if fim_exclusivo else 1
+    if not 1 <= dias <= 45:
+        raise ValueError("Período inválido")
+    datas = [data_consulta + timedelta(days=n) for n in range(dias)]
     if not apenas_disponibilidade:
         _garantir_categorias_vitrine_existentes(db, empresa)
         _garantir_tipos_evento_padrao(db, empresa)
@@ -9959,18 +10278,16 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
     categorias_inativas = {c.nome.casefold() for c in categorias_todas if not c.ativa}
 
     consulta_produtos = db.query(ProdutoServico)
-    if not apenas_disponibilidade:
+    if not apenas_disponibilidade and carregar_fotos:
         consulta_produtos = consulta_produtos.options(selectinload(ProdutoServico.fotos))
-    produtos = (
+    produtos_todos = (
         consulta_produtos
         .filter(
             ProdutoServico.empresa_id == empresa.id,
-            ProdutoServico.ativo == True,
-            ProdutoServico.vitrine_ativo == True,
         )
         .all()
     )
-    produtos = [p for p in produtos if str(p.vitrine_categoria or '').strip().casefold() not in categorias_inativas]
+    produtos = [p for p in produtos_todos if p.ativo and p.vitrine_ativo and str(p.vitrine_categoria or '').strip().casefold() not in categorias_inativas]
     produtos.sort(key=lambda p: (
         ordem_categoria.get(str(p.vitrine_categoria or '').strip().casefold(), (999999, str(p.vitrine_categoria or 'Outros')))[0],
         int(p.vitrine_ordem or 0),
@@ -10011,44 +10328,21 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
         ).all():
             excluidos_por_produto.setdefault(int(pid), set()).add(int(oid))
 
-    reservas_do_dia = _reservas_ativas_na_data(db, empresa.id, data_consulta)
-    alugado_por_produto = _quantidades_produtos_reservas(reservas_do_dia)
-
-    produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id)
-    bloqueados_parciais = _bloqueios_parciais_data(db, empresa.id, data_consulta)
-    usa_recursos = _empresa_modulo_ativo(empresa, 'recursos')
-    mapa_recursos = _mapa_recursos_produtos(db, empresa.id) if usa_recursos else {}
-    comprometido_recursos = _comprometimento_recursos_data(
-        db, empresa.id, data_consulta, reservas=reservas_do_dia, mapa_produtos=mapa_recursos
-    ) if usa_recursos else {}
-    itens_estoque = {item.id: item for item in _itens_estoque_empresa(db, empresa.id, somente_ativos=False)} if usa_recursos else {}
-
-    saldos_recursos = {
-        int(rid): (max(0, int(item.quantidade_estoque or 0) - int(comprometido_recursos.get(rid, 0))) if item.ativo else 0)
-        for rid, item in itens_estoque.items()
-    } if usa_recursos else {}
+    produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id, produtos_todos)
+    disponibilidade, mapa_recursos, saldos_recursos, dias_limite = _estoque_vitrine_lote(
+        db, empresa, datas, produtos, produtos_fisicos, raizes_produtos, ignorar_bloqueio
+    )
     saida = []
     for produto in produtos:
-        total, alugados, disponivel_fisico = _estoque_compartilhado_produto(
-            produto, alugado_por_produto, produtos_fisicos, raizes_produtos, bloqueados_parciais
-        )
-        if usa_recursos:
-            disponiveis, _detalhes = _limite_recursos_produto(
-                produto, mapa_recursos.get(produto.id, {}), itens_estoque, comprometido_recursos, disponivel_fisico,
-                
-            )
-        else:
-            disponiveis = 0 if getattr(produto, 'tipo_cadastro', 'principal') == 'opcional' else disponivel_fisico
-        if bloqueio_data or int(produto.id) in bloqueios_produto:
-            disponiveis = 0
+        disponiveis = disponibilidade[int(produto.id)]
 
         if apenas_disponibilidade:
-            saida.append({'produto': produto, 'disponiveis': max(0, int(disponiveis))})
+            saida.append({'produto': produto, 'disponiveis': max(0, int(disponiveis)), 'dia_limite': dias_limite[int(produto.id)]})
             continue
 
         categoria = str(produto.vitrine_categoria or '').strip()
         fotos_publicas = [
-            str(f.arquivo_url or '') for f in (produto.fotos or [])
+            str(f.arquivo_url or '') for f in ((produto.fotos or []) if carregar_fotos else [])
             if str(f.arquivo_url or '').strip() and _imagem_disponivel(str(f.arquivo_url or ''))
         ]
 
@@ -10079,7 +10373,7 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
         saida.append({
             'produto': produto,
             'disponiveis': max(0, int(disponiveis)),
-            'foto': _foto_capa_produto(produto),
+            'foto': _foto_capa_produto(produto) if carregar_fotos else '',
             'fotos': fotos_publicas,
             'resumo': (produto.vitrine_resumo or produto.descricao or '').strip(),
             'descricao': (produto.descricao or '').strip(),
@@ -10109,32 +10403,80 @@ def _pedido_vitrine_sessao(request: Request, db: Session, empresa: Empresa) -> d
         return None
     tipo_evento = _normalizar_tipo_evento_vitrine(str(bruto.get("tipo_evento") or "residencial"))
     itens_brutos = bruto.get("itens") or []
+    oferta = bruto.get("oferta_periodo")
+    if isinstance(oferta, dict) and oferta.get("automatico"):
+        if not _oferta_combo_valida(empresa, data_obj, oferta, itens_brutos, tipo_evento):
+            raise HTTPException(409, "O combo foi atualizado. Volte à vitrine para montar novamente o pedido.")
+    elif not oferta and _oferta_combo_data(empresa, data_obj):
+        raise HTTPException(409, "Esta data agora pertence a um combo. Volte à vitrine para montar o pedido.")
     itens = []
     total = 0.0
     possui_sob_consulta = False
     duracao_maxima = 0
+    ids = set()
+    ids_com_opcionais = set()
+    for reg in itens_brutos:
+        try:
+            pid = int(reg.get("produto_id"))
+            ids.add(pid)
+            if reg.get("opcionais"):
+                ids_com_opcionais.add(pid)
+        except (TypeError, ValueError, AttributeError):
+            continue
+    if not ids:
+        return None
+    produtos = {p.id: p for p in db.query(ProdutoServico).options(
+        selectinload(ProdutoServico.fotos)
+    ).filter(ProdutoServico.empresa_id == empresa.id, ProdutoServico.id.in_(ids),
+             ProdutoServico.ativo == True, ProdutoServico.vitrine_ativo == True).all()}
+    if isinstance(oferta, dict) and oferta.get("automatico") and set(produtos) != ids:
+        raise HTTPException(409, "Um equipamento do combo não está mais disponível. Revise o carrinho na vitrine.")
+    tipo_cfg = _tipo_evento_empresa_por_chave(db, empresa.id, tipo_evento)
+    duracao_base = _duracao_base_empresa_tipo(db, empresa, tipo_evento)
+    precos = {}
+    ids_preco = {p.id for p in produtos.values() if p.preco_por_tipo_evento}
+    if tipo_cfg and ids_preco:
+        precos = {c.produto_id: c for c in db.query(ProdutoPrecoEvento).filter(
+            ProdutoPrecoEvento.empresa_id == empresa.id,
+            ProdutoPrecoEvento.produto_id.in_(ids_preco),
+            ProdutoPrecoEvento.tipo_evento_id == tipo_cfg.id).all()}
+    catalogo = {}
+    excluidos = {}
+    ids_opc = {pid for pid in ids_com_opcionais if pid in produtos and produtos[pid].utiliza_opcionais}
+    if ids_opc and _empresa_modulo_ativo(empresa, "opcionais"):
+        catalogo = {o.id: o for o in _opcionais_catalogo_empresa(db, empresa.id, somente_ativos=True)}
+        for pid, oid in db.query(ProdutoOpcionalExclusao.produto_id, ProdutoOpcionalExclusao.opcional_id).filter(
+            ProdutoOpcionalExclusao.empresa_id == empresa.id,
+            ProdutoOpcionalExclusao.produto_id.in_(ids_opc)).all():
+            excluidos.setdefault(pid, set()).add(oid)
     for reg in itens_brutos:
         try:
             produto_id = int(reg.get("produto_id"))
             quantidade = max(1, int(reg.get("quantidade") or 1))
         except Exception:
             continue
-        produto = db.get(ProdutoServico, produto_id)
+        produto = produtos.get(produto_id)
         if not produto or produto.empresa_id != empresa.id or not produto.ativo or not produto.vitrine_ativo:
             continue
-        preco = _preco_vitrine_produto(db, empresa, produto, tipo_evento)
-        duracao_item = _duracao_vitrine_produto(db, empresa, produto, tipo_evento)
+        cfg = precos.get(produto_id)
+        modo = str(getattr(cfg, "modo", "normal") or "normal").lower()
+        duracao_item = duracao_base
+        if cfg and str(getattr(cfg, "horas_modo", "padrao") or "padrao").lower() == "adicionar":
+            duracao_item += max(0, int(getattr(cfg, "horas_adicionais", 0) or 0)) * 60
         duracao_maxima = max(duracao_maxima, duracao_item)
-        sob_consulta = bool(preco.get("sob_consulta"))
-        valor_unitario = 0.0 if sob_consulta else max(float(preco.get("valor") or 0), 0.0)
+        sob_consulta = modo == "consulta"
+        valor_unitario = 0.0 if sob_consulta else max(float((cfg.valor if modo == "especifico" else produto.valor_base) or 0), 0.0)
         oferta = bruto.get("oferta_periodo")
-        if isinstance(oferta, dict) and int(oferta.get("produto_id") or 0) == produto_id:
+        if isinstance(oferta, dict) and oferta.get("automatico"):
+            valor_unitario = float(oferta["precos"][str(produto_id)])
+            sob_consulta = False
+        elif isinstance(oferta, dict) and int(oferta.get("produto_id") or 0) == produto_id:
             valor_unitario = float(oferta["valor"])
             sob_consulta = False
         valor_base_total = round(valor_unitario * quantidade, 2)
         opcionais_escolhidos = []
         total_opcionais = 0.0
-        mapa_opcionais = ({o.id: o for o in _opcionais_produto(db, empresa.id, produto.id, somente_ativos=True)} if _empresa_modulo_ativo(empresa, "opcionais") else {})
+        mapa_opcionais = {oid: o for oid, o in catalogo.items() if oid not in excluidos.get(produto_id, set())} if produto_id in ids_opc else {}
         for oreg in reg.get("opcionais") or []:
             try:
                 oid = int(oreg.get("opcional_id"))
@@ -10486,12 +10828,14 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
         pendencias_operacao = (
             db.query(Agenda)
             .join(Solicitacao)
-            .options(joinedload(Agenda.solicitacao))
+            .options(joinedload(Agenda.solicitacao).joinedload(Solicitacao.cliente))
             .filter(
                 Agenda.empresa_id == empresa.id,
                 Agenda.data < hoje,
                 Agenda.status_operacional != "concluido",
-                ~Solicitacao.status.in_(status_agenda_inativos),
+                Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+                _filtro_agenda_empresa_executora(),
+                Agenda.tipo_evento.in_(("entrega", "retirada")),
             )
             .order_by(Agenda.data.asc(), Agenda.hora_inicio.asc())
             .limit(12)
@@ -11608,16 +11952,10 @@ def _resumo_periodo_compartilhado(db, empresa, preco, cep, numero, cupom, estado
 def _saldo_vitrine_periodo(db, empresa, produto_id, inicio, fim, tipo):
     if inicio < date.today() or not 1 <= (fim - inicio).days <= 45:
         raise ValueError("Escolha um período válido de até 45 dias, com retirada após a entrega.")
-    minimo, dia_limite = None, inicio
-    for delta in range((fim - inicio).days):
-        dia = inicio + timedelta(days=delta)
-        itens = _itens_vitrine_publica(db, empresa, dia, tipo, apenas_disponibilidade=True, ignorar_bloqueio=True)
-        saldo = next((int(reg["disponiveis"]) for reg in itens if reg["produto"].id == produto_id), 0)
-        if minimo is None or saldo < minimo:
-            minimo, dia_limite = saldo, dia
-        if minimo == 0:
-            break
-    return minimo, dia_limite
+    itens = _itens_vitrine_publica(db, empresa, inicio, tipo, apenas_disponibilidade=True,
+                                  ignorar_bloqueio=True, fim_exclusivo=fim)
+    reg = next((r for r in itens if r["produto"].id == produto_id), None)
+    return (int(reg["disponiveis"]), reg["dia_limite"]) if reg else (0, inicio)
 
 
 @app.get("/painel/vitrine/periodo/disponibilidade")
@@ -12371,6 +12709,8 @@ def _contexto_form_produto(request: Request, db: Session, empresa: Empresa, prod
             empresa_id=empresa.id, produto_id=produto.id
         ).count() if produto else 0,
         "salvo": request.query_params.get("salvo", ""),
+        "combos_periodo": _combos_periodo_empresa(empresa),
+        "combo_erro": request.query_params.get("combo_erro", ""),
     }
 
 
@@ -12571,6 +12911,52 @@ def produto_editar(produto_id: int, request: Request, db: Session = Depends(get_
     if not produto or produto.empresa_id != empresa.id:
         raise HTTPException(404)
     return templates.TemplateResponse("admin/produto_form.html", _contexto_form_produto(request, db, empresa, produto))
+
+
+@app.post("/painel/produto/{produto_id}/combos-periodo")
+def salvar_combos_periodo_produto(produto_id: int,
+        natal_ativo: str = Form(""), natal_inicio: str = Form(""), natal_retirada: str = Form(""), natal_valor: str = Form(""), natal_valor_empresa: str = Form(""),
+        ano_novo_ativo: str = Form(""), ano_novo_inicio: str = Form(""), ano_novo_retirada: str = Form(""), ano_novo_valor: str = Form(""), ano_novo_valor_empresa: str = Form(""),
+        db: Session = Depends(get_db), empresa: Empresa = Depends(empresa_logada)):
+    produto = db.get(ProdutoServico, produto_id)
+    if not produto or produto.empresa_id != empresa.id:
+        raise HTTPException(404)
+    eid = empresa.id
+    empresa = db.query(Empresa).filter_by(id=eid).with_for_update().populate_existing().one()
+    cfg = _combos_periodo_empresa(empresa)
+    try:
+        for chave, ativo, inicio, retirada, valor, valor_empresa in [
+            ("natal", natal_ativo, natal_inicio, natal_retirada, natal_valor, natal_valor_empresa),
+            ("ano_novo", ano_novo_ativo, ano_novo_inicio, ano_novo_retirada, ano_novo_valor, ano_novo_valor_empresa),
+        ]:
+            c = cfg[chave]
+            precos = dict(c.get("precos") or {})
+            if ativo == "1":
+                valores = {}
+                for tipo, bruto in [("residencial", valor), ("empresa", valor_empresa)]:
+                    if not str(bruto).strip() or not re.fullmatch(r"[0-9., ]+", bruto):
+                        raise ValueError("Informe os dois valores para " + c["nome"])
+                    preco = round(texto_para_float(bruto), 2)
+                    if not math.isfinite(preco) or not 0 < preco <= 1000000:
+                        raise ValueError("Informe valores positivos para " + c["nome"])
+                    valores[tipo] = preco
+                ini, fim = date.fromisoformat(inicio), date.fromisoformat(retirada)
+                if not 1 <= (fim-ini).days <= 45:
+                    raise ValueError("A retirada deve ser posterior à entrega (até 45 dias).")
+                c.update(inicio=ini.isoformat(), retirada_data=fim.isoformat())
+                precos[str(produto_id)] = valores
+            else:
+                precos.pop(str(produto_id), None)
+            c["precos"] = precos
+        n, a = cfg["natal"], cfg["ano_novo"]
+        if n["precos"] and a["precos"] and n["inicio"] < a["retirada_data"] and a["inicio"] < n["retirada_data"]:
+            raise ValueError("Os períodos dos combos não podem se sobrepor.")
+    except (ValueError, TypeError) as exc:
+        return RedirectResponse(f"/painel/produto/{produto_id}?combo_erro={quote(str(exc), safe='')}#combos-periodo", status_code=303)
+    empresa.vitrine_combos_periodo_json = json.dumps(cfg, ensure_ascii=False)
+    db.commit()
+    empresa_cache_invalidar(eid)
+    return RedirectResponse(f"/painel/produto/{produto_id}?salvo=combos#combos-periodo", status_code=303)
 
 
 @app.get("/painel/combos")
@@ -13465,7 +13851,8 @@ def preparar_reservas(
                 joinedload(Agenda.solicitacao).selectinload(Solicitacao.itens),
                 joinedload(Agenda.solicitacao).selectinload(Solicitacao.opcionais_contrato),
             ).all()
-            _anexar_analise_estoque(db, [a.solicitacao for a in compartilhadas])
+            if compartilhadas:
+                _anexar_analise_estoque(db, [a.solicitacao for a in itens + compartilhadas])
             empresas_ids = {eid for a in compartilhadas for eid in (a.empresa_id, a.empresa_parceira_id)}
             nomes = {p.id: p.nome for p in db.query(Empresa).filter(Empresa.id.in_(empresas_ids)).all()} if empresas_ids else {}
             for a in compartilhadas:
@@ -13530,7 +13917,8 @@ def preparar_reservas(
         if sol and sol.id not in vistos_operacao:
             vistos_operacao.add(sol.id)
             solicitacoes_operacao.append(sol)
-    _anexar_analise_estoque(db, solicitacoes_operacao)
+    if not compartilhadas:
+        _anexar_analise_estoque(db, solicitacoes_operacao)
     for agenda_item in itens:
         agenda_item.google_calendar_status_view = _google_calendar_status_operacao(empresa, agenda_item)
 
@@ -18559,8 +18947,10 @@ def financeiro(
     # Evita um SELECT repetido com os mesmos joins de pagamentos/clientes.
     if status_sistema == "todos":
         pagamentos_sistema = pagamentos_sistema_mes
+    elif status_sistema == "vinculado":
+        pagamentos_sistema = [p for p in pagamentos_sistema_mes if p.conciliado_em is not None]
     else:
-        pagamentos_sistema = q_pagamentos_sistema.order_by(Pagamento.data_pagamento.desc(), Pagamento.id.desc()).all()
+        pagamentos_sistema = [p for p in pagamentos_sistema_mes if p.conciliado_em is None]
 
     pagamentos_pendentes_vinculo = db.query(Pagamento).options(
         joinedload(Pagamento.solicitacao).joinedload(Solicitacao.cliente)
@@ -18608,6 +18998,13 @@ def financeiro(
         Solicitacao.data_evento <= mes_cards_fim,
     ).all()
     contratos_cards = [c for c in contratos_mes if c.status in STATUS_CONTRATO_APROVADO]
+    # O predicado SQL é o mesmo de _reserva_fisica_local: não carregar cópias contrato a contrato.
+    transferencias_mes = [c.id for c in contratos_cards if c.transferencia_copia_id]
+    fisicos_mes = {c.id for c in contratos_cards if not c.transferencia_copia_id}
+    if transferencias_mes:
+        fisicos_mes.update(sid for (sid,) in db.query(Solicitacao.id).filter(
+            Solicitacao.empresa_id == empresa.id, Solicitacao.id.in_(transferencias_mes),
+            _filtro_reserva_fisica()).all())
     contratos_cards_proprios = [c for c in contratos_cards if not c.empresa_transferida_id]
     contratos_cards_transferidos = [c for c in contratos_cards if c.empresa_transferida_id]
     mapa_cards = mapa_equipamentos(db, contratos_cards)
@@ -18618,7 +19015,7 @@ def financeiro(
     valor_total_contratos_cards_proprios = sum(float(c.valor or 0) for c in contratos_cards_proprios)
     valor_total_contratos_cards_transferidos = sum(float(c.valor or 0) for c in contratos_cards_transferidos)
     total_contratos_receber_cards = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_cards if _reserva_fisica_local(c))
+        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_cards if c.id in fisicos_mes)
     total_repasse_cards = sum(float(c.valor_repasse or 0) for c in contratos_cards_transferidos)
 
     # Acumulado bancário atual: independente do mês escolhido nos cards.
@@ -18695,7 +19092,7 @@ def financeiro(
         )
         contratos_proprios_periodo = [c for c in contratos_periodo if not c.empresa_transferida_id]
         contratos_transferidos_periodo = [c for c in contratos_periodo if c.empresa_transferida_id]
-        mapa_periodo = mapa_equipamentos(db, contratos_periodo)
+        mapa_periodo = mapa_cards
         relatorio_semanal.append({
             "numero": indice,
             "inicio": periodo["inicio"],
@@ -18742,11 +19139,11 @@ def financeiro(
     valor_total_contratos_semana_proprios = sum(float(c.valor or 0) for c in contratos_semana_proprios)
     valor_total_contratos_semana_transferidos = sum(float(c.valor or 0) for c in contratos_semana_transferidos)
     valor_receber_contratos_semana = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana if _reserva_fisica_local(c))
+        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana if c.id in fisicos_mes)
     valor_receber_contratos_semana_proprios = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_proprios if _reserva_fisica_local(c))
+        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_proprios if c.id in fisicos_mes)
     valor_receber_contratos_semana_transferidos = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_transferidos if _reserva_fisica_local(c))
+        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_transferidos if c.id in fisicos_mes)
     valor_repasse_semana = sum(float(c.valor_repasse or 0) for c in contratos_semana_transferidos)
 
     q_repasses = db.query(Solicitacao).options(
@@ -21353,7 +21750,7 @@ def api_estoque_produto(
     reservas_data = _reservas_ativas_na_data(db, empresa.id, data_consulta, solicitacao_id or None)
     produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id)
     bloqueados_parciais = _bloqueios_parciais_data(db, empresa.id, data_consulta)
-    alugado_por_produto = _alugado_por_produto_data(db, empresa.id, data_consulta, solicitacao_id or None)
+    alugado_por_produto = _quantidades_produtos_reservas(reservas_data)
     total, alugados, disponivel_fisico = _estoque_compartilhado_produto(
         produto, alugado_por_produto, produtos_fisicos, raizes_produtos, bloqueados_parciais
     )
@@ -22797,7 +23194,6 @@ def vitrine_publica(
     if data_obj < date.today():
         return RedirectResponse(f"/e/{slug}?erro=data", status_code=303)
     tipo_evento = _normalizar_tipo_evento_vitrine(tipo_evento)
-    itens = _itens_vitrine_publica(db, empresa, data_obj, tipo_evento, ignorar_bloqueio=bool(isinstance(estado_partilha_direto, dict) and estado_partilha_direto.get("oferta_periodo")))
     oferta_periodo = None
     if isinstance(estado_partilha_direto, dict) and estado_partilha_direto.get("codigo_periodo"):
         oferta = estado_partilha_direto.get("oferta_periodo") or {}
@@ -22807,14 +23203,9 @@ def vitrine_publica(
             preco = float(oferta.get("valor"))
             if fim <= data_obj or (fim - data_obj).days > 45 or preco < 0:
                 raise ValueError("Intervalo inválido")
-            # Consulta a cada dia, sem subtrair o equipamento no dia da retirada.
-            for delta in range((fim - data_obj).days):
-                dia = data_obj + timedelta(days=delta)
-                disponiveis_dia = _itens_vitrine_publica(db, empresa, dia, tipo_evento, apenas_disponibilidade=True, ignorar_bloqueio=True)
-                dados = next((x for x in disponiveis_dia if int(x["produto"].id) == pid), None)
-                if not dados or int(dados.get("disponiveis") or 0) <= 0:
-                    raise ValueError("Estoque insuficiente no período")
-            itens = [x for x in itens if int(x["produto"].id) == pid]
+            itens = _itens_vitrine_publica(db, empresa, data_obj, tipo_evento,
+                                           ignorar_bloqueio=True, fim_exclusivo=fim)
+            itens = [x for x in itens if int(x["produto"].id) == pid and x["disponiveis"] > 0]
             if not itens:
                 raise ValueError("Equipamento indisponível")
             itens[0]["preco"] = preco
@@ -22823,6 +23214,17 @@ def vitrine_publica(
                               "codigo": estado_partilha_direto["codigo_periodo"]}
         except (ValueError, TypeError, AttributeError):
             raise HTTPException(409, "Esta oferta não possui estoque disponível em todo o período. Solicite outro link.")
+    else:
+        oferta_periodo = _oferta_combo_data(empresa, data_obj, tipo_evento)
+        if oferta_periodo:
+            data_obj = date.fromisoformat(oferta_periodo["inicio"])
+            if data_obj < date.today():
+                return RedirectResponse(f"/e/{slug}?erro=data", status_code=303)
+            itens = _itens_vitrine_publica(db, empresa, data_obj, tipo_evento, ignorar_bloqueio=True,
+                                           fim_exclusivo=date.fromisoformat(oferta_periodo["retirada_data"]))
+            itens = _aplicar_combo_catalogo(itens, oferta_periodo)
+        else:
+            itens = _itens_vitrine_publica(db, empresa, data_obj, tipo_evento)
     nomes_presentes = {str(reg.get("categoria") or "Outros").casefold() for reg in itens}
     categorias = [c.nome for c in _categorias_vitrine_empresa(db, empresa.id, somente_ativas=True) if c.nome.casefold() in nomes_presentes]
     if any(str(reg.get("categoria") or "").casefold() == "outros" for reg in itens) and "Outros" not in categorias:
@@ -23239,21 +23641,26 @@ def vitrine_publica_reservar(
             raise HTTPException(400, "Oferta inválida")
         if _normalizar_tipo_evento_vitrine(salvo.get("tipo_evento")) != tipo_evento:
             raise HTTPException(400, "Tipo da oferta inválido")
+    if not oferta_periodo:
+        oferta_periodo = _oferta_combo_data(empresa, data_obj, tipo_evento)
+        if oferta_periodo:
+            data_obj = date.fromisoformat(oferta_periodo["inicio"])
+    if data_obj < date.today():
+        return RedirectResponse(f"/e/{slug}?erro=data", status_code=303)
     if not oferta_periodo and _bloqueio_data_empresa(db, empresa.id, data_obj):
         return RedirectResponse(f"/e/{slug}/vitrine?data_evento={data_obj.isoformat()}&tipo_evento={tipo_evento}&erro=data_bloqueada", status_code=303)
-    itens_disponiveis = _itens_vitrine_publica(db, empresa, data_obj, tipo_evento, ignorar_bloqueio=bool(oferta_periodo))
+    fim_oferta = None
     if oferta_periodo:
-        pid_oferta = int(oferta_periodo["produto_id"])
+        pid_oferta = None if oferta_periodo.get("automatico") else int(oferta_periodo["produto_id"])
         fim_oferta = date.fromisoformat(oferta_periodo["retirada_data"])
         if fim_oferta <= data_obj or (fim_oferta-data_obj).days > 45:
             raise HTTPException(400, "Período inválido")
-        for delta in range((fim_oferta-data_obj).days):
-            dia = data_obj + timedelta(days=delta)
-            dados_dia = _itens_vitrine_publica(db, empresa, dia, tipo_evento, apenas_disponibilidade=True, ignorar_bloqueio=True)
-            registro_dia = next((x for x in dados_dia if int(x["produto"].id) == pid_oferta), None)
-            if not registro_dia or int(registro_dia.get("disponiveis") or 0) < 1:
-                raise HTTPException(409, "Sem estoque para todo o período")
-        itens_disponiveis = [x for x in itens_disponiveis if int(x["produto"].id) == pid_oferta]
+    itens_disponiveis = _itens_vitrine_publica(db, empresa, data_obj, tipo_evento,
+                                               ignorar_bloqueio=bool(oferta_periodo), fim_exclusivo=fim_oferta, carregar_fotos=False)
+    if oferta_periodo and oferta_periodo.get("automatico"):
+        itens_disponiveis = _aplicar_combo_catalogo(itens_disponiveis, oferta_periodo)
+    elif oferta_periodo:
+        itens_disponiveis = [x for x in itens_disponiveis if int(x["produto"].id) == pid_oferta and x["disponiveis"] > 0]
         if not itens_disponiveis:
             raise HTTPException(409, "Equipamento indisponível")
         itens_disponiveis[0]["preco"] = float(oferta_periodo["valor"])
@@ -23280,13 +23687,20 @@ def vitrine_publica_reservar(
         reg_vitrine = vitrine_por_produto.get(pid)
         produto = reg_vitrine.get("produto") if reg_vitrine else None
         if not produto or produto.empresa_id != empresa.id or not produto.ativo or not produto.vitrine_ativo:
+            if oferta_periodo and oferta_periodo.get("automatico"):
+                raise HTTPException(409, "Equipamento não participa deste combo.")
             continue
         limite = max(0, int(disponiveis.get(pid, 0)))
         if limite <= 0 or qtd > limite:
             return RedirectResponse(f"/e/{slug}/vitrine?data_evento={data_obj.isoformat()}&tipo_evento={tipo_evento}&erro=indisponivel", status_code=303)
         pedido.append({"produto_id": pid, "quantidade": qtd, "opcionais": opcionais_por_produto.get(pid, [])})
-    if oferta_periodo and (len(pedido) != 1 or pedido[0]["produto_id"] != int(oferta_periodo["produto_id"]) or pedido[0]["quantidade"] != 1):
+    if oferta_periodo and not oferta_periodo.get("automatico") and (len(pedido) != 1 or pedido[0]["produto_id"] != int(oferta_periodo["produto_id"]) or pedido[0]["quantidade"] != 1):
         raise HTTPException(400, "A oferta possui um equipamento fixo")
+    if oferta_periodo and oferta_periodo.get("automatico"):
+        if len({reg["produto_id"] for reg in pedido}) != len(pedido):
+            raise HTTPException(400, "Equipamentos duplicados no carrinho.")
+        oferta_periodo["precos"] = {str(reg["produto_id"]): oferta_periodo["precos"][str(reg["produto_id"])] for reg in pedido}
+        oferta_periodo.pop("precos_empresa", None)
     if not pedido:
         return RedirectResponse(f"/e/{slug}/vitrine?data_evento={data_obj.isoformat()}&tipo_evento={tipo_evento}&erro=selecione", status_code=303)
 
@@ -23315,14 +23729,6 @@ def vitrine_publica_reservar(
                     necessarios[rid] = necessarios.get(rid, 0) + int(opcional["quantidade"])
         if any(qtd > int(saldos.get(rid, 0)) for rid, qtd in necessarios.items()):
             return RedirectResponse(f"/e/{slug}/vitrine?data_evento={data_obj.isoformat()}&tipo_evento={tipo_evento}&erro=estoque_opcional", status_code=303)
-        if oferta_periodo:
-            for delta in range((fim_oferta-data_obj).days):
-                dia = data_obj + timedelta(days=delta)
-                ocupados = _comprometimento_recursos_data(db, empresa.id, dia)
-                estoque = {e.id: e for e in _itens_estoque_empresa(db, empresa.id, somente_ativos=False)}
-                if any(qtd > max(0, int(estoque[rid].quantidade_estoque or 0)-int(ocupados.get(rid,0)))
-                       for rid, qtd in necessarios.items() if rid in estoque):
-                    raise HTTPException(409, "Opcionais sem estoque em parte do período")
 
     if oferta_periodo:
         hora_inicio_vitrine = "12:00"
@@ -24363,6 +24769,8 @@ def salvar_pre_cadastro(
     if email_limpo and not _email_basico_valido(email_limpo):
         return render_erro("email_invalido")
     data_obj = pedido_vitrine["data_evento"] if pedido_vitrine else date.fromisoformat(data_evento)
+    if not pedido_vitrine and _oferta_combo_data(empresa, data_obj):
+        return RedirectResponse(f"/e/{slug}/vitrine?data_evento={data_obj.isoformat()}", status_code=303)
     # Serializa dois envios públicos da mesma empresa/data até gravar a reserva.
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(:empresa, :dia)"),
@@ -24445,26 +24853,19 @@ def salvar_pre_cadastro(
     if not hora_meia_em_meia_valida(hora_inicio) or not ("08:00" <= hora_inicio <= "22:00"):
         return render_erro("hora_invalida")
     if pedido_vitrine:
+        oferta_cadastro = pedido_vitrine.get("oferta_periodo")
+        fim_cadastro = date.fromisoformat(oferta_cadastro["retirada_data"]) if oferta_cadastro else None
         disponibilidade_atual = {
             int(reg["produto"].id): int(reg["disponiveis"])
             for reg in _itens_vitrine_publica(
                 db, empresa, data_obj, pedido_vitrine.get("tipo_evento", "residencial"),
                 apenas_disponibilidade=True,
-                ignorar_bloqueio=bool(pedido_vitrine.get("oferta_periodo")),
+                ignorar_bloqueio=bool(oferta_cadastro), fim_exclusivo=fim_cadastro,
             )
         }
         for reg in pedido_vitrine["itens"]:
             if int(reg["quantidade"]) > max(0, disponibilidade_atual.get(int(reg["produto_id"]), 0)):
                 return render_erro("vitrine_indisponivel")
-        oferta_cadastro = pedido_vitrine.get("oferta_periodo")
-        if oferta_cadastro:
-            fim_cadastro = date.fromisoformat(oferta_cadastro["retirada_data"])
-            for delta in range((fim_cadastro - data_obj).days):
-                dia = data_obj + timedelta(days=delta)
-                saldos = _itens_vitrine_publica(db, empresa, dia, pedido_vitrine.get("tipo_evento", "residencial"), apenas_disponibilidade=True, ignorar_bloqueio=True)
-                reg = next((r for r in saldos if int(r["produto"].id) == int(oferta_cadastro["produto_id"])), None)
-                if not reg or int(reg["disponiveis"] or 0) < 1:
-                    return render_erro("vitrine_indisponivel")
     inicio_obj = datetime.strptime(hora_inicio, "%H:%M").time()
     # Se o cliente entrou pelo link pessoal do atendente, a negociação já nasce
     # vinculada a esse responsável. O link genérico continua existindo como fallback.
@@ -24496,6 +24897,10 @@ def salvar_pre_cadastro(
         if cortesia_configurada and not retirada_mesmo_dia_vitrine:
             horas_extra_vitrine = 0
             cortesia_retirada_vitrine = True
+        if pedido_vitrine.get("oferta_periodo"):
+            retirada_mesmo_dia_vitrine = True
+            cortesia_retirada_vitrine = False
+            horas_extra_vitrine = 0
         valor_horas_extra_vitrine = _valor_horas_adicionais_empresa(empresa, horas_extra_vitrine)
         duracao_total_vitrine = duracao_base_vitrine + horas_extra_vitrine * 60
         minutos_inicio = inicio_obj.hour * 60 + inicio_obj.minute

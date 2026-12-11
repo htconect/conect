@@ -13,6 +13,7 @@
 {% if vitrine_pedido is defined and vitrine_pedido %}
 <div class="pedido-vitrine-resumo">
   <h2>Seu pedido · {{ vitrine_pedido.data_evento.strftime('%d/%m/%Y') }} · {{ vitrine_pedido.tipo_evento_nome or 'Residencial' }}</h2>
+  {% if vitrine_pedido.oferta_periodo %}<p class="box"><b>{{ vitrine_pedido.oferta_periodo.nome or 'Reserva por período' }}</b> · Entrega {{ vitrine_pedido.data_evento.strftime('%d/%m/%Y') }} · Retirada {{ vitrine_pedido.oferta_periodo.retirada_data[8:10] }}/{{ vitrine_pedido.oferta_periodo.retirada_data[5:7] }}/{{ vitrine_pedido.oferta_periodo.retirada_data[:4] }}. Valor fechado do período.</p>{% endif %}
   {% for reg in vitrine_pedido.itens %}<div class="pedido-vitrine-item">{% if reg.foto %}<img src="{{ reg.foto }}" alt="">{% endif %}<div><strong>{{ reg.quantidade }}x {{ reg.nome }}</strong><small class="texto-discreto">{% if reg.sob_consulta %}Sob consulta{% else %}R$ {{ reg.valor_base_total|moeda_br }}{% endif %}</small>{% if reg.opcionais %}{% for opc in reg.opcionais %}<small class="texto-discreto" style="display:block">+ {{ opc.quantidade }}x {{ opc.nome }} · R$ {{ opc.valor_total|moeda_br }}</small>{% endfor %}{% endif %}</div></div>{% endfor %}
   <div class="pedido-vitrine-total"><span>Itens + opcionais</span><span>{% if vitrine_pedido.possui_sob_consulta %}R$ {{ vitrine_pedido.subtotal|moeda_br }} + sob consulta{% else %}R$ {{ vitrine_pedido.subtotal|moeda_br }}{% endif %}</span></div>
   {% if vitrine_pedido.desconto %}<div class="pedido-vitrine-total" style="color:#067647"><span>Desconto{% if vitrine_pedido.cupom_codigo %} · {{ vitrine_pedido.cupom_codigo }}{% endif %}</span><span>− R$ {{ vitrine_pedido.desconto|moeda_br }}</span></div>{% endif %}
@@ -131,7 +132,10 @@
       <div><label>Hora de início *</label><select id="horaInicioPreContrato" name="hora_inicio" required>{% with horario_selecionado=form.hora_inicio if form is defined else "" %}{% include "publico/horarios_inicio.html" %}{% endwith %}</select></div>
     </div>
     <p class="texto-discreto">Use horários de 30 em 30 minutos, por exemplo 14:00 ou 14:30.</p>
-    {% if vitrine_pedido is defined and vitrine_pedido %}
+    {% if vitrine_pedido is defined and vitrine_pedido and vitrine_pedido.oferta_periodo %}
+      <div class="box"><b>Retirada em {{ vitrine_pedido.oferta_periodo.retirada_data[8:10] }}/{{ vitrine_pedido.oferta_periodo.retirada_data[5:7] }}/{{ vitrine_pedido.oferta_periodo.retirada_data[:4] }}</b><p class="texto-discreto">Data fixa do período reservado. Não há cobrança de horas adicionais.</p></div>
+      <input type="hidden" name="retirada_mesmo_dia" value="1"><input type="hidden" name="horas_adicionais_vitrine" value="0">
+    {% elif vitrine_pedido is defined and vitrine_pedido %}
       <div id="horarioVitrineBox" class="vitrine-horario-box">
         <h3><i class="bi bi-clock"></i> Contrato: {{ vitrine_pedido.duracao_rotulo or duracao_padrao_publica_rotulo }}</h3>
         <div class="vitrine-horario-linha"><span>Término do período contratado</span><strong id="horaFimCalculada">--:--</strong></div>

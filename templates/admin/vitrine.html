@@ -19,6 +19,7 @@
 
   <p style="margin:0 0 16px"><a href="/painel/bloqueios" class="botao btn-krj-ghost"><i class="bi bi-calendar-x"></i> Gerenciar bloqueios de datas e equipamentos</a></p>
 
+  <p class="box"><b>Combos automáticos de Natal e Ano Novo:</b> configure datas, participação e valor individual em <a href="/painel/produtos">Produtos e serviços → Editar → Combos por período</a>. O link personalizado abaixo continua disponível.</p>
   <section class="painel-card" style="margin:0 0 18px"><header><div><h2>Reserva por período · link personalizado</h2><p>Mesmo equipamento, valor fechado e retirada em outra data. Para incluir o frete, informe CEP e número. O cupom também é opcional.</p></div></header><div class="painel-corpo">
 {% if request.query_params.get('link_periodo') %}<div style="padding:12px;background:#e9fff4;border-radius:12px;margin-bottom:12px;overflow-wrap:anywhere"><b>Link criado:</b> <a href="{{ request.query_params.get('link_periodo') }}" target="_blank" rel="noopener">Abrir vitrine personalizada</a><input style="width:100%;margin-top:8px" readonly onclick="this.select()" value="{{ request.query_params.get('link_periodo') }}"></div>{% endif %}
 <form id="ofertaPeriodo" action="/painel/vitrine/periodo" method="post" target="_blank" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">

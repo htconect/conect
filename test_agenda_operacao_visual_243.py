@@ -84,9 +84,9 @@ class AgendaOperacaoVisualTest(unittest.TestCase):
         self.assertNotIn("· 2 equip.", html)
         self.assertIn("2x Portátil", html)
 
-    def test_historico_geral_preservado(self):
+    def test_historico_geral_sem_resumo_diario(self):
         html = self.render("solicitacoes", modo_agenda=False)
-        self.assertIn("Resumo diário", html)
+        self.assertNotIn("Resumo diário", html)
         self.assertIn("· 2 equip.", html)
         self.assertNotIn("equipamentos no período", html)
 

@@ -33,7 +33,6 @@
   </div>
 </form>
 
-{% if not modo_agenda and resumo_dias %}<div class="texto-discreto" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0" aria-label="Resumo diário">{% for dia,r in resumo_dias.items() %}<span><b>{{ dia.strftime('%d/%m') }}: {{ r.equipamentos }} equip.</b> · {{ r.contratos }} contrato(s)</span>{% endfor %}</div>{% endif %}
 <div class="lista-agenda agenda-compacta">
 {% for s in itens %}
   {% set item_nome = s.produto.nome if s.produto else "A definir" %}

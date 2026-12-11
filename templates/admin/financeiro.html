@@ -164,7 +164,7 @@
       <form method="post" action="/painel/financeiro/manual" class="manual-modal-form preserve-scroll">
         <input type="hidden" name="conta_id" value="{{ conta.id if conta else '' }}">
         <input type="hidden" name="tipo" value="real">
-        <label>Data<input type="date" name="data" value="{{ data_final }}" required></label>
+        <label>Data<input type="date" name="data" value="{{ hoje.isoformat() }}" required></label>
         <label class="campo-largo">Descrição<input name="descricao" placeholder="Descrição" required></label>
         <label>Valor<input name="valor" data-mascara="moeda" data-allow-negative="1" placeholder="Valor (+ ou -)" required></label>
         <label>Tipo
@@ -183,7 +183,7 @@
     <div class="manual-modal-painel" data-manual-painel="receber">
       <form method="post" action="/painel/financeiro/manual" class="manual-modal-form preserve-scroll">
         <input type="hidden" name="tipo" value="receber">
-        <label>Previsão<input type="date" name="data" value="{{ data_final }}" required></label>
+        <label>Previsão<input type="date" name="data" value="{{ hoje.isoformat() }}" required></label>
         <label class="campo-largo">Descrição<input name="descricao" placeholder="A receber" required></label>
         <label>Valor<input name="valor" data-mascara="moeda" placeholder="Valor" required></label>
         <label>Tipo
@@ -206,7 +206,7 @@
     <div class="manual-modal-painel" data-manual-painel="pagar">
       <form method="post" action="/painel/financeiro/manual" class="manual-modal-form preserve-scroll">
         <input type="hidden" name="tipo" value="pagar">
-        <label>Vencimento<input type="date" name="data" value="{{ data_final }}" required></label>
+        <label>Vencimento<input type="date" name="data" value="{{ hoje.isoformat() }}" required></label>
         <label class="campo-largo">Descrição<input name="descricao" placeholder="A pagar" required></label>
         <label>Valor<input name="valor" data-mascara="moeda" placeholder="Valor" required></label>
         <label>Tipo

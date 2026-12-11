@@ -262,7 +262,7 @@ document.addEventListener('DOMContentLoaded', function(){
         <div class="pendencia-grupo-conteudo">
             <div class="lista-mobile">
                 {% for a in pendencias_operacao %}
-                <a class="card-lista card-operacao" href="/painel/reservas?data_inicial={{ a.data.isoformat() }}&data_final={{ a.data.isoformat() }}">
+                <a class="card-lista card-operacao" href="/painel/reservas?data_inicial={{ a.data.isoformat() }}&amp;data_final={{ a.data.isoformat() }}&amp;{{ 'mostrar_entregas' if a.tipo_evento == 'entrega' else 'mostrar_retiradas' }}=1&amp;situacao_rota=todos&amp;mostrar_parcerias=1{% if a.equipe_id and not a.empresa_parceira_id %}&amp;equipe_id={{ a.equipe_id }}{% endif %}#operacao-{{ a.id }}">
                     <div>
                         <b>{{ a.titulo }}</b>
                         <small>{{ 'Entrega' if a.tipo_evento == 'entrega' else 'Busca' }} atrasada · {{ a.data.strftime('%d/%m/%Y') }} · {{ a.bairro or '-' }}</small>

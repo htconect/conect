@@ -15,7 +15,7 @@
   </section>
   {% if salvo %}<div class="salvo-ok"><i class="bi bi-check-circle"></i> Alterações salvas.</div>{% endif %}
   <nav class="produto-passos">
-    <a href="#principal">1. Informações</a><a href="#fotos">2. Fotos</a><a href="#preco">3. Preço e horário</a><a href="#cliente">4. Cliente</a><a href="#operacao">5. Operação</a><a href="#publicacao">6. Publicação</a>
+    <a href="#principal">1. Informações</a><a href="#fotos">2. Fotos</a><a href="#preco">3. Preço e horário</a><a href="#cliente">4. Cliente</a><a href="#operacao">5. Operação</a><a href="#publicacao">6. Publicação</a>{% if produto %}<a href="#combos-periodo">Combos por período</a>{% endif %}
   </nav>
 
   <form method="post" action="{% if produto %}/painel/produto/{{ produto.id }}{% else %}/painel/produtos{% endif %}" enctype="multipart/form-data" id="formProduto">
@@ -152,6 +152,32 @@
 
     <div class="acoes-fixas"><span class="texto-ajuda" id="statusSalvarProduto">Você pode salvar e continuar depois.</span><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="botao-secundario" href="/painel/produtos">Cancelar</a>{% if produto %}<button class="botao-secundario" type="submit" form="formProduto" name="aplicar_evento_todos" value="1" onclick="return confirm('Aplicar as configurações de preço e horas adicionais por tipo de evento deste item a todos os itens ativos da empresa?')"><i class="bi bi-copy"></i> Aplicar a todos os itens</button>{% endif %}<button id="salvarProduto" type="submit" form="formProduto"><i class="bi bi-save"></i> Salvar alterações</button></div></div>
   </form>
+  {% if produto %}
+  <section class="produto-bloco" id="combos-periodo">
+    <div class="produto-bloco-cab"><span class="produto-num"><i class="bi bi-calendar-event"></i></span><div><h2>Combos por período</h2><p>Valor fechado por equipamento para os dias da campanha. O preço normal permanece inalterado.</p></div></div>
+    <div class="produto-corpo">
+      {% if combo_erro %}<div class="box aviso" role="alert">{{ combo_erro }}</div>{% endif %}
+      <p class="texto-ajuda">As datas são compartilhadas entre todos os itens participantes desta empresa. A retirada não é um dia de locação. Informe o preço Residencial e o preço Empresa separadamente. O frete e opcionais são calculados à parte.</p>
+      <form method="post" action="/painel/produto/{{ produto.id }}/combos-periodo">
+        {% for chave, cfg in combos_periodo.items() %}
+        {% set valor = cfg.precos.get(produto.id|string) %}
+        {% set valor_res = valor.residencial if valor is mapping else valor %}{% set valor_emp = valor.empresa if valor is mapping else valor %}
+        <div class="preco-evento-card" style="padding:16px">
+          <label class="check" style="font-weight:800"><input type="checkbox" name="{{ chave }}_ativo" value="1" {% if valor is not none %}checked{% endif %}> Participa do {{ cfg.nome }}</label>
+          <div class="produto-grade" style="margin-top:12px">
+            <label>Entrega<input type="date" name="{{ chave }}_inicio" value="{{ cfg.inicio }}" required></label>
+            <label>Retirada<input type="date" name="{{ chave }}_retirada" value="{{ cfg.retirada_data }}" required></label>
+            <label>Residencial · R$<input type="text" name="{{ chave }}_valor" inputmode="decimal" placeholder="750,00" value="{{ valor_res|moeda_br if valor_res is not none else '' }}"></label>
+            <label>Empresa · R$<input type="text" name="{{ chave }}_valor_empresa" inputmode="decimal" placeholder="950,00" value="{{ valor_emp|moeda_br if valor_emp is not none else '' }}"></label>
+          </div>
+        </div>
+        {% endfor %}
+        <p class="texto-ajuda">Desmarque para retirar somente este item do combo. Bloqueios de equipamento e estoque continuam sendo respeitados.</p>
+        <button type="submit"><i class="bi bi-save"></i> Salvar combos deste item</button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
   {% if produto %}
     {# Formulários de ação ficam FORA do formulário principal. Formulário dentro de formulário é HTML inválido e fazia Salvar/Capa/Excluir falharem de forma intermitente. #}
     {% for foto in produto.fotos %}

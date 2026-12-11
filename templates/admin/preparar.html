@@ -118,7 +118,7 @@
     {% elif linha.tipo_linha == 'parceria' %}
     {% set d = linha.dados %}
     {% set concluido = d.status == 'concluido' %}
-    <details class="linha-preparo linha-operacao operacao-parceria {{ d.tipo }} {% if concluido %}concluido{% endif %}" data-parceria-id="{{ d.id }}"{% if not linha.enviado %} data-operacao-chave="agenda-{{ d.id }}" data-operacao-data="{{ d.data.isoformat() }}" data-operacao-equipe-id="{{ d.equipe_parceira_id or '' }}"{% endif %}>
+    <details class="linha-preparo linha-operacao operacao-parceria {{ d.tipo }} {% if concluido %}concluido{% endif %}" id="operacao-{{ d.id }}" data-parceria-id="{{ d.id }}"{% if not linha.enviado %} data-operacao-chave="agenda-{{ d.id }}" data-operacao-data="{{ d.data.isoformat() }}" data-operacao-equipe-id="{{ d.equipe_parceira_id or '' }}"{% endif %}>
       <summary>
         <div class="bolinha-operacao" aria-label="{{ d.tipo }}"></div>
         <div class="operacao-data-card"><small>{{ d.hora.strftime('%H:%M') if d.hora else '--' }}{% if d.tipo == 'entrega' and d.hora_inicio %} / {{ d.hora_inicio.strftime('%H:%M') }}{% endif %}</small><strong>{{ d.data.strftime('%d/%m') }}</strong></div>
@@ -241,7 +241,7 @@
     {% set url_maps = '/painel/solicitacao/' ~ a.solicitacao_id ~ '/iniciar-rota?provedor=maps' %}
     <details
             class="linha-preparo linha-operacao {{ tipo }} {% if concluido %}concluido{% endif %} {% if retirada_obrigatoria %}roteiro-retirada-obrigatoria{% elif entrega_fora_data %}roteiro-outra-data{% elif tipo == 'retirada' %}roteiro-retirada{% elif roteirizado %}roteiro-salvo{% endif %}"
-            data-agenda-id="{{ a.id }}" data-operacao-chave="agenda-{{ a.id }}" data-operacao-data="{{ a.data.isoformat() if a.data else '' }}" data-operacao-equipe-id="{{ a.equipe_id or '' }}">
+            id="operacao-{{ a.id }}" data-agenda-id="{{ a.id }}" data-operacao-chave="agenda-{{ a.id }}" data-operacao-data="{{ a.data.isoformat() if a.data else '' }}" data-operacao-equipe-id="{{ a.equipe_id or '' }}">
         <summary>
             <div class="bolinha-operacao" aria-label="{{ tipo }}"></div>
             <div class="operacao-data-card">

@@ -42,6 +42,7 @@ class Empresa(Base):
     tema = Column(String(30), default="azul")
     # Identidade da experiência pública / vitrine do cliente.
     vitrine_ativa = Column(Boolean, default=False)
+    vitrine_combos_periodo_json = Column(Text, nullable=True)
     vitrine_titulo = Column(String(160), nullable=True)
     vitrine_subtitulo = Column(String(240), nullable=True)
     vitrine_cor_primaria = Column(String(20), default="#6D4AFF")
