@@ -7266,12 +7266,23 @@ def _consumos_recursos_periodo_lote(db: Session, empresas_ids, datas, contexto=N
         ).filter(ProdutoServicoRecurso.empresa_id.in_(empresas_ids),
                  ItemProdutoServicoEstoque.tipo != "principal").all():
             mapa.setdefault(r.empresa_id, {}).setdefault(r.produto_id, {})[r.item_estoque_id] = max(1, int(r.quantidade_por_unidade or 1))
-        combos = {pid for (pid,) in db.query(ProdutoServico.id).filter(
-            ProdutoServico.empresa_id.in_(empresas_ids),
-            or_(ProdutoServico.eh_combo == True, ProdutoServico.tipo_cadastro == 'opcional')).all()}
-    reservas = db.query(Solicitacao).options(
+        # A vitrine e disponibilidade já carregaram TODOS os produtos locais.
+        # Reaproveita essa leitura; apenas empresas adicionais precisam de SQL.
+        catalogos = contexto.get("catalogos", {}) if contexto is not None else {}
+        combos = {int(p.id) for eid, catalogo in catalogos.items()
+                  if eid in empresas_ids for p in catalogo.values()
+                  if p.eh_combo or getattr(p, "tipo_cadastro", "principal") == "opcional"}
+        faltantes = empresas_ids - set(catalogos)
+        if faltantes:
+            combos.update(pid for (pid,) in db.query(ProdutoServico.id).filter(
+                ProdutoServico.empresa_id.in_(faltantes),
+                or_(ProdutoServico.eh_combo == True, ProdutoServico.tipo_cadastro == 'opcional')).all())
+    consulta_reservas = db.query(Solicitacao).options(
         selectinload(Solicitacao.itens), selectinload(Solicitacao.opcionais_contrato)
-    ).filter(Solicitacao.empresa_id.in_(empresas_ids),
+    )
+    if contexto is not None and contexto.get("carregar_clientes"):
+        consulta_reservas = consulta_reservas.options(joinedload(Solicitacao.cliente))
+    reservas = consulta_reservas.filter(Solicitacao.empresa_id.in_(empresas_ids),
         Solicitacao.data_evento <= datas[-1],
         or_(Solicitacao.data_evento.in_(datas), Solicitacao.retirada_data > datas[0]),
         Solicitacao.status.in_(STATUS_ESTOQUE_RESERVANTES), _filtro_reserva_fisica()).all()
@@ -7310,17 +7321,21 @@ def _consumos_recursos_periodo_lote(db: Session, empresas_ids, datas, contexto=N
             for rid, qtd in efetivo.items():
                 if qtd > 0:
                     total[rid] = total.get(rid, 0) + qtd
+    bloqueios_integrais = {}
     for b in db.query(BloqueioProduto).filter(
         BloqueioProduto.empresa_id.in_(empresas_ids), BloqueioProduto.ativo.is_(True),
         (or_(BloqueioProduto.quantidade > 0, BloqueioProduto.quantidade.is_(None))
          if contexto is not None else BloqueioProduto.quantidade > 0), BloqueioProduto.data_inicio <= datas[-1],
-        BloqueioProduto.data_fim >= datas[0]).all():
+        BloqueioProduto.data_fim >= datas[0]).order_by(
+            BloqueioProduto.data_inicio.asc(), BloqueioProduto.id.asc()).all():
         for dia in datas:
             if b.data_inicio <= dia <= b.data_fim:
                 if contexto is not None:
                     chave = (b.empresa_id, dia)
                     if b.quantidade is None:
                         totais_bloqueados.setdefault(chave, set()).add(b.produto_id)
+                        if contexto.get("carregar_clientes"):
+                            bloqueios_integrais.setdefault(chave, {})[b.produto_id] = b
                     else:
                         parciais = parciais_por_dia.setdefault(chave, {})
                         parciais[b.produto_id] = parciais.get(b.produto_id, 0) + int(b.quantidade)
@@ -7332,6 +7347,9 @@ def _consumos_recursos_periodo_lote(db: Session, empresas_ids, datas, contexto=N
     if contexto is not None:
         contexto.update(mapa=mapa, produtos=produtos_por_dia,
                         parciais=parciais_por_dia, bloqueados=totais_bloqueados)
+        if contexto.get("carregar_clientes"):
+            contexto["reservas"] = reservas
+            contexto["bloqueios_integrais"] = bloqueios_integrais
     return totais, por_contrato, bloqueios
 
 
@@ -7426,6 +7444,7 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
                 Solicitacao.id.label("solicitacao_id"),
                 Solicitacao.data_evento.label("data_evento"),
                 Solicitacao.retirada_data.label("retirada_data"),
+                Solicitacao.produto_id.label("produto_id"),
             )
             .filter(
                 Solicitacao.empresa_id == empresa_id,
@@ -7485,34 +7504,17 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
                 })
 
         # Compatibilidade com contratos antigos sem linhas em ReservaItem.
-        if ids_relevantes:
-            for row in db.query(Solicitacao.id, Solicitacao.produto_id).filter(
-                Solicitacao.empresa_id == empresa_id,
-                Solicitacao.id.in_(list(ids_relevantes)),
-            ).all():
-                sid = int(row.id)
-                if row.produto_id and not any(ri["produto_id"] for ri in itens_por_solicitacao.get(sid, [])):
-                    pid = int(row.produto_id)
-                    produto_ids.add(pid)
-                    itens_por_solicitacao.setdefault(sid, []).append({
-                        "produto_id": pid, "nome": "Produto legado", "quantidade": 1,
-                    })
-
-        # 3) Produtos e estoque físico.
-        produtos_db: dict[int, dict] = {}
-        if produto_ids:
-            for row in (
-                db.query(ProdutoServico.id, ProdutoServico.nome, ProdutoServico.quantidade_disponivel)
-                .filter(
-                    ProdutoServico.empresa_id == empresa_id,
-                    ProdutoServico.id.in_(list(produto_ids)),
-                )
-                .all()
-            ):
-                produtos_db[int(row.id)] = {
-                    "nome": row.nome,
-                    "quantidade_disponivel": max(0, int(row.quantidade_disponivel or 0)),
-                }
+        # O produto legado já veio na consulta de reservas ou no alvo.
+        produtos_legados = {int(r.solicitacao_id): r.produto_id for r in reservas_ativas}
+        produtos_legados.update({int(r.id): r.produto_id for r in alvos_empresa})
+        for sid in ids_relevantes:
+            pid = produtos_legados.get(sid)
+            if pid and not any(ri["produto_id"] for ri in itens_por_solicitacao.get(sid, [])):
+                pid = int(pid)
+                produto_ids.add(pid)
+                itens_por_solicitacao.setdefault(sid, []).append({
+                    "produto_id": pid, "nome": "Produto legado", "quantidade": 1,
+                })
 
         # Estoque dos produtos principais compartilhado com cada combo.
         principais_db, raizes_db = _produtos_principais_e_raizes(db, empresa_id)
@@ -10206,7 +10208,7 @@ def _estoque_vitrine_lote(db, empresa, datas, produtos, produtos_fisicos, raizes
     recebidos = any(v.empresa_id == eid for v in vinculos)
     empresas = {e.id: e for e in db.query(Empresa).filter(Empresa.id.in_(ids)).all()} if recebidos else {}
     parceiros = _ids_parceiras_operacionais(db, eid) if recebidos else set()
-    contexto = {"usa_recursos": usa_recursos}
+    contexto = {"usa_recursos": usa_recursos, "catalogos": {eid: produtos_fisicos}}
     totais, por_contrato, bloqueios = _consumos_recursos_periodo_lote(db, ids, datas, contexto)
     compartilhados = _calcular_saldos_parceria_lote(
         eid, [(dia, dia) for dia in datas], vinculos, origens, empresas,
@@ -11269,13 +11271,17 @@ def _responsaveis_vitrine_disponiveis(db: Session, empresa: Empresa) -> list[dic
 
 def _garantir_tokens_responsaveis_vitrine(db: Session, empresa: Empresa) -> None:
     """Cria identificadores pessoais estáveis somente no painel autenticado."""
+    mudou = False
     if not getattr(empresa, "pre_contrato_token", None):
         empresa.pre_contrato_token = _novo_token_pre_contrato(db)
+        mudou = True
     usuarios = db.query(UsuarioEmpresa).filter_by(empresa_id=empresa.id, ativo=True).all()
     for usuario in usuarios:
         if not usuario.pre_contrato_token:
             usuario.pre_contrato_token = _novo_token_pre_contrato(db)
-    db.commit()
+            mudou = True
+    if mudou:
+        db.commit()
 
 
 def _token_responsavel_vitrine(db: Session, empresa: Empresa, token: str = "") -> str:
@@ -11794,6 +11800,10 @@ def salvar_cupom(
 @app.get("/painel/vitrine", response_class=HTMLResponse)
 def painel_vitrine(request: Request, db: Session = Depends(get_db), empresa: Empresa = Depends(empresa_logada)):
     _garantir_categorias_vitrine_existentes(db, empresa)
+    # Qualquer criação ocasional de token deve ocorrer antes da leitura dos
+    # produtos/fotos: commit expira objetos ORM e causava SELECT por card.
+    _garantir_tokens_responsaveis_vitrine(db, empresa)
+    link_usuario, link_whatsapp = _vitrine_link_do_usuario(request, db, empresa)
     categorias = _categorias_vitrine_empresa(db, empresa.id, somente_ativas=False)
     ordem_cat = {c.nome.casefold(): int(c.ordem or 0) for c in categorias}
     produtos = db.query(ProdutoServico).options(selectinload(ProdutoServico.fotos)).filter_by(empresa_id=empresa.id).all()
@@ -11816,8 +11826,6 @@ def painel_vitrine(request: Request, db: Session = Depends(get_db), empresa: Emp
             "bairro": str(frete.get("bairro") or ""),
             "frete_pendente": op.status == "frete_pendente", "frete_aprovado": op.status == "frete_aprovado",
         })
-    _garantir_tokens_responsaveis_vitrine(db, empresa)
-    link_usuario, link_whatsapp = _vitrine_link_do_usuario(request, db, empresa)
     return templates.TemplateResponse("admin/vitrine.html", {
         "request": request, "empresa": empresa, "produtos": produtos, "categorias": categorias,
         "hoje_iso": date.today().isoformat(),
@@ -13623,6 +13631,17 @@ def _dados_operacao_parceira(agenda: Agenda, nome_origem: str, nome_parceira: st
             "instrucoes": agenda.instrucoes_parceira or ""}
 
 
+def _mapa_equipamentos_carregados(solicitacoes):
+    """Equivalente à expressão SQL, usando relações previamente carregadas."""
+    mapa = {}
+    for sol in solicitacoes:
+        if sol is None or sol.id in mapa:
+            continue
+        linhas = [r for r in sol.itens if r.empresa_id == sol.empresa_id]
+        mapa[sol.id] = sum(max(1, int(r.quantidade or 0)) for r in linhas) if linhas else int(sol.produto_id is not None)
+    return mapa
+
+
 def _mostrar_parcerias_operacao(query, autorizado: bool) -> bool:
     """Inclui parcerias por padrão; só um desmarque explícito do formulário as oculta."""
     if not autorizado:
@@ -13922,7 +13941,9 @@ def preparar_reservas(
     for agenda_item in itens:
         agenda_item.google_calendar_status_view = _google_calendar_status_operacao(empresa, agenda_item)
 
-    mapa_qtd = mapa_equipamentos(db, [a.solicitacao for a in itens + compartilhadas])
+    # Os itens de cada contrato já foram carregados via selectinload acima.
+    # A contagem comercial continua independente de componentes/recursos.
+    mapa_qtd = _mapa_equipamentos_carregados([a.solicitacao for a in itens + compartilhadas])
     resumo_dias = {}
     for a in itens + compartilhadas:
         dia = resumo_dias.setdefault(a.data, {"entrega": 0, "retirada": 0, "contratos": set(), "equipamentos": 0})
@@ -18744,18 +18765,7 @@ def financeiro(
     # o limite máximo. Assim, uma conta de setembro não quitada continua
     # aparecendo em outubro como pendência anterior, sem alterar a competência.
     # Títulos não têm banco previsto: a conta é definida somente na baixa real.
-    q_receber = db.query(LancamentoManualFinanceiro).filter(
-        LancamentoManualFinanceiro.empresa_id == empresa.id,
-        LancamentoManualFinanceiro.tipo == "receber",
-        LancamentoManualFinanceiro.recebido == False,
-        LancamentoManualFinanceiro.data <= fim,
-    )
-    q_pagar = db.query(LancamentoManualFinanceiro).filter(
-        LancamentoManualFinanceiro.empresa_id == empresa.id,
-        LancamentoManualFinanceiro.tipo == "pagar",
-        LancamentoManualFinanceiro.recebido == False,
-        LancamentoManualFinanceiro.data <= fim,
-    )
+    filtros_titulos_periodo = [LancamentoManualFinanceiro.data <= fim]
     if conta:
         q_banco = q_banco.filter(LancamentoBanco.conta_id == conta.id)
         q_manual_real = q_manual_real.filter(LancamentoManualFinanceiro.conta_id == conta.id)
@@ -18771,19 +18781,14 @@ def financeiro(
             LancamentoManualFinanceiro.categoria == None,
             LancamentoManualFinanceiro.categoria == ""
         ))
-        q_receber = q_receber.filter(or_(
-            LancamentoManualFinanceiro.categoria == None,
-            LancamentoManualFinanceiro.categoria == ""
-        ))
-        q_pagar = q_pagar.filter(or_(
+        filtros_titulos_periodo.append(or_(
             LancamentoManualFinanceiro.categoria == None,
             LancamentoManualFinanceiro.categoria == ""
         ))
     elif categoria:
         q_banco = q_banco.filter(LancamentoBanco.categoria == categoria)
         q_manual_real = q_manual_real.filter(LancamentoManualFinanceiro.categoria == categoria)
-        q_receber = q_receber.filter(LancamentoManualFinanceiro.categoria == categoria)
-        q_pagar = q_pagar.filter(LancamentoManualFinanceiro.categoria == categoria)
+        filtros_titulos_periodo.append(LancamentoManualFinanceiro.categoria == categoria)
     valor_busca = None
     if busca:
         termo_busca = busca.strip()
@@ -18802,8 +18807,7 @@ def financeiro(
             filtro_manual.append(func.abs(LancamentoManualFinanceiro.valor - valor_busca) < 0.01)
         q_banco = q_banco.filter(or_(*filtro_banco))
         q_manual_real = q_manual_real.filter(or_(*filtro_manual))
-        q_receber = q_receber.filter(or_(*filtro_manual))
-        q_pagar = q_pagar.filter(or_(*filtro_manual))
+        filtros_titulos_periodo.append(or_(*filtro_manual))
 
     banco = q_banco.order_by(LancamentoBanco.data.desc(), LancamentoBanco.ordem.asc(), LancamentoBanco.id.asc()).all()
     manuais_reais = q_manual_real.order_by(LancamentoManualFinanceiro.data.desc(),
@@ -18816,8 +18820,6 @@ def financeiro(
         m.id for m in manuais_reais
         if _movimento_origem_infinitepay(m)
     }
-    receber = q_receber.order_by(LancamentoManualFinanceiro.data.asc(), LancamentoManualFinanceiro.id.asc()).all()
-    pagar = q_pagar.order_by(LancamentoManualFinanceiro.data.asc(), LancamentoManualFinanceiro.id.asc()).all()
 
     vinculos_titulos = db.query(VinculoTituloFinanceiro).options(
         joinedload(VinculoTituloFinanceiro.titulo),
@@ -18835,15 +18837,22 @@ def financeiro(
             vinculos_titulo_por_manual.setdefault(vinculo.lancamento_manual_id, []).append(vinculo)
 
     saldo_titulo = lambda titulo: max(abs(float(titulo.valor or 0)) - valor_baixado_por_titulo.get(titulo.id, 0.0), 0.0)
-    receber = [titulo for titulo in receber if saldo_titulo(titulo) > 0.01]
-    pagar = [titulo for titulo in pagar if saldo_titulo(titulo) > 0.01]
-
-    titulos_abertos = db.query(LancamentoManualFinanceiro).filter(
+    # Uma consulta para a conciliação e as abas: a expressão SQL conserva
+    # exatamente os filtros de data, categoria, texto e valor do período.
+    linhas_titulos = db.query(LancamentoManualFinanceiro,
+        case((and_(*filtros_titulos_periodo), True), else_=False).label("no_periodo")
+    ).filter(
         LancamentoManualFinanceiro.empresa_id == empresa.id,
         LancamentoManualFinanceiro.tipo.in_(["receber", "pagar"]),
         LancamentoManualFinanceiro.recebido == False,
     ).order_by(LancamentoManualFinanceiro.data.asc(), LancamentoManualFinanceiro.id.asc()).all()
-    titulos_abertos = [titulo for titulo in titulos_abertos if saldo_titulo(titulo) > 0.01]
+    titulos_abertos, receber, pagar = [], [], []
+    for titulo, no_periodo in linhas_titulos:
+        if saldo_titulo(titulo) <= 0.01:
+            continue
+        titulos_abertos.append(titulo)
+        if no_periodo:
+            (receber if titulo.tipo == "receber" else pagar).append(titulo)
     titulos_receber_abertos = [titulo for titulo in titulos_abertos if titulo.tipo == "receber"]
     titulos_pagar_abertos = [titulo for titulo in titulos_abertos if titulo.tipo == "pagar"]
 
@@ -21632,10 +21641,28 @@ def disponibilidade(request: Request, data: str = "", produto_id: int = 0, db: S
                     empresa: Empresa = Depends(empresa_logada)):
     data_consulta = datetime.strptime(data, "%Y-%m-%d").date() if data else date.today()
 
-    garantir_itens_estoque_padrao(db, empresa.id)
-    produtos = db.query(ProdutoServico).filter_by(empresa_id=empresa.id, ativo=True).order_by(ProdutoServico.nome).all()
-
-    reservas_do_dia = _reservas_ativas_na_data(db, empresa.id, data_consulta)
+    eid = empresa.id
+    produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, eid)
+    produtos = sorted((p for p in produtos_fisicos.values() if p.ativo), key=lambda p: p.nome or "")
+    vinculos = _vinculos_recursos_compartilhados(db, eid)
+    origens = {r.id: r for r in db.query(ItemProdutoServicoEstoque).filter(
+        ItemProdutoServicoEstoque.id.in_({v.recurso_origem_id for v in vinculos})).all()} if vinculos else {}
+    ids = {eid} | {v.empresa_id for v in vinculos} | {r.empresa_id for r in origens.values()}
+    recebidos = any(v.empresa_id == eid for v in vinculos)
+    empresas = {e.id: e for e in db.query(Empresa).filter(Empresa.id.in_(ids)).all()} if recebidos else {}
+    parceiros = _ids_parceiras_operacionais(db, eid) if recebidos else set()
+    contexto = {"carregar_clientes": True, "catalogos": {eid: produtos_fisicos}}
+    totais, por_contrato, bloqueios = _consumos_recursos_periodo_lote(db, ids, [data_consulta], contexto)
+    chave_dia = (eid, data_consulta)
+    reservas_do_dia = [r for r in contexto["reservas"]
+                       if r.empresa_id == eid and (r.id, data_consulta) in por_contrato]
+    comprometido_recursos = dict(totais.get(chave_dia, {}))
+    for rid, qtd in bloqueios.get(chave_dia, {}).items():
+        comprometido_recursos[rid] = comprometido_recursos.get(rid, 0) + qtd
+    if vinculos:
+        comprometido_recursos.update(_calcular_saldos_parceria_lote(
+            eid, [(None, data_consulta)], vinculos, origens, empresas, parceiros,
+            totais, por_contrato, bloqueios)[None])
     alugado_por_produto = {}
     locais_por_produto = {}
     for reserva in reservas_do_dia:
@@ -21657,15 +21684,13 @@ def disponibilidade(request: Request, data: str = "", produto_id: int = 0, db: S
                 "retirada_hora": reserva.retirada_hora,
             })
 
-    produtos_fisicos, raizes_produtos = _produtos_principais_e_raizes(db, empresa.id)
-    bloqueados_parciais = _bloqueios_parciais_data(db, empresa.id, data_consulta)
-    mapa_recursos = _mapa_recursos_produtos(db, empresa.id)
-    comprometido_recursos = _comprometimento_recursos_data(db, empresa.id, data_consulta)
-    itens_estoque = {item.id: item for item in _itens_estoque_empresa(db, empresa.id, somente_ativos=False)}
+    bloqueados_parciais = contexto["parciais"].get(chave_dia, {})
+    mapa_recursos = contexto["mapa"].get(eid, {})
+    itens_estoque = {item.id: item for item in _itens_estoque_empresa(db, eid, somente_ativos=False)}
 
     itens = []
     produto_selecionado = None
-    bloqueios_produto_dia = _bloqueios_produtos_na_data(db, empresa.id, data_consulta)
+    bloqueios_produto_dia = contexto["bloqueios_integrais"].get(chave_dia, {})
     for produto in produtos:
         total, alugados, disponivel_fisico = _estoque_compartilhado_produto(
             produto, alugado_por_produto, produtos_fisicos, raizes_produtos, bloqueados_parciais
