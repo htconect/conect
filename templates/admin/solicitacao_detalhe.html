@@ -152,21 +152,46 @@
     {% endif %}
   </summary>
   <form method="post" action="/painel/solicitacao/{{ item.id }}/transferir" class="form-grid">
+    {% set externos = ids_repasse_externo|default([]) %}
+    {% set externo_atual = item.empresa_transferida_id in externos %}
     <label>Empresa de destino
-      <select name="empresa_destino_id">
+      <select name="empresa_destino_id" id="empresa-destino-repasse">
         <option value="0">Não transferir / remover transferência</option>
         {% for e in empresas_transferencia %}
-          <option value="{{ e.id }}" {% if item.empresa_transferida_id == e.id %}selected{% endif %}>{{ e.nome }}</option>
+          <option value="{{ e.id }}" data-repasse-externo="{{ '1' if e.id in externos else '0' }}" {% if item.empresa_transferida_id == e.id %}selected{% endif %}>{{ e.nome }}</option>
         {% endfor %}
       </select>
     </label>
-    <label>Valor do repasse
-      <input name="valor_repasse" data-mascara="moeda" value="{{ item.valor_repasse|moeda_br if item.valor_repasse else '' }}" placeholder="Ex.: 1.500,00">
-      <small>Empresa cadastrada: o sistema usa automaticamente o valor já recebido do cliente. “Outros”: mantém o valor informado aqui.</small>
-      <small class="texto-discreto">Valor que deverá ser pago à empresa que receber o contrato.</small>
+    <div class="box" id="repasse-automatico" {% if externo_atual %}hidden{% endif %} style="margin:0;padding:12px;">
+      <small>Valor do repasse automático · já recebido do cliente</small>
+      <strong style="display:block;font-size:1.3rem;color:var(--cor-primaria,#155bb5);margin:4px 0">R$ {{ repasse_automatico|default(pago)|moeda_br }}</strong>
+      <small>O valor será calculado novamente ao salvar e lançado como repasse a pagar, sem digitação manual. O saldo não recebido continua com a empresa executora.</small>
+    </div>
+    <label id="repasse-externo-manual" {% if not externo_atual %}hidden{% endif %}>Valor do repasse externo
+      <input name="valor_repasse" data-mascara="moeda" value="{{ item.valor_repasse|moeda_br if externo_atual and item.valor_repasse else '' }}" placeholder="Ex.: 1.500,00" {% if not externo_atual %}disabled{% endif %}>
+      <small>Somente para “Outros” / repasse externo.</small>
     </label>
+    <script>
+    (function(){
+      const destino = document.getElementById('empresa-destino-repasse');
+      const automatico = document.getElementById('repasse-automatico');
+      const manual = document.getElementById('repasse-externo-manual');
+      const valor = manual.querySelector('input');
+      function atualizarRepasse(){
+        const externo = destino.selectedOptions[0]?.dataset.repasseExterno === '1';
+        automatico.hidden = externo;
+        automatico.style.display = externo ? 'none' : '';
+        manual.hidden = !externo;
+        manual.style.display = externo ? '' : 'none';
+        valor.disabled = !externo;
+      }
+      destino.addEventListener('change', atualizarRepasse);
+      atualizarRepasse();
+    })();
+    </script>
     <small>Para repasses anteriores, selecione a mesma empresa e salve novamente para validar a movimentação física. </small>
     <small>O sistema confere todos os equipamentos, componentes dos combos e opcionais durante o período da reserva. Se faltar algum item, nenhuma transferência será realizada.</small>
+    <small>Se houver uma parceria operacional pendente com a mesma empresa de destino, ela será convertida em repasse total após a validação do estoque. Avise a equipe sobre a mudança de responsabilidade.</small>
     {% if diagnostico_repasse and not diagnostico_repasse.validado %}
     <div style="grid-column:1/-1;border:1px solid #d97706;padding:12px;border-radius:8px">
       <b>Regularizar transferência física</b>

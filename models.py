@@ -951,6 +951,7 @@ class Agenda(Base):
     instrucoes_parceira = Column(Text, nullable=True)
     equipe_parceira_id = Column(Integer, ForeignKey("equipes.id", ondelete="SET NULL"), nullable=True, index=True)
     roteiro_parceira_salvo = Column(Boolean, nullable=False, default=False, server_default=false())
+    retirada_hora_base = Column(String(32), nullable=True)  # acordo vigente ao confirmar ajuste operacional
 
     solicitacao = relationship("Solicitacao", back_populates="agenda")
     equipe = relationship("Equipe", foreign_keys=[equipe_id])

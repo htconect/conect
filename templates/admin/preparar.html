@@ -187,9 +187,11 @@
           {% set bloqueada = d.tipo == 'retirada' and d.retirada_obrigatoria %}
           <form class="box roteiro-parceria-form" method="post" action="/painel/reservas/parceria/{{ d.id }}/roteiro"
                 data-tipo="{{ d.tipo }}" data-limite-data="{{ d.data_evento.isoformat() }}" data-limite-hora="{{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '' }}"
+                {% if bloqueada %}data-hora-retirada-original="{{ d.hora.strftime('%H:%M') if d.hora else '' }}"{% endif %}
                 onsubmit="return validarRoteiroParceria(this)">
+            {% if bloqueada %}<input type="hidden" name="confirmar_retirada_obrigatoria" value="0">{% endif %}
             <b>Roteirizar com sua equipe</b>
-            <p class="texto-discreto">{% if d.tipo == 'entrega' %}Horário máximo da entrega: {{ d.data_evento.strftime('%d/%m/%Y') }} às {{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '--' }}. Defina seu horário sem alterar o contrato.{% elif bloqueada %}A retirada obrigatória deve seguir a data e hora do contrato.{% else %}Defina a retirada após o término do evento.{% endif %}</p>
+            <p class="texto-discreto">{% if d.tipo == 'entrega' %}Horário máximo da entrega: {{ d.data_evento.strftime('%d/%m/%Y') }} às {{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '--' }}. Defina seu horário sem alterar o contrato.{% elif bloqueada %}Retirada obrigatória: horário contratado {{ (d.retirada_hora or d.hora_fim or d.hora_inicio).strftime("%H:%M") }}. A data permanece fixa; altere a hora somente se combinado com o cliente.{% else %}Defina a retirada após o término do evento.{% endif %}</p>
             <div class="linha">
               {% if equipes %}
               <div><label>Equipe</label><select name="equipe_id" required>
@@ -200,7 +202,7 @@
               <div><label>Data da {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</label>
                 <input type="date" name="data_operacao" required value="{{ (d.retirada_data or d.data_evento).isoformat() if bloqueada else d.data.isoformat() }}" {% if d.tipo == 'entrega' %}max="{{ d.data_evento.isoformat() }}"{% endif %} {% if bloqueada %}readonly{% endif %} onchange="atualizarLimiteRoteiroParceria(this.form)"></div>
               <div><label>Hora da {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</label>
-                <input type="time" name="previsao_entrega" required value="{{ (d.retirada_hora or d.hora_fim or d.hora_inicio).strftime('%H:%M') if bloqueada else (d.hora.strftime('%H:%M') if d.hora else '') }}" {% if d.tipo == 'entrega' and d.data == d.data_evento and d.hora_inicio %}max="{{ d.hora_inicio.strftime('%H:%M') }}"{% endif %} {% if bloqueada %}readonly{% endif %}></div>
+                <input type="time" name="previsao_entrega" required value="{{ d.hora.strftime('%H:%M') if d.hora else '' }}" {% if d.tipo == 'entrega' and d.data == d.data_evento and d.hora_inicio %}max="{{ d.hora_inicio.strftime('%H:%M') }}"{% endif %}></div>
             </div>
             <button type="submit" class="botao-mini principal">Salvar roteiro</button>
           </form>
@@ -257,6 +259,7 @@
     {% set entrega_fora_data = tipo == 'entrega' and a.solicitacao and a.solicitacao.data_evento and a.data and a.data
     != a.solicitacao.data_evento %}
     {% set retirada_obrigatoria = tipo == 'retirada' and a.solicitacao and a.solicitacao.retirada_obrigatoria %}
+    {% if retirada_obrigatoria %}{% set data_contrato_texto = (a.solicitacao.retirada_data or a.solicitacao.data_evento).strftime('%d/%m/%Y') %}{% endif %}
     {% set tel = a.solicitacao.cliente.telefone or a.solicitacao.cliente.identificador %}
     {% set tel_limpo = tel|replace(' ','')|replace('-','')|replace('(','')|replace(')','') %}
     {% set hora_previsao_inicio = ajustar_hora_texto(hora_entrega, -1) %}
@@ -334,7 +337,8 @@
         <form id="roteiro-{{ a.id }}" method="post" action="/painel/reservas/{{ a.id }}/roteiro"
               class="preparo-acoes form-operacao"
               data-data-evento="{{ a.solicitacao.data_evento.isoformat() if a.solicitacao and a.solicitacao.data_evento else '' }}"
-              data-tipo="{{ tipo }}" onsubmit="return validarDataOperacao(this)">
+              data-tipo="{{ tipo }}" {% if retirada_obrigatoria %}data-hora-retirada-original="{{ hora_entrega if hora_entrega != '--' else '' }}"{% endif %} onsubmit="return validarDataOperacao(this)">
+            {% if retirada_obrigatoria %}<input type="hidden" name="confirmar_retirada_obrigatoria" value="0">{% endif %}
             <a class="link-detalhe link-contrato-operacao" href="{{ link_contrato_visual }}">Ver contrato</a>
 
             {% if ae and (ae.recursos or ae.tem_conflito) %}
@@ -365,14 +369,12 @@
                 <div><label>Responsável</label><select name="equipe_id" data-required-functional="1" data-required-message="Selecione o responsável para continuar." onchange="const campo=this.form.querySelector('[data-instrucoes-parceria]'); if(campo) campo.hidden=!this.value.startsWith('empresa:')"><option value="">Selecione</option><optgroup label="Equipes próprias">{% for e in equipes %}<option value="{{ e.id }}" {% if a.equipe_id == e.id %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}</optgroup>{% if parceiros_operacionais and not concluido %}<optgroup label="Empresas parceiras">{% for p in parceiros_operacionais %}<option value="empresa:{{ p.id }}">{{ p.nome }} — Parceira</option>{% endfor %}</optgroup>{% endif %}</select></div>
                 <div>
                     <label>{{ 'Data da busca' if tipo == 'retirada' else 'Data da entrega' }}</label>
-                    <input type="date" name="data_operacao" value="{{ data_entrega }}" {% if retirada_obrigatoria %}readonly disabled{% endif %}>
-                    {% if retirada_obrigatoria %}<input type="hidden" name="data_operacao" value="{{ data_entrega }}">{% endif %}
+                    <input type="date" name="data_operacao" value="{{ (a.solicitacao.retirada_data or a.solicitacao.data_evento).isoformat() if retirada_obrigatoria and not concluido else data_entrega }}" {% if retirada_obrigatoria %}readonly{% endif %}>
                 </div>
                 <div>
                     <label>{{ 'Hora da busca' if tipo == 'retirada' else 'Hora da entrega' }}</label>
                     <input type="time" name="previsao_entrega"
-                           value="{{ hora_entrega if hora_entrega != '--' else '' }}" {% if retirada_obrigatoria %}readonly disabled{% endif %}>
-                    {% if retirada_obrigatoria %}<input type="hidden" name="previsao_entrega" value="{{ hora_entrega if hora_entrega != '--' else '' }}">{% endif %}
+                           value="{{ hora_entrega if hora_entrega != '--' else '' }}" {% if retirada_obrigatoria %}required {% if concluido %}readonly{% endif %}{% endif %}>
                 </div>
             </div>
 
@@ -410,7 +412,7 @@
             {% endif %}
             <p class="texto-discreto operacao-ajuda">
                 {% if retirada_obrigatoria %}
-                  Retirada obrigatória solicitada pelo cliente. Data e hora bloqueadas para respeitar o contrato.
+                  Retirada obrigatória solicitada pelo cliente. A data permanece bloqueada. A hora pode ser alterada mediante confirmação, se combinado com o cliente.
                 {% else %}
                   Data do contrato: <b>{{ data_contrato_texto }}</b>. {% if tipo ==
                   'retirada' %}A busca pode ser depois, mas nunca antes do contrato.{% else %}A entrega pode ser antes,
@@ -1119,6 +1121,16 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
       if(data.value === form.dataset.limiteData) hora.max = form.dataset.limiteHora;
       else hora.removeAttribute('max');
     }
+    function confirmarAjusteRetiradaObrigatoria(form){
+      const confirmacao = form.querySelector('[name="confirmar_retirada_obrigatoria"]');
+      if(!confirmacao) return true;
+      confirmacao.value = '0';
+      const hora = form.querySelector('[name="previsao_entrega"]');
+      if(!hora || hora.value === form.dataset.horaRetiradaOriginal) return true;
+      if(!confirm('Esta é uma retirada obrigatória. Certeza que deseja alterar o horário da retirada?')) return false;
+      confirmacao.value = '1';
+      return true;
+    }
     function validarRoteiroParceria(form){
       atualizarLimiteRoteiroParceria(form);
       if(form.dataset.tipo === 'entrega'){
@@ -1130,21 +1142,21 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
         }
         if(data < form.dataset.limiteData) return confirm('Entrega antes do dia do evento. Confirma a antecipação?');
       }
-      return true;
+      return confirmarAjusteRetiradaObrigatoria(form);
     }
 
     function validarDataOperacao(form){
       const dataContrato = form.dataset.dataEvento;
       const tipo = form.dataset.tipo || 'entrega';
       const campo = form.querySelector('[name="data_operacao"]') || form.querySelector('[name="data_evento"]');
-      if(!dataContrato || !campo || !campo.value) return true;
+      if(!dataContrato || !campo || !campo.value) return confirmarAjusteRetiradaObrigatoria(form);
 
       if(tipo === 'retirada'){
         if(campo.value < dataContrato){
           alert('A data da busca não pode ser anterior à data do contrato.');
           return false;
         }
-        return true;
+        return confirmarAjusteRetiradaObrigatoria(form);
       }
 
       if(campo.value > dataContrato){

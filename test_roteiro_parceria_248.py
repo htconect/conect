@@ -19,7 +19,9 @@ def extrair(nome, **kw):
     ns=dict(globals(),Agenda=object,Empresa=object,Session=object,Request=object,
             get_db=lambda:None,empresa_logada=lambda:None,Depends=lambda f:None,Form=lambda v:v,
             retirada_obrigatoria_ativa=lambda s:s.retirada_obrigatoria,**kw)
-    exec(compile(ast.Module(body=[n],type_ignores=[]),"app.py","exec"),ns)
+    auxiliares = [x for x in TREE.body if isinstance(x,ast.FunctionDef) and x.name in
+                  {"_base_retirada_obrigatoria", "_hora_retirada_operacional", "_validar_ajuste_retirada_obrigatoria"}]
+    exec(compile(ast.Module(body=auxiliares+[n],type_ignores=[]),"app.py","exec"),ns)
     return ns[nome]
 
 class RoteiroParceriaTest(unittest.TestCase):

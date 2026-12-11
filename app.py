@@ -20,6 +20,7 @@ import zipfile
 import unicodedata
 from xml.sax.saxutils import escape as xml_escape
 from difflib import SequenceMatcher
+from types import SimpleNamespace
 from urllib.parse import quote, urlparse, parse_qsl, urlencode, urlunparse, urljoin
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from urllib.request import Request as UrlRequest, urlopen
@@ -1063,6 +1064,16 @@ def _copia_repasse_validada(db, item):
             and not copia.cancelado_em):
         return copia
     return None
+
+
+def _empresa_repasse_interno(empresa):
+    """Outros é o repasse externo legado, com valor negociado manualmente."""
+    return (empresa.nome or "").strip().lower() not in {"outros", "outro", "externo", "empresa externa"}
+
+
+def _valor_repasse_recebido(total_pagamentos):
+    """Repasse interno = somente o dinheiro efetivamente recebido na origem."""
+    return round(max(0.0, float(total_pagamentos or 0)), 2)
 
 
 def _credito_sinal_repasse(db, item):
@@ -4708,6 +4719,8 @@ def _garantir_schema_parceria_operacional(bind):
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agenda_empresa_parceira_id ON agenda (empresa_parceira_id)"))
         if "equipe_parceira_id" not in colunas:
             conn.execute(text("ALTER TABLE agenda ADD COLUMN equipe_parceira_id INTEGER REFERENCES equipes(id) ON DELETE SET NULL"))
+        if "retirada_hora_base" not in colunas:
+            conn.execute(text("ALTER TABLE agenda ADD COLUMN retirada_hora_base VARCHAR(32)"))
         if "roteiro_parceira_salvo" not in colunas:
             conn.execute(text("ALTER TABLE agenda ADD COLUMN roteiro_parceira_salvo BOOLEAN NOT NULL DEFAULT false"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agenda_equipe_parceira_id ON agenda (equipe_parceira_id)"))
@@ -4982,6 +4995,33 @@ def _data_retirada_manual(data_evento: date, valor: str) -> date | None:
     return resultado
 
 
+def _base_retirada_obrigatoria(sol):
+    dia = sol.retirada_data or sol.data_evento
+    hora = sol.retirada_hora or sol.hora_fim or sol.hora_inicio
+    return dia, hora, f"{dia.isoformat()}T{hora.strftime('%H:%M')}"
+
+
+def _hora_retirada_operacional(agenda, sol):
+    dia, hora, base = _base_retirada_obrigatoria(sol)
+    if getattr(agenda, "retirada_hora_base", None) == base and agenda.data == dia and agenda.hora_inicio:
+        return agenda.hora_inicio
+    return hora
+
+
+def _validar_ajuste_retirada_obrigatoria(agenda, sol, dia, hora, confirmar=False):
+    dia_base, hora_base, base = _base_retirada_obrigatoria(sol)
+    if dia != dia_base:
+        raise ValueError("A data da retirada obrigatória deve permanecer igual à do contrato.")
+    atual = _hora_retirada_operacional(agenda, sol)
+    if getattr(agenda, "status_operacional", None) == "concluido":
+        if dia != agenda.data or hora != agenda.hora_inicio:
+            raise ValueError("Não é possível alterar uma retirada concluída.")
+        return getattr(agenda, "retirada_hora_base", None)
+    if hora != atual and confirmar is not True:
+        raise ValueError("Esta é uma retirada obrigatória. Confirme a alteração do horário da retirada.")
+    return base if hora != hora_base else None
+
+
 def criar_ou_atualizar_retirada_obrigatoria(db: Session, item: Solicitacao):
     """
     Cria o card de BUSCA antes da entrega ser concluída quando o cliente exigiu retirada.
@@ -5019,7 +5059,10 @@ def criar_ou_atualizar_retirada_obrigatoria(db: Session, item: Solicitacao):
     if retirada.status_operacional == "concluido":
         return
 
-    # Retirada obrigatória acompanha a data/hora contratadas, mesmo roteirizada.
+    # Preserva um ajuste operacional confirmado enquanto o acordo original não mudar.
+    hora_retirada = _hora_retirada_operacional(retirada, item)
+    if hora_retirada == _base_retirada_obrigatoria(item)[1]:
+        retirada.retirada_hora_base = None
     retirada.data = data_retirada
     retirada.hora_inicio = hora_retirada
     retirada.hora_fim = None
@@ -5076,7 +5119,9 @@ def sincronizar_datas_operacao_com_contrato(
         horario_antigo = a.hora_inicio
         if a.tipo_evento == "retirada" and retirada_obrigatoria_ativa(item):
             nova_data = item.retirada_data or item.data_evento
-            nova_hora = item.retirada_hora or item.hora_fim or item.hora_inicio
+            nova_hora = _hora_retirada_operacional(a, item)
+            if nova_hora == _base_retirada_obrigatoria(item)[1]:
+                a.retirada_hora_base = None
         elif corrigir_existentes and a.tipo_evento == "entrega":
             nova_data = item.data_evento
             nova_hora = a.hora_inicio or item.hora_inicio
@@ -14071,7 +14116,7 @@ def _retorno_operacao_parceria(item: Agenda, erro="", equipe_id=None):
     return RedirectResponse("/painel/reservas?" + urlencode(params), status_code=303)
 
 
-def _validar_horario_roteiro_parceira(item: Agenda, data_operacao: str, previsao_entrega: str):
+def _validar_horario_roteiro_parceira(item: Agenda, data_operacao: str, previsao_entrega: str, confirmar_retirada_obrigatoria=False):
     sol = item.solicitacao
     try:
         dia = date.fromisoformat(data_operacao)
@@ -14083,9 +14128,7 @@ def _validar_horario_roteiro_parceira(item: Agenda, data_operacao: str, previsao
             raise ValueError(f"A entrega não pode ser posterior ao início do evento ({sol.data_evento:%d/%m/%Y} às {sol.hora_inicio:%H:%M}).")
     elif item.tipo_evento == "retirada":
         if retirada_obrigatoria_ativa(sol):
-            esperado = (sol.retirada_data or sol.data_evento, sol.retirada_hora or sol.hora_fim or sol.hora_inicio)
-            if (dia, hora) != esperado:
-                raise ValueError("Respeite a data e o horário de retirada obrigatória do contrato.")
+            _validar_ajuste_retirada_obrigatoria(item, sol, dia, hora, confirmar_retirada_obrigatoria)
         else:
             fim = sol.hora_fim or sol.hora_inicio
             dia_fim = sol.data_evento + timedelta(days=1) if fim < sol.hora_inicio else sol.data_evento
@@ -14100,7 +14143,8 @@ def _validar_horario_roteiro_parceira(item: Agenda, data_operacao: str, previsao
 def roteirizar_operacao_parceira(agenda_id: int, request: Request,
         data_operacao: str = Form(...), previsao_entrega: str = Form(...),
         equipe_id: int = Form(0), db: Session = Depends(get_db),
-        empresa: Empresa = Depends(empresa_logada)):
+        empresa: Empresa = Depends(empresa_logada),
+        confirmar_retirada_obrigatoria: bool = Form(False)):
     item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
     if item.status_operacional != "pendente":
         return _retorno_operacao_parceria(item, "Somente operações pendentes podem ser roteirizadas.")
@@ -14111,7 +14155,10 @@ def roteirizar_operacao_parceira(agenda_id: int, request: Request,
     elif equipe_id:
         raise HTTPException(403, "Equipe não permitida.")
     try:
-        dia, hora = _validar_horario_roteiro_parceira(item, data_operacao, previsao_entrega)
+        dia, hora = _validar_horario_roteiro_parceira(item, data_operacao, previsao_entrega, confirmar_retirada_obrigatoria)
+        if item.tipo_evento == "retirada" and retirada_obrigatoria_ativa(item.solicitacao):
+            item.retirada_hora_base = _validar_ajuste_retirada_obrigatoria(
+                item, item.solicitacao, dia, hora, confirmar_retirada_obrigatoria)
     except ValueError as exc:
         return _retorno_operacao_parceria(item, str(exc))
     antes = f"{item.data:%d/%m/%Y} {item.hora_inicio:%H:%M}"
@@ -14125,6 +14172,8 @@ def roteirizar_operacao_parceira(agenda_id: int, request: Request,
     usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
     equipe_nome = equipes[equipe_id].nome if equipe_id else "Sem equipe"
     registro = f"[{agora_utc()}] Roteiro da parceira {empresa.nome}: {usuario} — {equipe_nome}, {antes} → {dia:%d/%m/%Y} {hora:%H:%M}."
+    if item.tipo_evento == "retirada" and retirada_obrigatoria_ativa(item.solicitacao) and confirmar_retirada_obrigatoria is True:
+        registro += " Alteração confirmada do horário de retirada obrigatória."
     item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\n" + registro).strip()
     db.commit()
     return _retorno_operacao_parceria(item, equipe_id=equipe_id)
@@ -14991,7 +15040,9 @@ def detalhe_solicitacao(solicitacao_id: int, request: Request, db: Session = Dep
     ).first())
     if not item:
         raise HTTPException(404)
-    total_pagamentos_carregado = _total_pagamentos_com_repasse(db, item, sum(float(p.valor or 0) for p in (item.pagamentos or [])))
+    total_pagamentos_locais = sum(float(p.valor or 0) for p in (item.pagamentos or [])
+                                   if p.empresa_id == empresa.id)
+    total_pagamentos_carregado = _total_pagamentos_com_repasse(db, item, total_pagamentos_locais)
     if round(float(item.valor_pago or 0), 2) != round(total_pagamentos_carregado, 2):
         _aplicar_total_pagamento_solicitacao(item, total_pagamentos_carregado)
         db.commit()
@@ -15030,6 +15081,8 @@ def detalhe_solicitacao(solicitacao_id: int, request: Request, db: Session = Dep
     return templates.TemplateResponse("admin/solicitacao_detalhe.html",
                                       {"request": request, "item": item, "empresa": empresa, "produtos": produtos,
                                        "contratos": contratos, "empresas_transferencia": empresas_transferencia,
+                                       "repasse_automatico": _valor_repasse_recebido(total_pagamentos_locais),
+                                       "ids_repasse_externo": {e.id for e in empresas_transferencia if not _empresa_repasse_interno(e)},
                                        "diagnostico_repasse": _diagnostico_repasse_estoque(db, item),
                                        "mensagens": mensagens, "cobrancas_infinitepay": cobrancas_infinitepay,
                                        "infinitepay_ttl_horas": INFINITEPAY_CHECKOUT_TTL_HOURS,
@@ -15354,6 +15407,80 @@ def atualizar_responsavel_contrato(
     return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?responsavel_atualizado=1", status_code=303)
 
 
+def _planejar_conversao_parceria(agendas, origem_id, empresa_id, destino_id):
+    """Só a parceria pendente da origem para a mesma empresa pode ser convertida."""
+    roteiros = {}
+    for a in agendas:
+        if (a.solicitacao_id != origem_id or a.empresa_id != empresa_id
+                or not destino_id or a.empresa_parceira_id != destino_id):
+            return {}, "Existe uma parceria com outra empresa ou em uma cópia do contrato. Recolha a operação antes de alterar ou remover o repasse."
+        if a.status_operacional != "pendente":
+            return {}, "A operação da parceira já está em andamento. Confirme que não houve entrega/retirada e volte a operação para pendente antes do repasse."
+        if a.tipo_evento not in {"entrega", "retirada"} or a.tipo_evento in roteiros:
+            return {}, "Há operações de parceria duplicadas ou inválidas. Revise a Operação antes do repasse."
+        roteiros[a.tipo_evento] = {
+            "data": a.data, "hora_inicio": a.hora_inicio,
+            "previsao_entrega": a.previsao_entrega,
+            "retirada_hora_base": getattr(a, "retirada_hora_base", None),
+            "equipe_id": a.equipe_parceira_id, "roteirizado": bool(a.roteiro_parceira_salvo),
+            "observacoes": a.observacoes_operacionais or "", "instrucoes": a.instrucoes_parceira or "",
+        }
+    return roteiros, ""
+
+
+def _aplicar_roteiros_conversao_parceria(db, copia, destino, roteiros):
+    """Converte dados operacionais pendentes em rota própria da executora."""
+    db.flush()
+    eventos = db.query(Agenda).filter_by(empresa_id=destino.id, solicitacao_id=copia.id).with_for_update().all()
+    equivalentes = {a.tipo_evento: a for a in eventos}
+    equipes = {e.id for e in db.query(Equipe).filter_by(empresa_id=destino.id, ativa=True).all()}
+    for tipo, roteiro in roteiros.items():
+        a = equivalentes.get(tipo)
+        if not a:
+            a = Agenda(empresa_id=destino.id, solicitacao_id=copia.id, tipo_evento=tipo,
+                data=roteiro["data"] or copia.data_evento,
+                hora_inicio=roteiro["hora_inicio"] or copia.hora_inicio,
+                titulo=f"{nome_item_reserva(copia)} - {copia.cliente.nome if copia.cliente else 'Cliente'}",
+                bairro=copia.bairro, status_operacional="pendente")
+            db.add(a)
+        if a.status_operacional != "pendente":
+            raise HTTPException(409, "A operação de destino já está em andamento ou concluída.")
+        # Mantém o horário escolhido pela parceira caso seja válido para o
+        # contrato atual. Um ajuste obrigatório confirmado também é preservado.
+        if roteiro["roteirizado"] or roteiro.get("retirada_hora_base"):
+            data_roteiro = roteiro["data"]
+            hora_roteiro = roteiro["hora_inicio"]
+            if data_roteiro and hora_roteiro:
+                try:
+                    if tipo == "retirada" and retirada_obrigatoria_ativa(copia):
+                        base = _base_retirada_obrigatoria(copia)[2]
+                        confirmado = roteiro.get("retirada_hora_base") == base
+                        dia, hora = _validar_horario_roteiro_parceira(
+                            SimpleNamespace(solicitacao=copia, tipo_evento=tipo),
+                            data_roteiro.isoformat(), hora_roteiro.strftime("%H:%M"), confirmado)
+                        a.retirada_hora_base = base if hora != _base_retirada_obrigatoria(copia)[1] else None
+                    else:
+                        dia, hora = _validar_horario_roteiro_parceira(
+                            SimpleNamespace(solicitacao=copia, tipo_evento=tipo),
+                            data_roteiro.isoformat(), hora_roteiro.strftime("%H:%M"))
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+                a.data = dia
+                a.hora_inicio = hora
+                a.previsao_entrega = hora.strftime("%H:%M")
+            if roteiro["roteirizado"]:
+                eid = roteiro["equipe_id"]
+                a.equipe_id = eid if eid in equipes else None
+                a.roteirizado = bool(a.equipe_id) or not _empresa_modulo_ativo(destino, "equipes")
+        detalhe = "\n".join(x for x in (roteiro["observacoes"], roteiro["instrucoes"],
+                    "Parceria operacional convertida em repasse total.") if x)
+        a.observacoes_operacionais = "\n".join(x for x in (a.observacoes_operacionais, detalhe) if x)
+        a.empresa_parceira_id = None
+        a.equipe_parceira_id = None
+        a.roteiro_parceira_salvo = False
+        a.instrucoes_parceira = None
+
+
 @app.post("/painel/solicitacao/{solicitacao_id}/transferir")
 def transferir_solicitacao_empresa(
     solicitacao_id: int,
@@ -15375,11 +15502,6 @@ def transferir_solicitacao_empresa(
     for eid in sorted(ids_empresas):
         _bloquear_estoque_antes_de_reservar(db, eid)
     db.refresh(item, with_for_update=True)
-    if db.query(Agenda.id).filter(
-        Agenda.solicitacao_id.in_([sid for sid in (item.id, item.transferencia_copia_id) if sid]),
-        Agenda.empresa_parceira_id.isnot(None), Agenda.status_operacional != "concluido",
-    ).first():
-        raise HTTPException(409, "Recolha ou conclua a parceria operacional antes de realizar o repasse total.")
     if not item.transferencia_copia_id and item.empresa_transferida_id:
         legadas = db.query(Solicitacao).filter_by(transferencia_origem_id=item.id,
             empresa_id=item.empresa_transferida_id, cancelado_em=None).all()
@@ -15387,6 +15509,21 @@ def transferir_solicitacao_empresa(
             return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote('Existem várias cópias ativas deste repasse. Revise os contratos antes de continuar.')}#transferencia-contrato", status_code=303)
         if legadas:
             item.transferencia_copia_id = legadas[0].id
+    # Conversão de parceria pendente para repasse total à MESMA executora.
+    # Trava os cards antes de validar; nenhuma alteração é feita até o estoque
+    # de destino ser aprovado. Parceria com terceiro ou etapa em curso continua
+    # protegida, inclusive em cópias antigas localizadas acima.
+    ids_contratos = [sid for sid in (item.id, item.transferencia_copia_id) if sid]
+    agendas_parceria = db.query(Agenda).filter(
+        Agenda.solicitacao_id.in_(ids_contratos),
+        Agenda.empresa_parceira_id.isnot(None),
+        Agenda.status_operacional != "concluido",
+    ).with_for_update().all()
+    roteiros_parceria, motivo_parceria = _planejar_conversao_parceria(
+        agendas_parceria, item.id, empresa.id, empresa_destino_id)
+    if motivo_parceria:
+        db.rollback()
+        return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(motivo_parceria)}#transferencia-contrato", status_code=303)
     # Uma previsão/roteirização não é uma entrega. A agenda só bloqueia
     # definitivamente quando existe etapa fisicamente concluída.
     for sid in (item.id, item.transferencia_copia_id):
@@ -15447,14 +15584,18 @@ def transferir_solicitacao_empresa(
     if not destino or not destino.ativa or destino.id == empresa.id:
         raise HTTPException(400, "Empresa de destino inválida.")
 
-    destino_e_interno = (destino.nome or "").strip().lower() not in {"outros", "outro", "externo", "empresa externa"}
+    destino_e_interno = _empresa_repasse_interno(destino)
+    if roteiros_parceria and not destino_e_interno:
+        db.rollback()
+        return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote('Recolha a parceria antes de realizar um repasse externo.')}#transferencia-contrato", status_code=303)
 
     if destino_e_interno:
-        # Em transferência interna, o que a Empresa A deve à B é o valor que ela já recebeu
-        # do cliente. Esse valor deixa de ser conta a receber do cliente na Empresa B.
-        repasse = max(float(item.valor_pago or 0), 0)
-        if repasse <= 0 and item.sinal_recebido:
-            repasse = max(float(item.sinal or 0), 0)
+        # Releia os pagamentos da origem após travar o contrato. O valor da
+        # tela, valor_pago em cache e o sinal previsto nunca geram débito por si.
+        total_recebido = db.query(func.coalesce(func.sum(Pagamento.valor), 0)).filter_by(
+            empresa_id=empresa.id, solicitacao_id=item.id).scalar()
+        repasse = _valor_repasse_recebido(total_recebido)
+        _aplicar_total_pagamento_solicitacao(item, repasse)
     else:
         # Para "Outros"/externos, preserva exatamente a regra antiga.
         repasse = max(texto_para_float(valor_repasse or "0"), 0)
@@ -15496,7 +15637,9 @@ def transferir_solicitacao_empresa(
                         pd = db.get(ProdutoServico, pid)
                         if po and pd and not po.eh_combo and not pd.eh_combo and po.tipo_cadastro == pd.tipo_cadastro == 'principal':
                             escolhas.setdefault(linha.id, pid)
-            _sincronizar_copia_transferencia(db, item, destino, escolhas)
+            copia = _sincronizar_copia_transferencia(db, item, destino, escolhas)
+            if roteiros_parceria:
+                _aplicar_roteiros_conversao_parceria(db, copia, destino, roteiros_parceria)
         except HTTPException as exc:
             db.rollback()
             return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc.detail))}#transferencia-contrato", status_code=303)
@@ -22891,7 +23034,8 @@ def atualizar_roteiro(
         link_localizacao: str = Form(""),
         instrucoes_parceira: str = Form(""),
         db: Session = Depends(get_db),
-        empresa: Empresa = Depends(empresa_logada)
+        empresa: Empresa = Depends(empresa_logada),
+        confirmar_retirada_obrigatoria: bool = Form(False)
 ):
     responsavel = str(equipe_id or "").strip()
     if responsavel.startswith("empresa:"):
@@ -22962,6 +23106,16 @@ def atualizar_roteiro(
         destino = urlunparse((partes.scheme, partes.netloc, partes.path, partes.params, urlencode(qs), partes.fragment))
         return RedirectResponse(destino, status_code=303)
 
+    retirada_bloqueada = bool(item.tipo_evento == "retirada" and item.solicitacao and retirada_obrigatoria_ativa(item.solicitacao))
+    if retirada_bloqueada:
+        dia_base, _, _ = _base_retirada_obrigatoria(item.solicitacao)
+        try:
+            dia_retirada = date.fromisoformat(data_operacao or data_evento) if (data_operacao or data_evento) else dia_base
+            hora_retirada = datetime.strptime(previsao_entrega, "%H:%M").time() if previsao_entrega else _hora_retirada_operacional(item, item.solicitacao)
+            base_ajuste = _validar_ajuste_retirada_obrigatoria(item, item.solicitacao, dia_retirada, hora_retirada, confirmar_retirada_obrigatoria)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     item.previsao_entrega = previsao_entrega
     item.equipe_id = equipe.id if equipe else None
     item.empresa_parceira_id = parceiro.id if parceiro else None
@@ -22971,8 +23125,6 @@ def atualizar_roteiro(
     item.roteirizado = True
     item.link_localizacao = link_localizacao
     item.status_operacional = novo_status
-
-    retirada_bloqueada = bool(item.tipo_evento == "retirada" and item.solicitacao and retirada_obrigatoria_ativa(item.solicitacao))
 
     nova_data = None
     data_informada = (data_operacao or data_evento or "").strip()
@@ -22998,9 +23150,10 @@ def atualizar_roteiro(
         item.previsao_entrega = previsao_entrega
         item.hora_inicio = nova_hora
     elif retirada_bloqueada:
-        item.data = item.solicitacao.retirada_data or item.solicitacao.data_evento
-        item.hora_inicio = item.solicitacao.retirada_hora or item.solicitacao.hora_fim or item.solicitacao.hora_inicio
-        item.previsao_entrega = item.hora_inicio.strftime("%H:%M") if item.hora_inicio else ""
+        item.data = dia_retirada
+        item.hora_inicio = hora_retirada
+        item.retirada_hora_base = base_ajuste
+        item.previsao_entrega = hora_retirada.strftime("%H:%M")
 
     # Marca visualmente que este card já foi roteirizado.
     # A cor cinza clara da tela usa este marcador dentro do histórico.
@@ -23013,6 +23166,8 @@ def atualizar_roteiro(
         f"{item.data.strftime('%d/%m/%Y') if item.data else '-'} "
         f"{item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '-'}."
     )
+    if retirada_bloqueada and hora_anterior != item.hora_inicio:
+        registro += " Alteração confirmada do horário de retirada obrigatória."
     if parceiro:
         registro += f" Responsável externo: {parceiro.nome}."
     item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\n" + registro).strip()
