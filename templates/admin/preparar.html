@@ -101,7 +101,16 @@
         <div class="preparo-acoes form-operacao">
             <div class="descricao-roteiro"><span><b>Destino:</b> {{ endereco_loja_operacao or 'Cadastre o endereço da loja na Inteligência' }}</span></div>
             <div class="tempo-operacao-calculado" data-tempo-detalhe hidden></div>
-            <p class="texto-discreto">Pausa manual. Não altera entrega, retirada, contrato ou ordem da rota.</p>
+            <p class="texto-discreto">Pausa manual. Não altera entrega, retirada ou contrato.</p>
+            {% if not pausa_concluida %}
+            <form method="post" action="/painel/reservas/pausa-loja/{{ p.id }}/editar-hora" class="form-editar-hora-pausa">
+                <label for="hora-pausa-{{ p.id }}">Editar horário da parada</label>
+                <div class="editar-hora-pausa-campos">
+                    <input id="hora-pausa-{{ p.id }}" type="time" name="hora_pausa" value="{{ p.hora_inicio.strftime('%H:%M') if p.hora_inicio else '' }}" required>
+                    <button type="submit" class="botao-mini principal"><i class="bi bi-pencil-square"></i> Salvar horário</button>
+                </div>
+            </form>
+            {% endif %}
             <div class="acoes-rota operacao-acoes-novas">
                 {% if endereco_loja_operacao %}
                 <a class="botao-mini botao-rota btn-krj-route" href="{{ url_maps_loja }}" target="_blank" rel="noopener" data-waze="{{ url_waze_loja }}" data-destino="{{ endereco_loja_operacao|e }}" data-maps="{{ url_maps_loja }}">Iniciar rota</a>
@@ -784,6 +793,7 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
 </script>
 
 <style>
+    .form-editar-hora-pausa{margin:10px 0 14px}.form-editar-hora-pausa label{display:block;margin-bottom:5px;font-weight:700}.editar-hora-pausa-campos{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.editar-hora-pausa-campos input{width:auto;min-width:125px}.editar-hora-pausa-campos button{white-space:nowrap}
     .google-sync-status{margin:10px 0!important}.google-sync-form{margin:0!important}.operacao-ferramentas{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 14px}.operacao-ferramentas form{margin:0}.adicionar-pausa-loja{position:relative}.adicionar-pausa-loja>summary{list-style:none;cursor:pointer}.adicionar-pausa-loja>summary::-webkit-details-marker{display:none}.adicionar-pausa-loja[open] .form-pausa-loja{display:block}.form-pausa-loja{position:absolute;z-index:20;right:0;top:42px;width:min(620px,92vw);background:#fff;border:1px solid #dbe3ee;border-radius:14px;padding:14px;box-shadow:0 18px 48px rgba(15,23,42,.16)}.pausa-loja{border-left:4px solid #8b5cf6!important}.pausa-loja .bolinha-pausa{background:#8b5cf6!important}.pausa-loja .operacao-info-card em{background:#ede9fe;color:#5b21b6}.tempo-equipe-resumo,.tempo-operacao-resumo{font-weight:800;color:#1d4ed8!important}.tempo-operacao-calculado{margin:8px 0;padding:10px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-weight:800;font-size:13px}.solicitar-pagamento-saldo{width:100%;justify-content:center;margin:8px 0;background:#16a34a!important;color:#fff!important}.acoes-rota form{margin:0}
     .observacoes-contrato-operacao{background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:10px 12px;margin:8px 0}
     .observacoes-contrato-operacao b{display:block;margin-bottom:4px}

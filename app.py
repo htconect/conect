@@ -14159,6 +14159,47 @@ def criar_pausa_operacao_loja(
     return RedirectResponse(request.headers.get("referer") or "/painel/reservas", status_code=303)
 
 
+@app.post("/painel/reservas/pausa-loja/{pausa_id}/editar-hora")
+def editar_hora_pausa_operacao_loja(
+    pausa_id: int,
+    request: Request,
+    hora_pausa: str = Form(...),
+    db: Session = Depends(get_db),
+    empresa: Empresa = Depends(empresa_logada),
+):
+    """Corrige apenas o horário da pausa manual, preservando o registro."""
+    pausa = db.query(PausaOperacional).filter_by(id=pausa_id, empresa_id=empresa.id).with_for_update().first()
+    if not pausa:
+        raise HTTPException(404)
+    permitidas = {e.id for e in equipes_visiveis_usuario(request, db, empresa.id)}
+    if pausa.equipe_id not in permitidas:
+        raise HTTPException(403)
+    if pausa.status == "concluido":
+        raise HTTPException(409, "Esta pausa já foi encerrada.")
+    try:
+        hora_obj = datetime.strptime((hora_pausa or "").strip(), "%H:%M").time()
+    except ValueError:
+        raise HTTPException(400, "Informe uma hora válida para a pausa.")
+
+    # O card muda de posição naturalmente pela ordenação cronológica do GET.
+    # Não altera data, equipe, status, contratos nem rotas inteligentes.
+    dia = pausa.data.isoformat()
+    equipe_id = pausa.equipe_id
+    pausa.hora_inicio = hora_obj
+    db.commit()
+
+    # Mantém os filtros atuais, sem permitir um redirecionamento externo.
+    referer = urlparse(request.headers.get("referer") or "")
+    if referer.path == "/painel/reservas":
+        destino = "/painel/reservas" + ("?" + referer.query if referer.query else "")
+    else:
+        destino = "/painel/reservas?" + urlencode({
+            "data_inicial": dia, "data_final": dia, "equipe_id": equipe_id,
+            "mostrar_entregas": "1", "mostrar_retiradas": "1",
+        })
+    return RedirectResponse(destino, status_code=303)
+
+
 @app.post("/painel/reservas/pausa-loja/{pausa_id}/concluir")
 def concluir_pausa_operacao_loja(
     pausa_id: int,

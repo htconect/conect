@@ -57,6 +57,7 @@
           {% if empresa is defined and empresa and empresa.modulo_cupons_ativo %}<a href="/painel/cupons"><i class="bi bi-ticket-perforated"></i> Cupons</a>{% endif %}
           {% if request.session.get('acesso_total') %}<a href="/painel/configuracoes"><i class="bi bi-sliders"></i> Configurações avançadas</a>{% endif %}
           <strong>Consultas</strong>
+          {% if empresa is defined and empresa and empresa.inteligencia_ativa and (request.session.get('acesso_total') or request.session.get('acessos', {}).get('operacao')) %}<a href="/painel/inteligencia-logistica"><i class="bi bi-stars"></i> Inteligência</a>{% endif %}
           <a href="/painel/relatorios"><i class="bi bi-bar-chart-line"></i> Relatórios</a>
           <a href="/painel/marketing"><i class="bi bi-megaphone"></i> Origem e campanhas</a>
           {% if not (empresa is defined and empresa and empresa.financeiro_simplificado) %}<a href="/painel/evolucao-financeira"><i class="bi bi-graph-up-arrow"></i> Evolução financeira</a>{% endif %}
@@ -508,9 +509,9 @@ button:disabled, .botao:disabled, .botao[aria-disabled="true"]{transform:none!im
   <a class="nav-item {% if request.url.path.startswith('/painel/financeiro') or request.url.path.startswith('/painel/evolucao-financeira') %}ativo{% endif %}" href="/painel/financeiro">
     <i class="bi {{ 'bi-cash-coin' if empresa is defined and empresa and empresa.financeiro_simplificado else 'bi-bank' }}"></i><span>{{ 'Recebimentos' if empresa is defined and empresa and empresa.financeiro_simplificado else 'Financeiro' }}</span>
   </a>
-  {% if empresa is defined and empresa and empresa.inteligencia_ativa %}<a class="nav-item {% if request.url.path.startswith('/painel/inteligencia-logistica') %}ativo{% endif %}" href="/painel/inteligencia-logistica">
-    <i class="bi bi-stars"></i><span>Inteligência</span>
-  </a>{% endif %}
+  <a class="nav-item {% if request.url.path.startswith('/painel/vitrine') %}ativo{% endif %}" href="/painel/vitrine">
+    <i class="bi bi-shop"></i><span>Vitrine</span>
+  </a>
 </nav>
 {% endif %}
 
