@@ -13642,6 +13642,74 @@ def _mapa_equipamentos_carregados(solicitacoes):
     return mapa
 
 
+def _lista_opcionais_operacao(timeline):
+    """Checklist a partir dos cards VISÍVEIS, sem consultas nem dados financeiros.
+
+    A mesma reserva pode ter entrega e retirada no filtro. Seus opcionais
+    físicos são contados uma vez; todas as etapas aparecem ao lado do cliente.
+    """
+    contratos = {}
+    for linha in timeline:
+        tipo_linha = linha.get("tipo_linha")
+        if tipo_linha == "agenda":
+            a = linha["agenda"]
+            sol = a.solicitacao
+            if not sol:
+                continue
+            sid = sol.id
+            cliente = sol.cliente.nome if sol.cliente else "Cliente"
+            opcionais = [{"nome": op.nome, "quantidade": op.quantidade}
+                         for op in sol.opcionais_contrato if op.empresa_id == sol.empresa_id]
+            tipo, dia, status = a.tipo_evento, a.data, a.status_operacional
+            parceria = ""
+        elif tipo_linha == "parceria":
+            # O DTO da parceria já é restrito aos dados operacionais permitidos.
+            d = linha["dados"]
+            sid = d["contrato_id"]
+            cliente = d["contatos"][0]["nome"] if d["contatos"] else "Cliente"
+            opcionais = d["opcionais"]
+            tipo, dia, status = d["tipo"], d["data"], d["status"]
+            parceria = ("Enviada para " + d["parceira"] if linha.get("enviado")
+                        else "Recebida de " + d["origem"])
+        else:
+            continue  # Parada na loja não é um contrato.
+        reg = contratos.setdefault(sid, {"cliente": cliente or "Cliente",
+                                            "opcionais": opcionais, "etapas": []})
+        etapa = ("Retirar" if tipo == "retirada" else "Entregar")
+        if dia:
+            etapa += " " + dia.strftime("%d/%m/%Y")
+        if parceria:
+            etapa += " · " + parceria
+        if status == "concluido":
+            etapa += " · Encerrado"
+        if etapa not in reg["etapas"]:
+            reg["etapas"].append(etapa)
+
+    grupos = {}
+    total = 0
+    contratos_com_opcionais = 0
+    for sid, reg in contratos.items():
+        locais = {}
+        for op in reg["opcionais"]:
+            qtd = max(0, int(op.get("quantidade") or 0))
+            nome = str(op.get("nome") or "Opcional").strip() or "Opcional"
+            if not qtd:
+                continue
+            chave = " ".join(nome.split()).casefold()
+            grupo = locais.setdefault(chave, {"nome": nome, "quantidade": 0})
+            grupo["quantidade"] += qtd
+        if locais:
+            contratos_com_opcionais += 1
+        for chave, op in locais.items():
+            grupo = grupos.setdefault(chave, {"nome": op["nome"], "quantidade": 0, "contratos": []})
+            grupo["quantidade"] += op["quantidade"]
+            total += op["quantidade"]
+            grupo["contratos"].append({"id": sid, "cliente": reg["cliente"],
+                "quantidade": op["quantidade"], "etapas": reg["etapas"]})
+    return {"grupos": sorted(grupos.values(), key=lambda g: g["nome"].casefold()),
+            "total": total, "contratos": contratos_com_opcionais}
+
+
 def _mostrar_parcerias_operacao(query, autorizado: bool) -> bool:
     """Inclui parcerias por padrão; só um desmarque explícito do formulário as oculta."""
     if not autorizado:
@@ -13762,6 +13830,7 @@ def preparar_reservas(
             joinedload(Agenda.solicitacao).joinedload(Solicitacao.cliente),
             joinedload(Agenda.solicitacao).joinedload(Solicitacao.produto),
             joinedload(Agenda.solicitacao).selectinload(Solicitacao.itens),
+            joinedload(Agenda.solicitacao).selectinload(Solicitacao.opcionais_contrato),
             joinedload(Agenda.solicitacao).selectinload(Solicitacao.pagamentos),
         )
         .join(Cliente, Solicitacao.cliente_id == Cliente.id)
@@ -13960,6 +14029,7 @@ def preparar_reservas(
         "empresa": empresa,
         "itens": itens,
         "itens_timeline": itens_timeline,
+        "lista_opcionais": _lista_opcionais_operacao(itens_timeline),
         "parceiros_operacionais": parceiros if pode_gerir_parcerias else [],
         "pode_ver_parcerias": pode_ver_parcerias, "mostrar_parcerias": mostrar_parcerias,
         "itens_google": itens + [a for a in compartilhadas if a.empresa_id == empresa.id],
