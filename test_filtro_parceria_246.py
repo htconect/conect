@@ -27,8 +27,11 @@ class DB:
     def query(self,*args):
         return self
     def filter_by(self,**kwargs):
-        assert kwargs["tipo_evento"]=="retirada"
+        if "tipo_evento" in kwargs:
+            assert kwargs["tipo_evento"]=="retirada"
         assert kwargs["empresa_id"]==1
+        return self
+    def with_for_update(self):
         return self
     def first(self):
         return self.retirada
@@ -43,7 +46,7 @@ class FiltroParceriaTest(unittest.TestCase):
     def setUpClass(cls):
         cls.modo=staticmethod(extrair("_mostrar_parcerias_operacao"))
         cls.criar=staticmethod(extrair("_criar_ou_obter_retirada_prevista",
-            Session=DB,Solicitacao=object,_previsao_retirada_operacional=lambda s,a:(date(2026,12,12),time(8)),
+            Session=DB,Solicitacao=NS(id=object()),_previsao_retirada_operacional=lambda s,a:(date(2026,12,12),time(8)),
             nome_item_reserva=lambda sol:"Portátil"))
 
     def test_filtro_marcado_por_padrao_sem_alterar_permissoes(self):

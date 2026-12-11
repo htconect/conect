@@ -1391,8 +1391,8 @@ def recalcular_valores_reservas(db: Session):
 def limpar_agenda_operacional(db: Session):
     """
     Remove duplicidade operacional.
-    Regra atual: a reserva nasce com ENTREGA.
-    A RETIRADA nasce ao concluir a entrega, exceto quando o cliente exigiu retirada obrigatória.
+    Regra atual: a reserva aprovada nasce com ENTREGA e RETIRADA.
+    Não remove uma busca futura por a entrega ainda estar pendente.
     """
     alterou = False
     reservas = db.query(Solicitacao).all()
@@ -1405,11 +1405,6 @@ def limpar_agenda_operacional(db: Session):
         )
         entregas = [e for e in eventos if (e.tipo_evento or "entrega") == "entrega"]
         retiradas = [e for e in eventos if e.tipo_evento == "retirada"]
-
-        if not entregas and eventos:
-            eventos[0].tipo_evento = "entrega"
-            entregas = [eventos[0]]
-            alterou = True
 
         if entregas:
             principal = entregas[0]
@@ -1427,25 +1422,16 @@ def limpar_agenda_operacional(db: Session):
                 db.delete(duplicado)
                 alterou = True
 
-        if retirada_obrigatoria_ativa(reserva):
+        if retirada_obrigatoria_ativa(reserva) and contrato_aprovado_para_operacao(reserva):
             criar_ou_atualizar_retirada_obrigatoria(db, reserva)
             alterou = True
-            if len(retiradas) > 1:
-                for duplicada in retiradas[1:]:
-                    db.delete(duplicada)
-                    alterou = True
             continue
 
-        # Retiradas comuns só devem existir depois que a entrega foi concluída.
-        entrega_concluida = bool(entregas and entregas[0].status_operacional == "concluido")
-        if not entrega_concluida:
-            for retirada in retiradas:
-                db.delete(retirada)
-                alterou = True
-        elif len(retiradas) > 1:
-            for duplicada in retiradas[1:]:
-                db.delete(duplicada)
-                alterou = True
+        # A busca comum também é uma operação planejada desde a confirmação.
+        # Não apagar nenhuma busca existente nesta manutenção.
+        if not retiradas and entregas and contrato_aprovado_para_operacao(reserva):
+            _criar_ou_obter_retirada_prevista(db, reserva, entregas[0])
+            alterou = True
 
     if alterou:
         db.commit()
@@ -4887,6 +4873,7 @@ def startup():
     # Nunca bloquear o bind da porta do Render por causa de uma migração de dados.
     # A migração é idempotente e roda em background; app_migrations impede repetição.
     _iniciar_migracao_precos_v106_em_background()
+    _iniciar_recuperacao_buscas_em_background()
 
     # Produção: as migrações já foram executadas. Não bloquear a abertura da porta
     # do Render com inspeções/migrações de banco a cada deploy. Para uma manutenção
@@ -5037,15 +5024,19 @@ def criar_ou_atualizar_retirada_obrigatoria(db: Session, item: Solicitacao):
     )
 
     if not retirada_obrigatoria_ativa(item):
-        # Se a busca obrigatória foi removida e a busca ainda não foi executada, remove o card especial.
-        if retirada and retirada.status_operacional != "concluido":
-            db.delete(retirada)
+        # A reserva continua precisando de retirada, mesmo sem horário obrigatório.
+        # Nunca apagar o card, que pode estar roteirizado ou atribuído a uma parceira.
         return
 
     data_retirada = item.retirada_data or item.data_evento
     hora_retirada = item.retirada_hora or item.hora_fim or item.hora_inicio
     titulo_base = f"{nome_item_reserva(item)} - {item.cliente.nome if item.cliente else 'Cliente'}"
 
+    if not retirada:
+        # Serializa a criação com a recuperação de buscas e demais confirmações.
+        db.query(Solicitacao.id).filter_by(id=item.id, empresa_id=item.empresa_id).with_for_update().first()
+        retirada = db.query(Agenda).filter_by(empresa_id=item.empresa_id,
+            solicitacao_id=item.id, tipo_evento="retirada").first()
     if not retirada:
         retirada = Agenda(
             empresa_id=item.empresa_id,
@@ -5122,6 +5113,10 @@ def sincronizar_datas_operacao_com_contrato(
             nova_hora = _hora_retirada_operacional(a, item)
             if nova_hora == _base_retirada_obrigatoria(item)[1]:
                 a.retirada_hora_base = None
+        elif mudou and a.tipo_evento == "retirada" and not a.roteirizado and not a.empresa_parceira_id:
+            # Uma busca ainda não planejada deve partir do novo contrato,
+            # inclusive quando acabou de ser criada na mesma remarcação.
+            nova_data, nova_hora = _previsao_retirada_operacional(item)
         elif corrigir_existentes and a.tipo_evento == "entrega":
             nova_data = item.data_evento
             nova_hora = a.hora_inicio or item.hora_inicio
@@ -5209,7 +5204,10 @@ def criar_eventos_operacionais(db: Session, item: Solicitacao):
         entrega.titulo = titulo_base
         entrega.bairro = item.bairro
 
-    criar_ou_atualizar_retirada_obrigatoria(db, item)
+    if retirada_obrigatoria_ativa(item):
+        criar_ou_atualizar_retirada_obrigatoria(db, item)
+    else:
+        _criar_ou_obter_retirada_prevista(db, item, entrega)
 
 def retirar_solicitacao_da_operacao(db: Session, item: Solicitacao):
     """Retira entrega/busca da operação sem apagar contrato, itens ou pagamentos.
@@ -5261,7 +5259,9 @@ def garantir_agenda_reservas(db: Session, empresa_id: int | None = None):
             .filter_by(empresa_id=reserva.empresa_id, solicitacao_id=reserva.id, tipo_evento="entrega")
             .first()
         )
-        if not existe or retirada_obrigatoria_ativa(reserva):
+        busca = db.query(Agenda.id).filter_by(empresa_id=reserva.empresa_id,
+            solicitacao_id=reserva.id, tipo_evento="retirada").first()
+        if not existe or not busca or retirada_obrigatoria_ativa(reserva):
             criar_eventos_operacionais(db, reserva)
             alterou = True
 
@@ -5281,19 +5281,18 @@ def _previsao_retirada_operacional(reserva: Solicitacao, entrega: Agenda | None 
         hora_prevista = reserva.retirada_hora or reserva.hora_fim or reserva.hora_inicio
         return data_prevista, hora_prevista
 
-    data_entrega = (entrega.data if entrega and entrega.data else reserva.data_evento)
-    if bool(getattr(reserva, "cortesia_retirada", False)):
-        # Vitrine com cortesia: a regra da empresa prevalece sobre o prazo antigo do item.
-        return data_entrega + timedelta(days=1), time(8, 0)
-
+    # Entrega antecipada não adianta o término do aluguel.
+    data_entrega = max(reserva.data_evento, entrega.data) if entrega and entrega.data else reserva.data_evento
     prazo_dias = 1
-    if reserva.produto and reserva.produto.prazo_retirada_dias is not None:
+    # Vitrine com cortesia: a regra da empresa prevalece sobre o prazo antigo do item.
+    if not bool(getattr(reserva, "cortesia_retirada", False)) and reserva.produto and reserva.produto.prazo_retirada_dias is not None:
         prazo_dias = max(0, int(reserva.produto.prazo_retirada_dias or 0))
 
     data_prevista = data_entrega + timedelta(days=prazo_dias)
-    # Retirada comum entra na rota a partir das 08:00; a roteirização pode
-    # posicioná-la depois conforme a sequência operacional.
-    return data_prevista, time(8, 0)
+    # Horário flexível, nunca antes do término do evento (inclusive pernoite).
+    fim = reserva.hora_fim or reserva.hora_inicio
+    dia_fim = reserva.data_evento + timedelta(days=1) if fim < reserva.hora_inicio else reserva.data_evento
+    return max((data_prevista, time(8, 0)), (dia_fim, fim))
 
 
 def _criar_ou_obter_retirada_prevista(db: Session, reserva: Solicitacao, entrega: Agenda | None = None) -> Agenda:
@@ -5303,6 +5302,14 @@ def _criar_ou_obter_retirada_prevista(db: Session, reserva: Solicitacao, entrega
         .filter_by(empresa_id=reserva.empresa_id, solicitacao_id=reserva.id, tipo_evento="retirada")
         .first()
     )
+    if retirada:
+        return retirada
+
+    # Bloqueio apenas quando falta a busca: evita criar duas em paralelo com
+    # o encerramento da entrega ou com a recuperação em segundo plano.
+    db.query(Solicitacao.id).filter_by(id=reserva.id, empresa_id=reserva.empresa_id).with_for_update().first()
+    retirada = db.query(Agenda).filter_by(empresa_id=reserva.empresa_id,
+        solicitacao_id=reserva.id, tipo_evento="retirada").first()
     if retirada:
         return retirada
 
@@ -5326,7 +5333,7 @@ def _criar_ou_obter_retirada_prevista(db: Session, reserva: Solicitacao, entrega
 
 
 def criar_retirada_apos_entrega(db: Session, entrega: Agenda):
-    """Ao concluir uma entrega, transforma a previsão da Inteligência em Operação real."""
+    """Ao concluir a entrega, garante a busca sem recriar ou alterar a rota existente."""
     reserva = entrega.solicitacao
     if not reserva:
         return
@@ -5336,6 +5343,73 @@ def criar_retirada_apos_entrega(db: Session, entrega: Agenda):
         return
 
     _criar_ou_obter_retirada_prevista(db, reserva, entrega)
+
+
+def _recuperar_buscas_ausentes(db: Session, lote=50):
+    """Repara somente buscas inexistentes de contratos válidos com entrega.
+
+    Não toca em buscas existentes (inclusive concluídas), não cria financeiro,
+    não atribui equipe/parceira e não depende da abertura da Operação.
+    """
+    ultima_id = 0
+    criadas = 0
+    tem_entrega = select(Agenda.id).where(
+        Agenda.empresa_id == Solicitacao.empresa_id,
+        Agenda.solicitacao_id == Solicitacao.id,
+        Agenda.tipo_evento == "entrega",
+    ).correlate(Solicitacao).exists()
+    tem_busca = select(Agenda.id).where(
+        Agenda.empresa_id == Solicitacao.empresa_id,
+        Agenda.solicitacao_id == Solicitacao.id,
+        Agenda.tipo_evento == "retirada",
+    ).correlate(Solicitacao).exists()
+    while True:
+        reservas = db.query(Solicitacao).filter(
+            Solicitacao.id > ultima_id,
+            Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+            _filtro_agenda_empresa_executora(), tem_entrega, ~tem_busca,
+        ).options(selectinload(Solicitacao.itens),
+                  joinedload(Solicitacao.produto), joinedload(Solicitacao.cliente)
+        ).order_by(Solicitacao.id).limit(lote).with_for_update(of=Solicitacao).all()
+        if not reservas:
+            db.commit()
+            return criadas
+        ultima_id = reservas[-1].id
+        # Solicitacao.agenda é uma relação legada escalar; consultamos os
+        # dois tipos explicitamente, em lote, respeitando empresa e contrato.
+        eventos = db.query(Agenda).filter(
+            Agenda.solicitacao_id.in_([r.id for r in reservas])
+        ).order_by(Agenda.id).all()
+        por_contrato = {}
+        for evento in eventos:
+            por_contrato.setdefault((evento.empresa_id, evento.solicitacao_id), []).append(evento)
+        for reserva in reservas:
+            if not contrato_aprovado_para_operacao(reserva):
+                continue
+            agendas = por_contrato.get((reserva.empresa_id, reserva.id), [])
+            entrega = next((a for a in agendas if a.tipo_evento == "entrega"), None)
+            if not entrega or any(a.tipo_evento == "retirada" for a in agendas):
+                continue
+            if retirada_obrigatoria_ativa(reserva):
+                criar_ou_atualizar_retirada_obrigatoria(db, reserva)
+            else:
+                _criar_ou_obter_retirada_prevista(db, reserva, entrega)
+            criadas += 1
+        db.commit()
+
+
+def _iniciar_recuperacao_buscas_em_background():
+    def executar():
+        db = SessionLocal()
+        try:
+            total = _recuperar_buscas_ausentes(db)
+            logger.info("Recuperação de buscas ausentes: %s criadas.", total)
+        except Exception:
+            db.rollback()
+            logger.exception("Falha na recuperação automática de buscas; será retomada no próximo startup.")
+        finally:
+            db.close()
+    threading.Thread(target=executar, name="connect-recuperar-buscas", daemon=True).start()
 
 
 MENSAGEM_ACEITE_PADRAO = (
@@ -23106,6 +23180,12 @@ def atualizar_roteiro(
         destino = urlunparse((partes.scheme, partes.netloc, partes.path, partes.params, urlencode(qs), partes.fragment))
         return RedirectResponse(destino, status_code=303)
 
+    if item.tipo_evento == "retirada" and novo_status == "concluido" and status_anterior != "concluido":
+        entrega_vinculada = db.query(Agenda).filter_by(empresa_id=empresa.id,
+            solicitacao_id=item.solicitacao_id, tipo_evento="entrega").first()
+        if not entrega_vinculada or entrega_vinculada.status_operacional != "concluido":
+            raise HTTPException(409, "Não é possível encerrar a busca antes de concluir a entrega.")
+
     retirada_bloqueada = bool(item.tipo_evento == "retirada" and item.solicitacao and retirada_obrigatoria_ativa(item.solicitacao))
     if retirada_bloqueada:
         dia_base, _, _ = _base_retirada_obrigatoria(item.solicitacao)
@@ -25831,11 +25911,12 @@ def _sincronizar_retirada_alterada(db: Session, item: Solicitacao, descricao: st
                                           tipo_evento="retirada").first()
     else:
         data_prevista, hora_prevista = _previsao_retirada_operacional(item, entrega)
-        if busca:
+        if busca and busca.status_operacional != "concluido":
             busca.data = data_prevista
             busca.hora_inicio = hora_prevista
+            busca.retirada_hora_base = None
             busca.previsao_entrega = hora_prevista.strftime("%H:%M")
-        elif entrega and entrega.status_operacional == "concluido":
+        elif not busca and entrega:
             busca = _criar_ou_obter_retirada_prevista(db, item, entrega)
     if busca:
         quem = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -27500,14 +27581,20 @@ def _montar_candidatos_rota(db: Session, empresa: Empresa, data_operacao: date, 
             retiradas_existentes.add(ag.solicitacao_id)
 
     # Retiradas previstas, inclusive antes de a entrega ser concluída.
-    # A Agenda tradicional só cria o card de busca após encerrar a entrega, mas a
-    # Inteligência precisa enxergar essa operação futura para planejar a semana.
+    # Compatibilidade com registros legados ainda sem card real de retirada.
     entregas_por_solicitacao = {
         ag.solicitacao_id: ag for ag in agendas if ag.tipo_evento == "entrega"
     }
+    # Mesmo que não apareça na equipe/filtro atual, uma busca real de outra
+    # equipe ou data não pode ser recriada como uma retirada sintética.
+    ids_busca_real = {r[0] for r in db.query(Agenda.solicitacao_id).filter(
+        Agenda.empresa_id == empresa.id,
+        Agenda.solicitacao_id.in_(list(entregas_por_solicitacao)),
+        Agenda.tipo_evento == "retirada",
+    ).all()} if entregas_por_solicitacao else set()
     for solicitacao_id, entrega in entregas_por_solicitacao.items():
         sol = entrega.solicitacao
-        if not sol or solicitacao_id in retiradas_existentes:
+        if not sol or solicitacao_id in retiradas_existentes or solicitacao_id in ids_busca_real:
             continue
 
         retirada_concluida = any(
