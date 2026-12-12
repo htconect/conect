@@ -167,6 +167,9 @@
           <small>{{ d.contatos[0].nome }} · {{ d.endereco.bairro or '-' }}</small>
           <em>{{ 'RETIRADA' if d.tipo == 'retirada' else 'ENTREGA' }} · PARCERIA</em>
           <small><b>{{ 'Enviada para ' ~ d.parceira if linha.enviado else 'Recebida de ' ~ d.origem }}</b></small>
+          <small class="saldo-parceria-resumo {{ 'saldo-pendente' if d.saldo_pendente else 'saldo-quitado' }}">
+            {% if d.saldo_pendente %}Falta receber: R$ {{ d.saldo_restante|moeda_br }}{% else %}Quitado{% endif %}
+          </small>
           {% if not linha.enviado %}<small class="tempo-equipe-resumo" data-equipe-tempo hidden></small><small class="tempo-operacao-resumo" data-tempo-resumo hidden></small>{% endif %}
         </div>
         <div class="status-rota-card {{ 'status-encerrado' if concluido else ('status-roteirizado' if d.roteiro_parceira_salvo or d.status == 'a_caminho' else 'status-nao-roteirizado') }}">
@@ -246,6 +249,10 @@
           </form>
         </div>
         {% endif %}
+        <div class="falta-receber-operacao saldo-parceria-detalhe {{ 'saldo-pendente' if d.saldo_pendente else 'saldo-quitado' }}">
+            <span>{{ 'Falta receber' if d.saldo_pendente else 'Quitado · Falta receber' }}</span>
+            <b>R$ {{ (d.saldo_restante if d.saldo_pendente else 0)|moeda_br }}</b>
+        </div>
         {% if d.saldo_pendente %}
         <button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo" data-parceria-saldo-url="/painel/reservas/parceria/{{ d.id }}/solicitar-saldo">
             Solicitar pagamento do saldo · {{ d.origem }}
@@ -892,6 +899,10 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
 
 <style>
     .operacao-parceria [hidden]{display:none!important}
+    .operacao-parceria .saldo-parceria-resumo{font-weight:800!important}
+    .operacao-parceria .saldo-pendente.saldo-parceria-resumo,.operacao-parceria .saldo-pendente.saldo-parceria-detalhe b{color:#b91c1c!important}
+    .operacao-parceria .saldo-quitado.saldo-parceria-resumo,.operacao-parceria .saldo-quitado.saldo-parceria-detalhe b{color:#15803d!important}
+    .operacao-parceria .saldo-parceria-detalhe{margin:8px 0 4px}
     #filtroOperacao .filtros-operacao-compactos{flex-wrap:wrap;overflow-x:visible}
     #filtroOperacao .filtros-operacao-compactos label{flex:1 0 auto}
     .lista-opcionais-operacao{margin:0 0 14px}.lista-opcionais-operacao>summary{list-style:none;cursor:pointer;width:fit-content}.lista-opcionais-operacao>summary::-webkit-details-marker{display:none}.opcionais-operacao-conteudo{margin-top:10px}.opcionais-operacao-conteudo h2{font-size:1rem;margin:0 0 6px}.opcionais-operacao-grupo{border:1px solid #dbe3ee;border-radius:10px;overflow:hidden;margin:10px 0}.opcionais-operacao-titulo{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:#eef2ff;color:#1e3a8a}.opcionais-operacao-check{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-top:1px solid #dbe3ee;cursor:pointer}.opcionais-operacao-check input[type=checkbox]{width:18px;min-width:18px;height:18px;margin:2px 0 0;accent-color:#15803d}.opcionais-operacao-check span{min-width:0;overflow-wrap:anywhere}.opcionais-operacao-etapas{display:block;margin-top:4px;color:#475569}.opcionais-operacao-check input:checked+span{opacity:.65;text-decoration:line-through}

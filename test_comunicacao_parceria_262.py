@@ -113,6 +113,7 @@ class ComunicacaoTest(unittest.TestCase):
             html=base.render("preparar",itens=[],itens_timeline=[{"tipo_linha":"parceria","dados":d,"enviado":enviado}])
             self.assertIn('data-parceria-saldo-url="/painel/reservas/parceria/123/solicitar-saldo"',html)
             self.assertIn('data-parceria-acao="a-caminho"',html)
+            self.assertIn("Falta receber: R$ 432099.0",html)
             self.assertNotIn("TOKEN_SECRETO",html)
             self.assertNotIn("987654",html)
         d["saldo_pendente"]=False

@@ -1,0 +1,373 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<style>
+.adm-empresa{max-width:1180px;margin:0 auto}.adm-passos{display:flex;gap:8px;overflow:auto;margin:0 0 16px;padding-bottom:3px}.adm-passos a{white-space:nowrap;text-decoration:none;padding:9px 12px;border:1px solid #dbe3ee;border-radius:999px;background:#fff;color:#334155;font-weight:800;font-size:12px}.adm-bloco{background:#fff;border:1px solid #dbe3ee;border-radius:22px;overflow:hidden;margin-bottom:16px}.adm-bloco>header{padding:17px 19px;border-bottom:1px solid #edf1f5;display:flex;gap:12px;align-items:center}.adm-bloco>header i{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;background:#eef4ff;color:#155bb5;font-size:20px}.adm-bloco>header h2{margin:0;font-size:18px}.adm-bloco>header p{margin:3px 0 0;color:#64748b;font-size:13px}.adm-corpo{padding:18px}.adm-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.adm-grade.tres{grid-template-columns:repeat(3,minmax(0,1fr))}.modulos-grade{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.modulo-card{border:1px solid #dbe3ee;border-radius:15px;padding:13px;background:#f8fafc}.modulo-card label{display:flex;gap:8px;align-items:flex-start;margin:0;font-weight:800}.modulo-card input{width:auto;margin-top:3px}.modulo-card small{display:block;color:#64748b;margin-top:5px;line-height:1.35}.status-integracao{padding:13px;border:1px solid #dbe3ee;border-radius:15px;background:#f8fafc}.logo-click{width:94px;height:94px;border-radius:50%;border:4px solid #fff;box-shadow:0 5px 18px rgba(15,23,42,.15);object-fit:cover;cursor:pointer;background:#eef2f7}.adm-acoes{position:sticky;bottom:12px;z-index:9;display:flex;justify-content:flex-end;background:rgba(255,255,255,.95);border:1px solid #dbe3ee;border-radius:16px;padding:10px;box-shadow:0 10px 30px rgba(15,23,42,.12)}.ajuda-linha{color:#64748b;font-size:12px;margin:5px 0 0}.adm-frete-opcoes{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}.adm-frete-opcoes label{border:1px solid #dbe3ee;border-radius:14px;padding:12px;cursor:pointer}.adm-frete-opcoes label:has(input:checked){border:2px solid #2563eb;background:#eff6ff}.adm-frete-opcoes input{width:auto}.campo-condicional[hidden]{display:none!important}
+@media(max-width:850px){.adm-grade,.adm-grade.tres,.modulos-grade,.adm-frete-opcoes{grid-template-columns:1fr}.adm-corpo{padding:14px}}
+</style>
+{% endblock %}
+{% block conteudo %}
+<div class="adm-empresa">
+<div class="hero-admin"><div><p class="mini">Administrador geral</p><h1>{% if empresa %}{{ empresa.nome }}{% else %}Nova empresa{% endif %}</h1><p>Mesmo padrão do cadastro guiado, com as integrações técnicas liberadas somente para o ADM.</p></div><div class="acoes"><a class="botao" href="/admin">Empresas</a><a class="botao" href="/admin/performance">Diagnóstico</a><a class="botao" href="/admin/sair">Sair</a></div></div>
+<nav class="adm-passos"><a href="#identidade">Empresa</a><a href="#sistemas">Sistemas</a><a href="#modulos">Funcionalidades</a><a href="#pagamento">Pagamento</a><a href="#deslocamento">Deslocamento</a><a href="#vitrine">Vitrine</a><a href="#integracoes">Integrações</a></nav>
+<form method="post" enctype="multipart/form-data" action="{% if empresa %}/admin/empresa/{{ empresa.id }}{% else %}/admin/empresas{% endif %}" id="formAdmEmpresa">
+<section class="adm-bloco" id="identidade"><header><i class="bi bi-building"></i><div><h2>Empresa</h2><p>Identidade única no ecossistema Humiat.</p></div></header><div class="adm-corpo">
+  <div class="adm-grade"><div><label>Nome</label><input name="nome" value="{{ empresa.nome if empresa else '' }}" required></div><div><label>Slug do link público</label><input name="slug" value="{{ empresa.slug if empresa else '' }}" required placeholder="minha-empresa"></div><div><label>Cidade / região principal</label><input name="cidade_atendimento" value="{{ empresa.cidade_atendimento if empresa else '' }}"></div><div><label>WhatsApp principal</label><input name="whatsapp_retorno" inputmode="tel" value="{{ empresa.whatsapp_retorno if empresa else '' }}"></div><div><label>Buscar cliente por</label><select name="identificador_principal"><option value="telefone" {% if not empresa or empresa.identificador_principal == 'telefone' %}selected{% endif %}>Telefone</option><option value="cpf" {% if empresa and empresa.identificador_principal == 'cpf' %}selected{% endif %}>CPF</option><option value="cnpj" {% if empresa and empresa.identificador_principal == 'cnpj' %}selected{% endif %}>CNPJ</option></select></div><div><label>Usuário principal</label><input name="usuario_admin" value="{{ empresa.usuario_admin if empresa else '' }}" required></div></div>
+  {% if LOCAL_LOGIN_ENABLED %}<label>Senha local</label><input name="senha_admin" type="password" {% if not empresa %}required{% endif %} autocomplete="new-password">{% else %}<input name="senha_admin" type="hidden" value=""><p class="ajuda-linha">Acesso normal pelo Humiat ID; senha local não é solicitada.</p>{% endif %}
+  <div style="display:flex;align-items:center;gap:14px;margin-top:14px"><input id="logoAdmArquivo" name="logo_arquivo" type="file" accept="image/*,.jfif,.jpe" hidden>{% if empresa and (empresa.logo_url or empresa.logo_idb_url) %}<img class="logo-click" id="logoAdmPreview" src="{{ empresa.logo_url or empresa.logo_idb_url }}" onclick="document.getElementById('logoAdmArquivo').click()" title="Clique para trocar a logo">{% else %}<div class="logo-click" onclick="document.getElementById('logoAdmArquivo').click()" style="display:grid;place-items:center"><i class="bi bi-camera" style="font-size:25px;color:#64748b"></i></div>{% endif %}<div><b>Logo da empresa</b><p class="ajuda-linha">Clique na imagem para carregar. JPG, JPEG, JFIF, PNG ou WebP.</p></div></div>
+  <input type="hidden" name="logo_url" value=""><input type="hidden" name="logo_idb_url" value=""><input type="hidden" name="tema" value="{{ empresa.tema if empresa else 'azul' }}">
+  {% if empresa %}<label class="check" style="margin-top:14px"><input type="checkbox" name="ativa" value="1" {% if empresa.ativa %}checked{% endif %}> Empresa ativa</label>{% endif %}
+</div></section>
+
+<section class="adm-bloco" id="sistemas"><header><i class="bi bi-grid-1x2"></i><div><h2>Sistemas Humiat</h2><p>Use o que já existe no Humiat ID e complete só o que faltar.</p></div></header><div class="adm-corpo">
+  <div class="adm-grade"><div><label>Slug no Humiat ID</label><input name="humiat_slug" value="{{ empresa.humiat_slug if empresa and empresa.humiat_slug else (empresa.slug if empresa else '') }}" placeholder="mesmo slug do ecossistema"></div><div><label>Origem do cadastro</label><div class="status-integracao"><b>{{ empresa.origem_cadastro if empresa and empresa.origem_cadastro else 'manual' }}</b><div class="ajuda-linha">Empresas que chegam pelo Humiat ID podem nascer automaticamente no Connect.</div></div></div></div>
+  <div class="modulos-grade" style="margin-top:12px"><div class="modulo-card"><label><input type="checkbox" name="sistema_humiat" value="HUMIAT ID" checked disabled> Humiat ID</label><small>Identidade central.</small><input type="hidden" name="sistema_humiat" value="HUMIAT ID"></div><div class="modulo-card"><label><input type="checkbox" name="sistema_humiat" value="CONNECT" checked disabled> Connect</label><small>Sistema atual.</small><input type="hidden" name="sistema_humiat" value="CONNECT"></div>{% for sis in ['ORGANIZA','LOKAFEST','SOLVOZ'] %}<div class="modulo-card"><label><input type="checkbox" name="sistema_humiat" value="{{ sis }}" {% if sis in (sistemas_humiat or []) %}checked{% endif %}> {{ sis|title if sis != 'SOLVOZ' else 'SolVoz' }}</label><small>Vínculo compartilhado da empresa.</small></div>{% endfor %}</div>
+  <div class="adm-grade" style="margin-top:12px"><label class="check"><input type="checkbox" name="lokafest_ativo" id="lokaAtivo" value="1" {% if empresa and empresa.lokafest_ativo %}checked{% endif %}> LokaFest ativo para esta empresa</label><div id="lokaUrlBox"><label>Link público do LokaFest</label><input name="lokafest_url" value="{{ empresa.lokafest_url if empresa and empresa.lokafest_url else '' }}" placeholder="https://..."></div></div>
+</div></section>
+
+<section class="adm-bloco" id="modulos"><header><i class="bi bi-toggles"></i><div><h2>Funcionalidades do Connect</h2><p>Desative o que a empresa não usa; o módulo some das telas sem apagar histórico.</p></div></header><div class="adm-corpo"><div class="modulos-grade"><div class="modulo-card"><label><input type="checkbox" name="modulo_equipes_ativo" value="1" {% if empresa and empresa.modulo_equipes_ativo %}checked{% endif %}> Equipes</label><small>Entrega, retirada e filtros por equipe.</small></div><div class="modulo-card"><label><input type="checkbox" name="modulo_recursos_ativo" value="1" {% if empresa and empresa.modulo_recursos_ativo %}checked{% endif %}> Controla estoque?</label><small>Quando desligado, a reserva segue sem bloqueio por estoque.</small></div><div class="modulo-card"><label><input type="checkbox" name="modulo_opcionais_ativo" value="1" {% if empresa and empresa.modulo_opcionais_ativo %}checked{% endif %}> Opcionais</label><small>Adicionais cobrados no contrato; podem ou não consumir estoque.</small></div><div class="modulo-card"><label><input type="checkbox" name="modulo_cupons_ativo" value="1" {% if empresa and empresa.modulo_cupons_ativo %}checked{% endif %}> Cupons</label><small>Desconto na vitrine e no contrato.</small></div><div class="modulo-card"><label><input type="checkbox" name="utiliza_brinde" value="1" {% if empresa and empresa.utiliza_brinde %}checked{% endif %}> Utiliza brinde?</label><small>Habilita a configuração de brindes nesta empresa. Não concede itens automaticamente sem regras cadastradas.</small></div><div class="modulo-card"><label for="modoFinanceiroAdm">Financeiro</label><select id="modoFinanceiroAdm" name="modo_financeiro"><option value="completo" {% if not empresa or not empresa.financeiro_simplificado %}selected{% endif %}>Completo</option><option value="simplificado" {% if empresa and empresa.financeiro_simplificado %}selected{% endif %}>Simplificado — contratos e recebimentos</option></select><small>O modo simplificado mostra somente o relatório; não oferece conciliação, extratos, contas ou lançamentos.</small></div><div class="modulo-card"><label><input type="checkbox" name="inteligencia_ativa" value="1" {% if empresa and empresa.inteligencia_ativa %}checked{% endif %}> Inteligência</label><small>Roteirização e logística avançada.</small></div></div></div></section>
+
+<section class="adm-bloco" id="pagamento"><header><i class="bi bi-credit-card"></i><div><h2>Pagamento</h2><p>InfinitePay é configurada somente aqui no ADM.</p></div></header><div class="adm-corpo">
+  <div class="adm-grade"><div><label>PIX copia e cola</label><textarea name="pix_copia_cola">{{ empresa.pix_copia_cola if empresa else '' }}</textarea></div><div><label>Nome do recebedor</label><input name="pix_nome_recebedor" value="{{ empresa.pix_nome_recebedor if empresa else '' }}"><label>Banco / instituição</label><input name="pix_banco" value="{{ empresa.pix_banco if empresa else '' }}"></div></div>
+  <div class="status-integracao" style="margin-top:12px"><label class="check"><input type="checkbox" name="infinitepay_ativa" value="1" {% if empresa and empresa.infinitepay_ativa %}checked{% endif %}> <b>Pagamento online — InfinitePay</b></label><div class="adm-grade" style="margin-top:8px"><div><label>InfiniteTag / handle</label><input name="infinitepay_handle" value="{{ empresa.infinitepay_handle if empresa and empresa.infinitepay_handle else '' }}"></div><div><label>Valor do sinal</label><input name="infinitepay_valor_sinal" inputmode="decimal" value="{{ empresa.infinitepay_valor_sinal|moeda_br if empresa and empresa.infinitepay_valor_sinal else '0,00' }}"></div></div><p class="ajuda-linha">Credenciais e parâmetros técnicos nunca aparecem para o cliente da empresa.</p></div>
+  <label class="check" style="margin-top:12px"><input type="checkbox" name="exige_sinal" value="1" {% if empresa and empresa.exige_sinal %}checked{% endif %}> Trabalha com sinal para confirmar a reserva</label>
+</div></section>
+
+<section class="adm-bloco" id="deslocamento"><header><i class="bi bi-truck"></i><div><h2>Frete / deslocamento</h2><p>Somente três modalidades: sob consulta, por KM ou valor fixo.</p></div></header><div class="adm-corpo">
+  <div class="adm-frete-opcoes"><label><input type="radio" name="frete_tipo" value="consultar" {% if not empresa or not empresa.frete_tipo or empresa.frete_tipo == 'consultar' %}checked{% endif %}> <b>Sob consulta</b><div class="ajuda-linha">Registra CEP e número; o valor é confirmado depois.</div></label><label><input type="radio" name="frete_tipo" value="km" {% if empresa and empresa.frete_tipo == 'km' %}checked{% endif %}> <b>Por KM</b><div class="ajuda-linha">CEP origem → destino × 2 × valor/KM.</div></label><label><input type="radio" name="frete_tipo" value="fixo" {% if empresa and empresa.frete_tipo == 'fixo' %}checked{% endif %}> <b>Valor fixo</b><div class="ajuda-linha">Mesmo valor para qualquer endereço.</div></label></div>
+  <div id="freteKmAdm" class="adm-grade campo-condicional" style="margin-top:12px"><div><label>CEP de origem</label><input name="frete_cep_origem" value="{{ empresa.frete_cep_origem if empresa else '' }}" inputmode="numeric"></div><div style="grid-column:1/-1"><label>Endereço de partida completo (Google Maps)</label><input name="frete_endereco_origem" value="{{ empresa.frete_endereco_origem if empresa else '' }}" placeholder="Rua, número, bairro, cidade, UF" style="width:100%"></div><div><label>Valor por KM</label><input name="frete_valor_km" value="{{ empresa.frete_valor_km|moeda_br if empresa and empresa.frete_valor_km else '0,00' }}" inputmode="decimal"></div><p class="ajuda-linha" style="grid-column:1/-1"><b>Ida e volta obrigatória:</b> QTD KM = distância de ida × 2. O multiplicador não é editável.</p></div>
+  <div id="freteFixoAdm" class="campo-condicional" style="margin-top:12px;max-width:340px"><label>Valor fixo</label><input name="frete_valor_fixo" value="{{ empresa.frete_valor_fixo|moeda_br if empresa and empresa.frete_valor_fixo else '0,00' }}" inputmode="decimal"></div>
+</div></section>
+
+<section class="adm-bloco" id="vitrine"><header><i class="bi bi-window"></i><div><h2>Vitrine</h2><p>Publicação, fluxo do pedido e identidade essencial.</p></div></header><div class="adm-corpo">
+  <label class="check"><input type="checkbox" name="vitrine_ativa" value="1" {% if empresa and empresa.vitrine_ativa %}checked{% endif %}> Vitrine pública ativa</label>
+  <div class="adm-grade" style="margin-top:10px"><div><label>Fluxo ao continuar</label><select name="vitrine_fluxo"><option value="direto" {% if not empresa or empresa.vitrine_fluxo == 'direto' %}selected{% endif %}>Reserva direta — abrir cadastro da locação</option><option value="aprovacao" {% if empresa and empresa.vitrine_fluxo == 'aprovacao' %}selected{% endif %}>Pré-reserva — analisar antes de confirmar</option></select><p class="ajuda-linha"><b>Pré-reserva:</b> o cliente monta o carrinho e informa o WhatsApp. A empresa decide se aprova ou se prepara a indicação no LokaFest. <b>Reserva direta:</b> o cadastro da locação abre logo após o carrinho.</p></div><div><label>Título</label><input name="vitrine_titulo" value="{{ empresa.vitrine_titulo if empresa else '' }}"><label>Subtítulo</label><input name="vitrine_subtitulo" value="{{ empresa.vitrine_subtitulo if empresa else '' }}"></div><div><label>Cor principal</label><input name="vitrine_cor_primaria" type="color" value="{{ empresa.vitrine_cor_primaria if empresa else '#6D4AFF' }}"></div><div><label>Cor secundária</label><input name="vitrine_cor_secundaria" type="color" value="{{ empresa.vitrine_cor_secundaria if empresa else '#EEF0FF' }}"></div></div>
+</div></section>
+
+<section class="adm-bloco" id="integracoes"><header><i class="bi bi-plug"></i><div><h2>Integrações e atendimento</h2><p>Recursos técnicos opcionais.</p></div></header><div class="adm-corpo">
+  <div class="modulos-grade"><div class="modulo-card"><label><input type="checkbox" name="nfse_ativa" value="1" {% if empresa and empresa.nfse_ativa %}checked{% endif %}> NFS-e</label><small>Libera emissão quando a integração correspondente existir.</small></div><div class="modulo-card"><label><input type="checkbox" name="google_calendar_ativo" value="1" {% if empresa and empresa.google_calendar_ativo %}checked{% endif %}> Google Agenda</label><small>Sincronização de contratos/operação.</small></div></div>
+  <div class="adm-grade" style="margin-top:12px"><div><label>Suporte início</label><input name="suporte_inicio" type="time" value="{{ empresa.suporte_inicio if empresa and empresa.suporte_inicio else '09:00' }}"></div><div><label>Suporte fim</label><input name="suporte_fim" type="time" value="{{ empresa.suporte_fim if empresa and empresa.suporte_fim else '20:00' }}"></div></div><input type="hidden" name="mostrar_suporte_contrato" value="1">
+  <details style="margin-top:12px"><summary>Configuração avançada do Google Agenda</summary><div class="adm-corpo"><label class="check"><input type="checkbox" name="google_calendar_contratos" value="1" {% if not empresa or empresa.google_calendar_contratos %}checked{% endif %}> Contratos</label><label class="check"><input type="checkbox" name="google_calendar_operacao" value="1" {% if not empresa or empresa.google_calendar_operacao %}checked{% endif %}> Operação</label><label>Calendário</label><input name="google_calendar_id" value="{{ empresa.google_calendar_id if empresa and empresa.google_calendar_id else 'primary' }}"><div class="adm-grade tres"><div><label>Lembrete 1 (min)</label><input type="number" name="google_calendar_reminder_1" value="{{ empresa.google_calendar_reminder_1 if empresa else 1440 }}"></div><div><label>Lembrete 2 (min)</label><input type="number" name="google_calendar_reminder_2" value="{{ empresa.google_calendar_reminder_2 if empresa else 120 }}"></div><div><label>Duração operação (min)</label><input type="number" name="google_calendar_duracao_operacao_min" value="{{ empresa.google_calendar_duracao_operacao_min if empresa else 30 }}"></div></div>{% if empresa %}{% if empresa.google_calendar_refresh_token or empresa.google_calendar_access_token %}<p class="ajuda-linha"><b>Conta conectada:</b> {{ empresa.google_calendar_email or 'Google conectado' }}</p><button type="submit" form="googleDisconnectForm" class="botao-secundario">Desconectar Google</button>{% elif google_calendar_oauth_disponivel %}<a class="botao" href="/admin/empresa/{{ empresa.id }}/google-calendar/conectar">Conectar conta Google</a>{% endif %}{% endif %}</div></details>
+</div></section>
+{% if empresa %}<input type="hidden" name="humiat_gratis_mes" value="{{ empresa.humiat_gratis_mes or 4 }}"><input type="hidden" name="humiat_custo_contrato" value="1">{% endif %}
+<div class="adm-acoes"><button type="submit">{% if empresa %}Salvar empresa{% else %}Criar empresa{% endif %}</button></div>
+</form>
+{% if empresa %}<form id="googleDisconnectForm" method="post" action="/admin/empresa/{{ empresa.id }}/google-calendar/desconectar" style="display:none"></form>{% endif %}
+
+{% if empresa %}
+<section class="adm-bloco" id="copiar-opcionais"><header><i class="bi bi-files"></i><div><h2>Copiar opcionais de outra empresa</h2><p>Reaproveita opcionais e vínculos com itens de estoque. Não copia saldos nem altera cadastros existentes.</p></div></header>
+<div class="adm-corpo">
+{% if request.query_params.get('opcionais_copiados') is not none %}<p class="cad-aviso ok" style="color:green">{{ request.query_params.get('opcionais_copiados') }} opcional(is) novo(s) copiado(s). Confira os itens de estoque e preços.</p>{% endif %}
+<form method="post" action="/admin/empresa/{{ empresa.id }}/copiar-opcionais" onsubmit="return confirm('Copiar somente opcionais que ainda não existem para {{ empresa.nome|e }}? Itens de estoque ausentes serão cadastrados com saldo zero.');">
+<label for="origem-opcionais">Copiar da empresa</label>
+<select name="origem_id" id="origem-opcionais" required>
+<option value="">Selecione a empresa de origem</option>
+{% for empresa_origem in empresas if empresa_origem.id != empresa.id %}<option value="{{ empresa_origem.id }}" {% if empresa_origem.slug == 'karaokerj' %}selected{% endif %}>{{ empresa_origem.nome }}</option>{% endfor %}
+</select>
+<p class="ajuda-linha">Somente opcionais ausentes serão criados. Vínculos usam o item equivalente do estoque da empresa de destino; itens que faltarem serão criados com quantidade zero. Produtos e estoque físico não são copiados.</p>
+<button type="submit" class="botao">Copiar opcionais e vínculos de estoque</button>
+</form></div></section>
+{% endif %}
+
+{% if empresa %}
+<div class="box usuarios-empresa-box">
+  <div class="cabecalho-secao-usuarios">
+    <div><p class="mini">Moeda do sistema</p><h2>Carteira Humiat</h2></div>
+  </div>
+  {% if request.query_params.get('erro') %}<p class="alerta erro">{{ request.query_params.get('erro') }}</p>{% endif %}
+  {% if request.query_params.get('humiat') %}<p class="alerta">Movimento registrado com sucesso.</p>{% endif %}
+  <div class="grid" style="margin:12px 0 18px">
+    <div class="card"><small>Saldo atual</small><h2>{{ empresa.humiat_saldo or 0 }} Humiats</h2></div>
+    <div class="card"><small>Aceitos neste mês</small><h2>{{ aceitos_mes or 0 }}</h2></div>
+    <div class="card"><small>Humiats grátis usados</small><h2>{{ [aceitos_mes or 0, empresa.humiat_gratis_mes or 4]|min }} H / {{ empresa.humiat_gratis_mes or 4 }} H</h2></div>
+    <div class="card"><small>Aguardando saldo</small><h2>{{ pendentes_humiat or 0 }}</h2></div>
+  </div>
+
+  <form method="post" action="/admin/empresa/{{ empresa.id }}/humiats" class="form-usuario-organizado">
+    <div class="linha">
+      <div><label>Operação</label><select name="tipo"><option value="credito">Adicionar créditos</option><option value="remover">Remover / ajustar créditos</option></select></div>
+      <div><label>Quantidade de Humiats</label><input type="number" min="1" name="quantidade" required placeholder="100"></div>
+    </div>
+    <label>Motivo</label>
+    <input name="motivo" required placeholder="Ex.: Compra de pacote via PIX">
+    <label>Observação</label>
+    <textarea name="observacao" placeholder="Opcional"></textarea>
+    <button type="submit">Registrar movimento</button>
+  </form>
+
+  <div class="separador-usuarios"></div>
+  <h3>Extrato recente</h3>
+  <div class="lista-mobile lista-usuarios-organizada">
+    {% for m in movimentos_humiat or [] %}
+      <div class="card-lista">
+        <div>
+          <b>{{ '+' if m.quantidade > 0 else '' }}{{ m.quantidade }} Humiats · {{ m.motivo or m.tipo }}</b>
+          <small>{{ m.criado_em.strftime('%d/%m/%Y %H:%M') if m.criado_em else '' }} · Saldo {{ m.saldo_anterior }} → {{ m.saldo_posterior }}{% if m.solicitacao_id %} · Contrato #{{ m.solicitacao_id }}{% endif %}{% if m.usuario %} · {{ m.usuario }}{% endif %}</small>
+        </div>
+      </div>
+    {% else %}<p class="texto-discreto">Nenhum movimento de Humiats registrado.</p>{% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if empresa %}
+<div class="box usuarios-empresa-box" id="parcerias-operacionais">
+  <div class="cabecalho-secao-usuarios"><div><p class="mini">Operação</p><h2>Parcerias operacionais</h2></div></div>
+  <p class="texto-discreto">Autorize outra empresa a receber entregas e retiradas pelo próprio login. A autorização é bilateral. Contrato, estoque, valores e cobrança continuam separados.</p>
+  <form method="post" action="/admin/empresa/{{ empresa.id }}/parceria-operacional" class="form-usuario-organizado">
+    <label>Empresa parceira</label>
+    <select name="parceira_id" required><option value="">Selecione</option>{% for outra in empresas if outra.id != empresa.id and outra.ativa and outra.id not in (parceiros_ids or []) %}<option value="{{ outra.id }}">{{ outra.nome }}</option>{% endfor %}</select>
+    <input type="hidden" name="ativa" value="1">
+    <button type="submit">Ativar parceria</button>
+  </form>
+  {% for outra in empresas if outra.id in (parceiros_ids or []) %}
+    <div class="card-lista"><div><b>{{ outra.nome }}</b><small>Parceria bilateral ativa</small></div>
+      <form method="post" action="/admin/empresa/{{ empresa.id }}/parceria-operacional" onsubmit="return confirm('Desativar parceria operacional?')">
+        <input type="hidden" name="parceira_id" value="{{ outra.id }}"><input type="hidden" name="ativa" value="0">
+        <button class="botao-mini">Desativar</button>
+      </form>
+    </div>
+  {% else %}<p class="texto-discreto">Nenhuma parceria operacional ativa.</p>{% endfor %}
+</div>
+<div class="box usuarios-empresa-box" id="recursos-compartilhados">
+  <div class="cabecalho-secao-usuarios"><div><p class="mini">Estoque</p><h2>Recursos compartilhados</h2></div></div>
+  <p class="texto-discreto">Autorize uma parceira a usar parte do seu estoque sem transferir patrimônio ou contratos. A quantidade é um limite simultâneo; não bloqueia o estoque para uso próprio antes da confirmação do aluguel.</p>
+  <form method="post" action="/admin/empresa/{{ empresa.id }}/recursos-compartilhados" class="form-usuario-organizado">
+    <label>Recurso físico desta empresa</label>
+    <select name="recurso_id" required><option value="">Selecione</option>{% for r in recursos_proprios if r.ativo %}<option value="{{ r.id }}">{{ r.nome }} — {{ r.quantidade_estoque }} no estoque</option>{% endfor %}</select>
+    <label>Empresa autorizada</label>
+    <select name="parceira_id" required><option value="">Selecione</option>{% for outra in empresas if outra.id in (parceiros_ids or []) and outra.ativa and outra.modulo_recursos_ativo %}<option value="{{ outra.id }}">{{ outra.nome }}</option>{% endfor %}</select>
+    <label>Limite de unidades simultâneas</label>
+    <input type="number" name="quantidade" min="1" value="1" required>
+    <button type="submit">Autorizar recurso</button>
+  </form>
+  {% for v in compartilhamentos_enviados or [] %}
+  <div class="card-lista"><div><b>{{ v.recurso }} → {{ v.parceira }}</b><small>{{ 'Autorização suspensa' if not v.quantidade else 'Limite simultâneo: ' ~ v.quantidade }}</small></div>
+    <form method="post" action="/admin/empresa/{{ empresa.id }}/recursos-compartilhados">
+      <input type="hidden" name="recurso_id" value="{{ v.recurso_id }}"><input type="hidden" name="parceira_id" value="{{ v.parceira_id }}">
+      <label>Limite (0 = suspender)</label><input type="number" name="quantidade" min="0" value="{{ v.quantidade }}" required>
+      <button type="submit" class="botao-mini">Salvar limite</button>
+    </form>
+  </div>
+  {% else %}<p class="texto-discreto">Nenhum recurso autorizado.</p>{% endfor %}
+  <small class="texto-discreto">Suspender uma autorização não libera as unidades já contratadas pela parceira.</small>
+</div>
+
+{% endif %}
+
+
+{% if empresa and empresa.modulo_equipes_ativo %}
+<div class="box usuarios-empresa-box">
+  <div class="cabecalho-secao-usuarios"><div><p class="mini">Operação</p><h2>Equipes</h2></div></div>
+  <p class="texto-discreto">Cadastre as equipes disponíveis para entrega e retirada. A equipe será escolhida somente ao salvar a roteirização.</p>
+  <form method="post" action="/admin/empresa/{{ empresa.id }}/equipes" class="form-usuario-organizado">
+    <input type="hidden" name="equipe_id" id="equipe_id" value="0">
+    <div class="linha"><div><label>Nome da equipe</label><input name="nome" id="equipe_nome" placeholder="Equipe 1" maxlength="80" required></div><div><label>Ordem</label><input name="ordem" id="equipe_ordem" type="number" value="0"></div></div>
+    <label class="check"><input type="checkbox" name="ativo" id="equipe_ativa" value="1" checked> Equipe ativa</label>
+    <div class="acoes-formulario"><button id="botao_salvar_equipe">Criar equipe</button><button type="button" class="botao-secundario" onclick="limparEquipe()">Limpar</button></div>
+  </form>
+  <div class="lista-mobile lista-usuarios-organizada">
+  {% for e in equipes or [] %}
+    <div class="card-lista"><div><b>{{ e.nome }}</b><small>{{ 'Ativa' if e.ativa else 'Inativa' }} · Ordem {{ e.ordem or 0 }}</small></div>
+      <div class="acoes-usuario"><button type="button" class="acao-icone" onclick='editarEquipe({{ {"id":e.id,"nome":e.nome,"ordem":e.ordem,"ativa":e.ativa}|tojson }})'><i class="bi bi-pencil-square"></i></button><a class="acao-icone" href="/admin/empresa/{{ empresa.id }}/equipe/{{ e.id }}/excluir" onclick="return confirm('Excluir ou desativar esta equipe?')"><i class="bi bi-trash3"></i></a></div>
+    </div>
+  {% else %}<p class="texto-discreto">Nenhuma equipe cadastrada.</p>{% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if empresa %}
+<div class="box usuarios-empresa-box">
+  <div class="cabecalho-secao-usuarios">
+    <div>
+      <p class="mini">Controle de acesso</p>
+      <h2>Usuários da empresa</h2>
+    </div>
+  </div>
+  <p class="texto-discreto">Somente o administrador geral cria ou remove usuários. O login principal da empresa continua funcionando.</p>
+
+  <form method="post" action="/admin/empresa/{{ empresa.id }}/usuarios" id="form-usuario" class="form-usuario-organizado">
+    <input type="hidden" name="usuario_id" id="usuario_id">
+    <div class="linha">
+      <div>
+        <label>Nome</label>
+        <input name="nome" id="usuario_nome" placeholder="Luiz" required>
+      </div>
+      <div>
+        <label>Usuário</label>
+        <input name="usuario" id="usuario_login" placeholder="luiz" required>
+      </div>
+    </div>
+    <label>WhatsApp do usuário</label>
+    <input name="telefone" id="usuario_telefone" inputmode="tel" placeholder="(21) 99999-9999">
+    <small class="texto-discreto">Usado quando este usuário for o responsável do contrato. Após o pagamento, o cliente será direcionado para este WhatsApp.</small>
+    <label>E-mail do Humiat ID</label>
+    <input type="email" name="email" id="usuario_email" placeholder="usuario@empresa.com.br">
+    <small class="texto-discreto">Informe o mesmo e-mail usado no Humiat ID. No primeiro acesso SSO, o Connect valida e grava o vínculo sem criar outro usuário.</small>
+    {% if LOCAL_LOGIN_ENABLED %}
+    <label id="label_senha">Senha</label>
+    <input name="senha" id="usuario_senha" type="password" required autocomplete="new-password">
+    <small class="texto-discreto" id="aviso_senha" style="display:none">Deixe em branco para manter a senha atual.</small>
+    {% else %}
+    <span id="label_senha" style="display:none"></span>
+    <input name="senha" id="usuario_senha" type="hidden" value="">
+    <small class="texto-discreto">Acesso feito pelo Humiat ID usando o e-mail informado acima.</small>
+    <small id="aviso_senha" style="display:none"></small>
+    {% endif %}
+    <label class="check"><input type="checkbox" name="ativo" id="usuario_ativo" value="1" checked> Usuário ativo</label>
+
+    <div class="box-mini bloco-permissoes">
+      <h3>Áreas de trabalho</h3>
+      <p class="texto-discreto">Marque somente os módulos em que este usuário poderá entrar. Cards e pendências do painel continuam visíveis.</p>
+      <div class="grade-permissoes">
+        <label class="check"><input type="checkbox" name="acesso_agenda" value="1"> Agenda</label>
+        <label class="check"><input type="checkbox" name="acesso_operacao" value="1"> Operação</label>
+        <label class="check"><input type="checkbox" name="acesso_nao_roteirizados" value="1"> Roteirizados e não roteirizados</label>
+        <label class="check"><input type="checkbox" name="acesso_buscar_cliente" value="1"> Buscar cliente</label>
+        <label class="check"><input type="checkbox" name="acesso_financeiro" value="1"> Financeiro</label>
+        <label class="check"><input type="checkbox" name="acesso_cadastros" value="1"> Cadastros</label>
+        <label class="check"><input type="checkbox" name="acesso_relatorios" value="1"> Relatórios</label>
+      </div>
+      {% if empresa.modulo_equipes_ativo %}<h3>Equipes permitidas</h3>
+      <p class="texto-discreto">No filtro da Agenda e da Operação aparecerão somente as equipes marcadas.</p>
+      <div class="grade-permissoes">{% for e in equipes or [] %}<label class="check"><input type="checkbox" name="equipes_permitidas" value="{{ e.id }}" data-equipe-permissao="{{ e.id }}"> {{ e.nome }}</label>{% endfor %}</div>{% endif %}
+    </div>
+    <div class="acoes-formulario acoes-usuario-form">
+      <button id="botao_salvar_usuario">Criar usuário</button>
+      <button type="button" id="botao_cancelar_edicao" class="botao-secundario" style="display:none" onclick="limparEdicaoUsuario()">Cancelar edição</button>
+    </div>
+  </form>
+
+  <div class="separador-usuarios"></div>
+  <div class="titulo-lista-usuarios"><h3>Usuários cadastrados</h3><span>{{ (usuarios_empresa or [])|length }}</span></div>
+  <div class="lista-mobile lista-usuarios-organizada">
+  {% for u in usuarios_empresa or [] %}
+    <div class="card-lista">
+      <div>
+        <b>{{ u.nome }}</b>
+        <small>
+          {{ u.usuario }}{% if u.telefone %} · {{ u.telefone }}{% endif %}{% if u.email %} · {{ u.email }}{% endif %} · {{ "Ativo" if u.ativo else "Inativo" }} ·
+          {% if u.humiat_user_id %}<b>Humiat ID #{{ u.humiat_user_id }}</b> · {% else %}<b>Humiat ID pendente</b> · {% endif %}
+          {% set acessos = [] %}
+          {% if u.acesso_agenda %}{% set _ = acessos.append("Agenda") %}{% endif %}
+          {% if u.acesso_operacao %}{% set _ = acessos.append("Operação") %}{% endif %}
+          {% if u.acesso_nao_roteirizados %}{% set _ = acessos.append("Roteirizados e não roteirizados") %}{% endif %}
+          {% if u.acesso_buscar_cliente %}{% set _ = acessos.append("Buscar cliente") %}{% endif %}
+          {% if u.acesso_financeiro %}{% set _ = acessos.append("Financeiro") %}{% endif %}
+          {% if u.acesso_cadastros %}{% set _ = acessos.append("Cadastros") %}{% endif %}
+          {% if u.acesso_relatorios %}{% set _ = acessos.append("Relatórios") %}{% endif %}
+          Áreas: {{ acessos|join(", ") if acessos else "nenhuma" }}
+        </small>
+      </div>
+      <div class="acoes-usuario">
+        <button
+          type="button"
+          class="acao-icone"
+          title="Editar usuário"
+          onclick='editarUsuario({{ {
+            "id": u.id,
+            "nome": u.nome,
+            "usuario": u.usuario,
+            "telefone": u.telefone,
+            "email": u.email,
+            "humiat_user_id": u.humiat_user_id,
+            "ativo": u.ativo,
+            "acesso_agenda": u.acesso_agenda,
+            "acesso_operacao": u.acesso_operacao,
+            "acesso_nao_roteirizados": u.acesso_nao_roteirizados,
+            "acesso_buscar_cliente": u.acesso_buscar_cliente,
+            "acesso_financeiro": u.acesso_financeiro,
+            "acesso_cadastros": u.acesso_cadastros,
+            "acesso_relatorios": u.acesso_relatorios,
+            "equipes": equipes_usuario.get(u.id, [])
+          }|tojson }})'><i class="bi bi-pencil-square"></i></button>
+        <a class="acao-icone" title="Excluir usuário" href="/admin/empresa/{{ empresa.id }}/usuario/{{ u.id }}/excluir" onclick="return confirm('Remover este usuário?')"><i class="bi bi-trash3"></i></a>
+      </div>
+    </div>
+  {% else %}
+    <p class="texto-discreto">Nenhum usuário extra criado.</p>
+  {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<h2>Empresas cadastradas</h2>
+<div class="grid">
+{% for e in empresas %}
+  <div class="card">
+    <h3>{{ e.nome }}</h3>
+    <p><b>Usuário:</b> {{ e.usuario_admin or '-' }}</p>
+    <p><b>Status:</b> {{ "Ativa" if e.ativa else "Inativa" }}</p>
+    <p><b>Humiats:</b> {{ e.humiat_saldo or 0 }}</p>
+    <a href="/admin/empresa/{{ e.id }}">Editar</a>
+  </div>
+{% endfor %}
+</div>
+
+
+<script>
+function editarUsuario(usuario) {
+  document.getElementById("usuario_id").value = usuario.id;
+  document.getElementById("usuario_nome").value = usuario.nome || "";
+  document.getElementById("usuario_login").value = usuario.usuario || "";
+  document.getElementById("usuario_telefone").value = usuario.telefone || "";
+  document.getElementById("usuario_email").value = usuario.email || "";
+  document.getElementById("usuario_senha").value = "";
+  document.getElementById("usuario_senha").required = false;
+  document.getElementById("usuario_ativo").checked = Boolean(usuario.ativo);
+
+  const campos = [
+    "acesso_agenda",
+    "acesso_operacao",
+    "acesso_nao_roteirizados",
+    "acesso_buscar_cliente",
+    "acesso_financeiro",
+    "acesso_cadastros",
+    "acesso_relatorios"
+  ];
+  campos.forEach((campo) => {
+    const elemento = document.querySelector(`[name="${campo}"]`);
+    if (elemento) elemento.checked = Boolean(usuario[campo]);
+  });
+  document.querySelectorAll('[data-equipe-permissao]').forEach((el) => {
+    el.checked = (usuario.equipes || []).includes(Number(el.value));
+  });
+
+  document.getElementById("label_senha").textContent = "Nova senha";
+  document.getElementById("aviso_senha").style.display = "block";
+  document.getElementById("botao_salvar_usuario").textContent = "Salvar alterações";
+  document.getElementById("botao_cancelar_edicao").style.display = "inline-flex";
+  document.getElementById("form-usuario").scrollIntoView({ behavior: "smooth", block: "start" });
+  document.getElementById("usuario_nome").focus();
+}
+
+function limparEdicaoUsuario() {
+  const formulario = document.getElementById("form-usuario");
+  formulario.reset();
+  document.getElementById("usuario_id").value = "";
+  document.getElementById("usuario_senha").required = {{ 'true' if LOCAL_LOGIN_ENABLED else 'false' }};
+  document.getElementById("label_senha").textContent = "Senha";
+  document.getElementById("aviso_senha").style.display = "none";
+  document.getElementById("botao_salvar_usuario").textContent = "Criar usuário";
+  document.getElementById("botao_cancelar_edicao").style.display = "none";
+}
+function editarEquipe(equipe){
+  document.getElementById('equipe_id').value=equipe.id;
+  document.getElementById('equipe_nome').value=equipe.nome||'';
+  document.getElementById('equipe_ordem').value=equipe.ordem||0;
+  document.getElementById('equipe_ativa').checked=Boolean(equipe.ativa);
+  document.getElementById('botao_salvar_equipe').textContent='Salvar equipe';
+}
+function limparEquipe(){
+  document.getElementById('equipe_id').value='0';
+  document.getElementById('equipe_nome').value='';
+  document.getElementById('equipe_ordem').value='0';
+  document.getElementById('equipe_ativa').checked=true;
+  document.getElementById('botao_salvar_equipe').textContent='Criar equipe';
+}
+
+function atualizarFreteAdm(){const v=document.querySelector('input[name="frete_tipo"]:checked')?.value;const km=document.getElementById('freteKmAdm'),fx=document.getElementById('freteFixoAdm');if(km)km.hidden=v!=='km';if(fx)fx.hidden=v!=='fixo';}
+document.querySelectorAll('input[name="frete_tipo"]').forEach(x=>x.addEventListener('change',atualizarFreteAdm));atualizarFreteAdm();
+const logoAdm=document.getElementById('logoAdmArquivo');logoAdm?.addEventListener('change',()=>{const f=logoAdm.files?.[0],img=document.getElementById('logoAdmPreview');if(f&&img){img.src=URL.createObjectURL(f)}});
+</script>
+
+{% endblock %}

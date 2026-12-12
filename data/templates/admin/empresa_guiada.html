@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<style>
+.empresa-wrap{max-width:1160px;margin:0 auto}.empresa-hero{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:24px;border-radius:24px;background:linear-gradient(135deg,#0f3d91,#1f6fc1);color:#fff;margin-bottom:18px}.empresa-hero h1{margin:0 0 6px;color:#fff}.empresa-hero p{margin:0;color:#dbeafe}.empresa-logo-medalhao{width:86px;height:86px;border-radius:50%;padding:5px;background:#fff;border:5px solid rgba(255,255,255,.35);box-shadow:0 12px 28px rgba(15,23,42,.2);overflow:hidden;flex:0 0 auto}.empresa-logo-medalhao img{width:100%;height:100%;object-fit:cover;border-radius:50%}.empresa-logo-medalhao .sem-logo{width:100%;height:100%;display:grid;place-items:center;border-radius:50%;background:#eaf2ff;color:#0f3d91;font-size:30px}.empresa-passos{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin:0 0 18px}.empresa-passos a{padding:11px 10px;border:1px solid #dbe3ee;background:#fff;border-radius:14px;text-decoration:none;color:#334155;font-weight:800;text-align:center;font-size:12px}.empresa-bloco{background:#fff;border:1px solid #dbe3ee;border-radius:22px;margin:0 0 18px;overflow:hidden}.empresa-bloco-cab{display:flex;gap:12px;align-items:center;padding:18px 20px;border-bottom:1px solid #edf1f5}.empresa-bloco-cab i{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:#eef4ff;color:#155bb5;font-size:21px}.empresa-bloco-cab h2{margin:0;font-size:18px}.empresa-bloco-cab p{margin:3px 0 0;color:#64748b;font-size:13px}.empresa-bloco-corpo{padding:20px}.empresa-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.empresa-grade.tres{grid-template-columns:repeat(3,minmax(0,1fr))}.opcoes-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.opcao-card{position:relative;border:1px solid #dbe3ee;border-radius:16px;padding:14px;background:#fff;cursor:pointer}.opcao-card input{position:absolute;opacity:0}.opcao-card:has(input:checked){border:2px solid #2563eb;background:#eff6ff}.opcao-card b{display:block;margin-bottom:4px}.opcao-card small{color:#64748b}.preview-vitrine{border:1px solid #dbe3ee;border-radius:20px;background:#fff;padding:12px;min-height:240px}.preview-capa{border-radius:14px;background:linear-gradient(135deg,var(--pv-cor,#6d4aff),var(--pv-suave,#eef0ff));overflow:hidden;aspect-ratio:1400/617;display:grid;place-items:center}.preview-capa img{width:100%;height:100%;object-fit:contain;display:block}.preview-capa-vazia{color:#64748b;font-size:13px;text-align:center;padding:14px}.preview-catalogo-topo{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:12px 4px 4px}.preview-catalogo-topo h3{margin:0;text-align:left;font-size:16px}.preview-catalogo-topo p{margin:3px 0 0;text-align:left;color:#64748b;font-size:12px}.preview-logo-mini{width:42px;height:42px;border-radius:50%;overflow:hidden;background:#f8fafc;border:1px solid #dbe3ee;flex:0 0 auto}.preview-logo-mini img{width:100%;height:100%;object-fit:cover}.preview-logo-mini span{width:100%;height:100%;display:grid;place-items:center;color:#64748b}.imagem-orientacao{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:14px 16px;border-radius:16px;background:#eff6ff;border:1px solid #bfdbfe;margin:0 0 12px;line-height:1.45}.imagem-orientacao strong{display:block;margin-bottom:3px}.imagem-orientacao .medida{font-size:1rem;color:#0f3d91}.imagem-orientacao-acoes{flex:0 0 auto}.imagem-orientacao-acoes button{white-space:nowrap}.imagem-box{border:1px dashed #b8c5d6;border-radius:18px;padding:16px;background:#f8fafc}.imagem-atual{display:flex;gap:14px;align-items:center}.imagem-atual img{width:94px;height:94px;border-radius:18px;object-fit:cover;background:#fff}.imagem-atual.logo img{border-radius:50%}.imagem-acoes{display:flex;gap:8px;flex-wrap:wrap}.imagem-acoes .botao,.imagem-acoes .botao-secundario{min-height:42px;height:42px;border-radius:12px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;font-weight:800;line-height:1;box-sizing:border-box;margin:0}.botao-arquivo{position:relative;overflow:hidden}.botao-arquivo input{position:absolute;inset:0;opacity:0;cursor:pointer}.status-online{display:flex;align-items:center;gap:10px;padding:14px;border:1px solid #dbe3ee;border-radius:16px;background:#f8fafc}.status-online .bolinha{width:12px;height:12px;border-radius:50%;background:#94a3b8}.status-online.ativo .bolinha{background:#16a34a}.status-online b{display:block}.status-online small{color:#64748b}.frete-campos{margin-top:14px}.acoes-fixas{position:sticky;bottom:12px;z-index:12;display:flex;justify-content:space-between;align-items:center;gap:12px;background:rgba(255,255,255,.95);backdrop-filter:blur(8px);border:1px solid #dbe3ee;border-radius:18px;padding:12px 14px;box-shadow:0 12px 30px rgba(15,23,42,.12)}.salvo-ok{padding:12px 14px;border-radius:14px;background:#ecfdf3;border:1px solid #a7f3d0;color:#067647;margin-bottom:14px;font-weight:800}.ajuste-modal{position:fixed;inset:0;background:rgba(15,23,42,.65);z-index:99999;display:none;align-items:center;justify-content:center;padding:18px}.ajuste-modal.ativo{display:flex}.ajuste-card{width:min(94vw,720px);max-height:92vh;overflow:auto;background:#fff;border-radius:22px;padding:18px}.ajuste-canvas-wrap{background:#eef2f7;border-radius:16px;padding:10px;display:grid;place-items:center}.ajuste-canvas-wrap canvas{max-width:100%;max-height:52vh;border-radius:12px;background:#fff}.ajuste-controles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.ajuste-controles label{font-size:12px}.ajuste-controles input[type=range]{width:100%}.ajuste-acoes{display:flex;justify-content:space-between;gap:8px;margin-top:14px}.texto-ajuda{font-size:12px;color:#64748b}.campo-inativo{display:none}.slug-box{display:flex;align-items:center;gap:8px;padding:12px;border:1px solid #dbe3ee;border-radius:14px;background:#f8fafc;overflow:hidden}.slug-box code{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:800px){.empresa-passos{grid-template-columns:repeat(2,minmax(0,1fr))}.empresa-grade,.empresa-grade.tres,.opcoes-cards{grid-template-columns:1fr}.empresa-hero{padding:18px}.empresa-logo-medalhao{width:70px;height:70px}.empresa-bloco-corpo{padding:16px}.acoes-fixas{bottom:76px}.imagem-atual{align-items:flex-start}.ajuste-controles{grid-template-columns:1fr}}
+</style>
+{% endblock %}
+{% block conteudo %}
+<div class="empresa-wrap">
+  <section class="empresa-hero">
+    <div>
+      <small>CONFIGURAÇÃO DA EMPRESA</small>
+      <h1>{{ empresa.nome }}</h1>
+      <p>Preencha por blocos. Você pode salvar e continuar depois.</p>
+    </div>
+    <div class="empresa-logo-medalhao">
+      {% if empresa.logo_url or empresa.logo_idb_url %}<img src="{{ empresa.logo_url or empresa.logo_idb_url }}" alt="{{ empresa.nome }}">{% else %}<div class="sem-logo"><i class="bi bi-building"></i></div>{% endif %}
+    </div>
+  </section>
+  {% if salvo %}<div class="salvo-ok"><i class="bi bi-check-circle"></i> Rascunho salvo. Você ou o administrador podem continuar daqui.</div>{% endif %}
+  <nav class="empresa-passos">
+    <a href="#dados">1. Empresa</a><a href="#pagamento">2. Pagamento</a><a href="#atendimento">3. Atendimento</a><a href="#horarios">4. Horários</a><a href="#precos-evento">5. Preços</a><a href="#frete">6. Deslocamento</a><a href="#vitrine">7. Vitrine</a><a href="#integracoes">8. Integrações</a>
+  </nav>
+
+  <form method="post" action="/painel/empresa" enctype="multipart/form-data" id="formEmpresa">
+    <input type="hidden" name="logo_ajustada" id="logo_ajustada">
+    <input type="hidden" name="capa_ajustada" id="capa_ajustada">
+
+    <section class="empresa-bloco" id="dados">
+      <div class="empresa-bloco-cab"><i class="bi bi-shop"></i><div><h2>Sua empresa</h2><p>Somente o que o cliente precisa reconhecer.</p></div></div>
+      <div class="empresa-bloco-corpo">
+        <div class="empresa-grade">
+          <div><label>Nome da empresa</label><input name="nome" value="{{ empresa.nome or '' }}" required></div>
+          <div><label>Cidade / região principal</label><input name="cidade_atendimento" value="{{ empresa.cidade_atendimento or '' }}" placeholder="Ex.: Rio de Janeiro"></div>
+          <div><label>WhatsApp comercial</label><input name="whatsapp_retorno" inputmode="tel" value="{{ empresa.whatsapp_retorno or '' }}" placeholder="(21) 99999-9999"></div>
+          <div><label>Catálogo de músicas</label><input name="catalogo_musicas_url" type="url" value="{{ empresa.catalogo_musicas_url or '' }}" placeholder="https://seusite.com/catalogo"><p class="texto-ajuda">Quando preenchido, aparece para o cliente o botão <b>Ver catálogo de músicas</b>.</p></div>
+        </div>
+        <div style="margin-top:16px">
+          <label>Logo</label>
+          <div class="imagem-box">
+            <div class="imagem-atual logo">
+              {% if empresa.logo_url or empresa.logo_idb_url %}<img id="previewLogo" src="{{ empresa.logo_url or empresa.logo_idb_url }}" alt="Logo" title="Clique para escolher outra imagem" onclick="document.getElementById('arquivoLogo').click()" style="cursor:pointer">{% else %}<img id="previewLogo" src="/static/connect-icon-master.png" alt="Logo" title="Clique para escolher uma imagem" onclick="document.getElementById('arquivoLogo').click()" style="cursor:pointer">{% endif %}
+              <div><div class="imagem-acoes"><label class="botao-secundario botao-arquivo"><i class="bi bi-upload"></i> Enviar logo<input id="arquivoLogo" type="file" accept="image/*,.jfif,.jpe"></label><button type="button" class="botao-secundario" data-ajustar-atual="logo"><i class="bi bi-crop"></i> Ajustar</button><button type="button" class="botao-secundario" data-prompt-ia="logo"><i class="bi bi-clipboard"></i> Copiar texto para ChatGPT</button></div><p class="texto-ajuda">A logo aparece redonda no painel e na vitrine. O original não é alterado.</p></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="empresa-bloco" id="pagamento">
+      <div class="empresa-bloco-cab"><i class="bi bi-wallet2"></i><div><h2>Pagamento</h2><p>Configuração simples para o dia a dia.</p></div></div>
+      <div class="empresa-bloco-corpo">
+        <div class="empresa-grade">
+          <div><label>PIX / copia e cola</label><textarea name="pix_copia_cola" rows="3" placeholder="Chave PIX ou código">{{ empresa.pix_copia_cola or '' }}</textarea></div>
+          <div>
+            <label>Nome do recebedor</label><input name="pix_nome_recebedor" value="{{ empresa.pix_nome_recebedor or '' }}">
+            <label>Banco / instituição</label><input name="pix_banco" value="{{ empresa.pix_banco or '' }}">
+          </div>
+        </div>
+        <label class="check" style="margin-top:12px"><input type="checkbox" name="exige_sinal" value="1" {% if empresa.exige_sinal %}checked{% endif %}> Trabalha com sinal para confirmar a reserva</label>
+        <div class="status-online {% if empresa.infinitepay_ativa %}ativo{% endif %}" style="margin-top:16px"><span class="bolinha"></span><div><b>Pagamento online: {{ 'Ativo — InfinitePay' if empresa.infinitepay_ativa else 'Não ativado' }}</b><small>{% if empresa.infinitepay_ativa %}A configuração técnica é administrada pela plataforma.{% else %}Para ativar o pagamento online, consulte o administrador.{% endif %}</small></div></div>
+      </div>
+    </section>
+
+    <section class="empresa-bloco" id="atendimento">
+      <div class="empresa-bloco-cab"><i class="bi bi-clock"></i><div><h2>Atendimento</h2><p>Informe a janela geral de suporte da empresa.</p></div></div>
+      <div class="empresa-bloco-corpo"><div class="empresa-grade"><div><label>Início</label><input type="time" name="suporte_inicio" value="{{ empresa.suporte_inicio or '09:00' }}"></div><div><label>Fim</label><input type="time" name="suporte_fim" value="{{ empresa.suporte_fim or '20:00' }}"></div></div></div>
+    </section>
+
+    <section class="empresa-bloco" id="horarios">
+      <div class="empresa-bloco-cab"><i class="bi bi-clock-history"></i><div><h2>Horários e retirada</h2><p>Regras gerais usadas pela vitrine para duração extra e retirada.</p></div></div>
+      <div class="empresa-bloco-corpo">
+        <div class="empresa-grade" style="margin-bottom:14px">
+          <div><label>Duração padrão — Residencial</label><select name="duracao_residencial_minutos">{% set dr = duracoes_tipo_evento.get('residencial', 240) %}{% for minutos, rotulo in [(60,'1 hora'),(120,'2 horas'),(180,'3 horas'),(240,'4 horas'),(300,'5 horas'),(360,'6 horas'),(420,'7 horas'),(480,'8 horas')] %}<option value="{{ minutos }}" {% if dr == minutos %}selected{% endif %}>{{ rotulo }}</option>{% endfor %}</select></div>
+          <div><label>Duração padrão — Empresa</label><select name="duracao_empresa_minutos">{% set de = duracoes_tipo_evento.get('empresa', empresa.duracao_padrao_minutos or 240) %}{% for minutos, rotulo in [(60,'1 hora'),(120,'2 horas'),(180,'3 horas'),(240,'4 horas'),(300,'5 horas'),(360,'6 horas'),(420,'7 horas'),(480,'8 horas')] %}<option value="{{ minutos }}" {% if de == minutos %}selected{% endif %}>{{ rotulo }}</option>{% endfor %}</select></div>
+        </div>
+        <p class="texto-ajuda" style="margin-top:-6px;margin-bottom:14px">A duração padrão pertence à empresa. No item, você só informa se ele acrescenta horas sobre este período.</p>
+        <label class="check"><input type="checkbox" name="retirada_cortesia_proximo_dia" value="1" {% if empresa.retirada_cortesia_proximo_dia %}checked{% endif %}> Oferecer cortesia de retirada no próximo dia</label>
+        <p class="texto-ajuda" style="margin-top:6px">Com a cortesia ativa, o cliente pode ficar com o equipamento após o período contratado e a retirada é feita no próximo dia. Se ele exigir retirada no mesmo dia, perde a cortesia e horas adicionais passam a ser cobradas.</p>
+        <div class="empresa-grade tres" style="margin-top:14px">
+          <div><label>Retirada no mesmo dia até</label><input type="time" name="retirada_hora_maxima" value="{{ empresa.retirada_hora_maxima or '22:00' }}"><p class="texto-ajuda">Após este horário, a vitrine não permite retirada no mesmo dia.</p></div>
+          <div><label>1ª hora adicional</label><input name="hora_extra_primeira_valor" data-mascara="moeda" inputmode="decimal" value="{{ empresa.hora_extra_primeira_valor|moeda_br if empresa.hora_extra_primeira_valor is not none else '100,00' }}"></div>
+          <div><label>Demais horas adicionais</label><input name="hora_extra_demais_valor" data-mascara="moeda" inputmode="decimal" value="{{ empresa.hora_extra_demais_valor|moeda_br if empresa.hora_extra_demais_valor is not none else '50,00' }}"></div>
+        </div>
+        <div style="margin-top:12px;padding:12px 14px;border:1px solid #dbe3ee;border-radius:14px;background:#f8fafc;font-size:13px;color:#475569"><b>Exemplo:</b> o término é calculado pela duração da empresa para o tipo de evento, mais eventual hora incluída pelo item. Com cortesia, a retirada padrão fica para o próximo dia. Se o cliente pedir retirada no mesmo dia, 16:00 é o horário inicial de retirada; cada hora acrescentada usa os valores acima, respeitando o limite da empresa.</div>
+      </div>
+    </section>
+
+    <section class="empresa-bloco" id="precos-evento">
+      <div class="empresa-bloco-cab"><i class="bi bi-tags"></i><div><h2>Preço por tipo de evento</h2><p>As mensagens são da empresa e aparecem para todos os itens, sem repetir cadastro produto por produto.</p></div></div>
+      <div class="empresa-bloco-corpo">
+        <div class="empresa-grade">
+          <div><label>Residencial — mensagem na vitrine</label><input name="mensagem_tipo_residencial" maxlength="240" value="{{ mensagens_tipo_evento.get('residencial', '') }}" placeholder="Ex.: Preços em promoção."><p class="texto-ajuda">Aparece logo abaixo do tipo de evento quando o cliente escolher Residencial.</p></div>
+          <div><label>Empresa — mensagem na vitrine</label><input name="mensagem_tipo_empresa" maxlength="240" value="{{ mensagens_tipo_evento.get('empresa', '') }}" placeholder="Ex.: Valores diferenciados com emissão de NFS-e."><p class="texto-ajuda">Aparece logo abaixo do tipo de evento quando o cliente escolher Empresa.</p></div>
+        </div>
+        <p class="texto-ajuda" style="margin:14px 0 0"><b>Importante:</b> os valores continuam configurados em cada item. Aqui ficam somente as mensagens gerais de cada tipo de evento.</p>
+      </div>
+    </section>
+
+    <section class="empresa-bloco" id="frete">
+      <div class="empresa-bloco-cab"><i class="bi bi-truck"></i><div><h2>Frete / deslocamento</h2><p>O cliente informa o CEP antes de reservar.</p></div></div>
+      <div class="empresa-bloco-corpo">
+        <label>Como você calcula o deslocamento?</label>
+        <div class="opcoes-cards">
+          <label class="opcao-card"><input type="radio" name="frete_tipo" value="fixo" {% if empresa.frete_tipo == 'fixo' %}checked{% endif %}><b>Valor fixo</b><small>Mesmo valor para qualquer CEP.</small></label>
+          <label class="opcao-card"><input type="radio" name="frete_tipo" value="km" {% if empresa.frete_tipo == 'km' %}checked{% endif %}><b>Por KM</b><small>Calcula a rota a partir do CEP de saída.</small></label>
+          <label class="opcao-card"><input type="radio" name="frete_tipo" value="consultar" {% if not empresa.frete_tipo or empresa.frete_tipo == 'consultar' %}checked{% endif %}><b>Sob consulta</b><small>Coleta o CEP e deixa o valor para confirmar.</small></label>
+        </div>
+        <div id="freteFixo" class="frete-campos{% if empresa.frete_tipo != 'fixo' %} campo-inativo{% endif %}"><label>Valor fixo</label><input name="frete_valor_fixo" data-mascara="moeda" inputmode="decimal" value="{{ empresa.frete_valor_fixo|moeda_br if empresa.frete_valor_fixo else '0,00' }}"></div>
+        <div id="freteKm" class="frete-campos{% if empresa.frete_tipo != 'km' %} campo-inativo{% endif %}"><div class="empresa-grade"><div><label>CEP de origem</label><input name="frete_cep_origem" inputmode="numeric" value="{{ empresa.frete_cep_origem or '' }}" placeholder="00000-000"></div><div style="grid-column:1/-1"><label>Endereço completo da loja (para cálculo pelo Google)</label><input name="frete_endereco_origem" value="{{ empresa.frete_endereco_origem or '' }}" placeholder="Rua, número, bairro, cidade, UF" style="width:100%"></div><div><label>Valor por KM</label><input name="frete_valor_km" data-mascara="moeda" inputmode="decimal" value="{{ empresa.frete_valor_km|moeda_br if empresa.frete_valor_km else '0,00' }}"></div></div><p class="texto-ajuda"><b>Ida e volta automática:</b> o Connect calcula a distância do CEP de origem até o endereço do cliente, multiplica por 2 e aplica o valor por KM.</p></div>
+      </div>
+    </section>
+
+    <section class="empresa-bloco" id="vitrine">
+      <div class="empresa-bloco-cab"><i class="bi bi-stars"></i><div><h2>Vitrine</h2><p>Logo, cores, capa e uma mensagem curta. Sem editor complicado.</p></div></div>
+      <div class="empresa-bloco-corpo">
+        <label class="check"><input type="checkbox" name="vitrine_ativa" value="1" {% if empresa.vitrine_ativa %}checked{% endif %}> Vitrine pública ativa</label>
+        <div style="margin-top:14px">
+          <label>Como o cliente continua depois do carrinho?</label>
+          <select name="vitrine_fluxo">
+            <option value="direto" {% if (empresa.vitrine_fluxo or 'direto') == 'direto' %}selected{% endif %}>Reserva direta — abrir o cadastro da locação</option>
+            <option value="aprovacao" {% if empresa.vitrine_fluxo == 'aprovacao' %}selected{% endif %}>Pedido para análise — decidir atender ou indicar</option>
+          </select>
+          <p class="texto-ajuda"><b>Pedido para análise:</b> o carrinho já nasce como o rascunho padrão do Connect, com equipamento, valores e dados comerciais preenchidos. Se você atender, o cliente completa o cadastro e segue para aceite e pagamento. Se indicar no LokaFest, o rascunho é cancelado e fica em Cancelados para eventual reenvio. <b>Reserva direta:</b> o cliente segue imediatamente para completar cadastro, aceite e pagamento.</p>
+        </div>
+        <div class="empresa-grade" style="margin-top:12px">
+          <div>
+            <label>Título principal</label><input name="vitrine_titulo" id="vitrineTitulo" maxlength="160" value="{{ empresa.vitrine_titulo or '' }}" placeholder="Vamos encontrar as opções certas para seu evento.">
+            <label>Frase curta</label><input name="vitrine_subtitulo" id="vitrineSubtitulo" maxlength="240" value="{{ empresa.vitrine_subtitulo or '' }}" placeholder="Primeiro a data. Depois, as opções disponíveis.">
+            <label>Apresentação da empresa</label><textarea name="vitrine_descricao" id="vitrineDescricao" maxlength="500" rows="4" placeholder="Conte em poucas palavras o que você aluga e onde atende.">{{ empresa.vitrine_descricao or '' }}</textarea>
+            <label>Texto do botão</label><input name="vitrine_botao_texto" id="vitrineBotao" maxlength="60" value="{{ empresa.vitrine_botao_texto or 'Adicionar ao pedido' }}">
+            <div class="empresa-grade"><div><label>Cor principal</label><input name="vitrine_cor_primaria" id="corPrincipal" type="color" value="{{ empresa.vitrine_cor_primaria or '#6D4AFF' }}" style="height:48px"></div><div><label>Cor suave</label><input name="vitrine_cor_secundaria" id="corSecundaria" type="color" value="{{ empresa.vitrine_cor_secundaria or '#EEF0FF' }}" style="height:48px"></div></div>
+          </div>
+          <div class="preview-vitrine" id="previewVitrine">
+            <div class="preview-capa" id="previewCapa">{% if empresa.vitrine_fundo_url %}<img id="previewCapaPainel" src="{{ empresa.vitrine_fundo_url }}" alt="Prévia da capa">{% else %}<span class="preview-capa-vazia" id="previewCapaVazia">A capa aparecerá aqui, no topo do catálogo.</span>{% endif %}</div>
+            <div class="preview-catalogo-topo"><div><h3>Escolha o que você quer</h3><p id="previewTexto">{{ empresa.vitrine_subtitulo or empresa.vitrine_descricao or 'Data, tipo de evento e opções do catálogo aparecem logo abaixo.' }}</p></div><div class="preview-logo-mini">{% if empresa.logo_url or empresa.logo_idb_url %}<img id="previewLogoMini" src="{{ empresa.logo_url or empresa.logo_idb_url }}">{% else %}<span><i class="bi bi-image"></i></span>{% endif %}</div></div>
+          </div>
+        </div>
+        <div style="margin-top:16px"><label>Capa do catálogo</label>
+          <div class="imagem-orientacao"><div><strong>Padrão recomendado da capa</strong><span class="medida"><b>1400 × 617 px — horizontal</b></span><span class="texto-ajuda" style="display:block;margin-top:5px">A capa aparece no topo do catálogo no computador e no celular. Mantenha logo e textos importantes no centro e deixe margem nas laterais.</span></div><div class="imagem-orientacao-acoes"><button type="button" class="botao-secundario" data-prompt-ia="capa"><i class="bi bi-clipboard"></i> Copiar texto para ChatGPT</button></div></div>
+          <div class="imagem-box"><div class="imagem-atual">{% if empresa.vitrine_fundo_url %}<img id="previewCapaMini" src="{{ empresa.vitrine_fundo_url }}" alt="Capa" title="Clique para escolher outra imagem" onclick="document.getElementById('arquivoCapa').click()" style="width:190px;height:auto;aspect-ratio:1400/617;object-fit:contain;cursor:pointer">{% else %}<img id="previewCapaMini" src="/static/connect-icon-master.png" alt="Capa" title="Clique para escolher uma imagem" onclick="document.getElementById('arquivoCapa').click()" style="width:190px;height:auto;aspect-ratio:1400/617;object-fit:contain;cursor:pointer;background:#fff">{% endif %}<div><div class="imagem-acoes"><label class="botao-secundario botao-arquivo"><i class="bi bi-upload"></i> Enviar capa<input id="arquivoCapa" type="file" accept="image/*,.jfif,.jpe"></label><button type="button" class="botao-secundario" data-ajustar-atual="capa"><i class="bi bi-crop"></i> Ajustar</button>{% if empresa.vitrine_fundo_url %}<button type="submit" class="botao-secundario" formaction="/painel/empresa/remover-capa" formmethod="post" formnovalidate onclick="return confirm('Remover a capa do catálogo?')"><i class="bi bi-trash3"></i> Excluir</button>{% endif %}</div><p class="texto-ajuda">A capa não é usada como fundo da tela inicial. Ela aparece somente dentro do catálogo.</p></div></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="empresa-bloco" id="integracoes">
+      <div class="empresa-bloco-cab"><i class="bi bi-diagram-3"></i><div><h2>Integrações</h2><p>Ative somente os serviços usados pela empresa.</p></div></div>
+      <div class="empresa-bloco-corpo">
+        <div class="status-online {% if empresa.lokafest_ativo %}ativo{% endif %}" style="margin-bottom:14px"><span class="bolinha"></span><div><b>LokaFest: {{ 'Ativo' if empresa.lokafest_ativo else 'Não ativado' }}</b><small>Usado para indicar pedidos da vitrine quando a empresa não puder atender.</small></div></div>
+        <label class="check"><input type="checkbox" name="lokafest_ativo" id="lokafestAtivoGuiado" value="1" {% if empresa.lokafest_ativo %}checked{% endif %}> Utilizo o LokaFest para indicações</label>
+        <div id="lokafestCamposGuiado" style="margin-top:12px" {% if not empresa.lokafest_ativo %}hidden{% endif %}>
+          <input type="hidden" name="lokafest_url" value="{{ empresa.lokafest_url or '' }}">
+          <div class="status-online ativo"><span class="bolinha"></span><div><b>Conexão pronta</b><small>O Connect abre automaticamente o formulário de indicação do LokaFest já preenchido. Você revisa e clica em INDICAR no próprio LokaFest.</small></div></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="acoes-fixas"><span class="texto-ajuda">Você pode salvar mesmo sem terminar.</span><div style="display:flex;gap:8px">{% if vitrine_url %}<a class="botao-secundario" href="{{ vitrine_url }}" target="_blank" rel="noopener"><i class="bi bi-eye"></i> Ver vitrine</a><a class="botao-secundario" href="{{ vitrine_compartilhar_whatsapp }}" target="_blank" rel="noopener" aria-label="Compartilhar minha vitrine pelo WhatsApp" title="Compartilhar minha vitrine pelo WhatsApp"><i class="bi bi-whatsapp"></i></a>{% else %}<a class="botao-secundario" href="/painel/perfil" title="Cadastre seu WhatsApp para ativar a vitrine individual"><i class="bi bi-person-gear"></i> Cadastrar WhatsApp</a>{% endif %}<button type="submit"><i class="bi bi-save"></i> Salvar rascunho</button></div></div>
+  </form>
+</div>
+
+<div class="ajuste-modal" id="ajusteModal" aria-hidden="true"><div class="ajuste-card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h2 id="ajusteTitulo" style="margin:0">Ajustar imagem</h2><p class="texto-ajuda">Arraste a imagem dentro do quadro. Use <b>Tamanho</b> para aumentar ou diminuir. O original fica preservado.</p></div><button type="button" class="botao-secundario" id="cancelarAjuste">Fechar</button></div><div class="ajuste-canvas-wrap"><canvas id="ajusteCanvas" width="800" height="800" style="cursor:grab"></canvas></div><div class="ajuste-controles" style="grid-template-columns:1fr auto"><label>Tamanho<input id="ajusteZoom" type="range" min="0.55" max="2.2" step="0.01" value="1"></label><button type="button" class="botao-secundario" id="centralizarAjuste">Centralizar</button></div><div class="ajuste-acoes" style="justify-content:flex-end"><button type="button" id="usarImagem"><i class="bi bi-check2"></i> Usar esta imagem</button></div></div></div>
+{% endblock %}
+{% block scripts_extra %}
+<script>
+(function(){
+ const lokaAtivo=document.getElementById('lokafestAtivoGuiado'),lokaCampos=document.getElementById('lokafestCamposGuiado');
+ function lokafestUI(){if(lokaCampos)lokaCampos.hidden=!lokaAtivo?.checked}lokaAtivo?.addEventListener('change',lokafestUI);lokafestUI();
+ const radios=[...document.querySelectorAll('input[name="frete_tipo"]')],fixo=document.getElementById('freteFixo'),km=document.getElementById('freteKm');
+ function freteUI(){const v=document.querySelector('input[name="frete_tipo"]:checked')?.value;fixo?.classList.toggle('campo-inativo',v!=='fixo');km?.classList.toggle('campo-inativo',v!=='km')}radios.forEach(r=>r.addEventListener('change',freteUI));freteUI();
+ const cp=document.getElementById('corPrincipal'),cs=document.getElementById('corSecundaria'),pv=document.getElementById('previewVitrine'),pc=document.getElementById('previewCapa'),desc=document.getElementById('vitrineDescricao'),sub=document.getElementById('vitrineSubtitulo'),nome=document.querySelector('input[name="nome"]'),pt=document.getElementById('previewTexto');
+ function atualizaPreview(){pv?.style.setProperty('--pv-cor',cp?.value||'#6D4AFF');pv?.style.setProperty('--pv-suave',cs?.value||'#EEF0FF');if(pt)pt.textContent=sub?.value||desc?.value||'Data, tipo de evento e opções do catálogo aparecem logo abaixo.'} [cp,cs,desc,sub,nome].forEach(el=>el?.addEventListener('input',atualizaPreview));atualizaPreview();
+ const modal=document.getElementById('ajusteModal'),canvas=document.getElementById('ajusteCanvas'),ctx=canvas.getContext('2d'),zoom=document.getElementById('ajusteZoom');let imagem=null,tipo='logo',offsetX=0,offsetY=0,arrastando=false,ultimoX=0,ultimoY=0;
+ function dimensoes(){return tipo==='logo'?[800,800]:[1400,617]}
+ function centralizar(){offsetX=0;offsetY=0;zoom.value='1';render()}
+ function render(){if(!imagem)return;const [w,h]=dimensoes();canvas.width=w;canvas.height=h;ctx.clearRect(0,0,w,h);ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);const iw=imagem.naturalWidth||imagem.width,ih=imagem.naturalHeight||imagem.height,base=Math.min((w*.94)/iw,(h*.90)/ih),escala=base*(Number(zoom.value)||1);ctx.drawImage(imagem,w/2+offsetX-iw*escala/2,h/2+offsetY-ih*escala/2,iw*escala,ih*escala)}
+ function abrir(src,t){tipo=t;offsetX=0;offsetY=0;zoom.value='1';document.getElementById('ajusteTitulo').textContent=t==='capa'?'Ajustar capa do catálogo':'Ajustar logo';imagem=new Image();imagem.onload=()=>{render();modal.classList.add('ativo');modal.setAttribute('aria-hidden','false')};imagem.src=src}
+ function deArquivo(file,t){if(!file)return;const r=new FileReader();r.onload=()=>abrir(r.result,t);r.readAsDataURL(file)}
+ document.getElementById('arquivoLogo')?.addEventListener('change',e=>deArquivo(e.target.files[0],'logo'));document.getElementById('arquivoCapa')?.addEventListener('change',e=>deArquivo(e.target.files[0],'capa'));
+ document.querySelectorAll('[data-ajustar-atual]').forEach(b=>b.addEventListener('click',()=>{const t=b.dataset.ajustarAtual;const img=document.getElementById(t==='logo'?'previewLogo':'previewCapaMini');if(img?.src)abrir(img.src,t)}));
+ zoom?.addEventListener('input',render);document.getElementById('centralizarAjuste')?.addEventListener('click',centralizar);document.getElementById('cancelarAjuste').onclick=()=>{modal.classList.remove('ativo');modal.setAttribute('aria-hidden','true')};
+ canvas.addEventListener('pointerdown',e=>{arrastando=true;ultimoX=e.clientX;ultimoY=e.clientY;canvas.setPointerCapture?.(e.pointerId);canvas.style.cursor='grabbing'});canvas.addEventListener('pointermove',e=>{if(!arrastando)return;const [w,h]=dimensoes(),r=canvas.getBoundingClientRect();offsetX+=(e.clientX-ultimoX)*(w/r.width);offsetY+=(e.clientY-ultimoY)*(h/r.height);ultimoX=e.clientX;ultimoY=e.clientY;render()});function pararArraste(){arrastando=false;canvas.style.cursor='grab'}canvas.addEventListener('pointerup',pararArraste);canvas.addEventListener('pointercancel',pararArraste);
+ document.getElementById('usarImagem').onclick=()=>{let data='';try{data=canvas.toDataURL(tipo==='logo'?'image/png':'image/jpeg',.9)}catch(e){alert('Para ajustar esta imagem, envie o arquivo novamente pelo botão Enviar.');return}document.getElementById(tipo==='logo'?'logo_ajustada':'capa_ajustada').value=data;if(tipo==='logo'){document.getElementById('previewLogo').src=data;const mini=document.getElementById('previewLogoMini');if(mini)mini.src=data}else{const mini=document.getElementById('previewCapaMini');if(mini)mini.src=data;let img=document.getElementById('previewCapaPainel');if(!img){img=document.createElement('img');img.id='previewCapaPainel';pc.innerHTML='';pc.appendChild(img)}img.src=data}modal.classList.remove('ativo');modal.setAttribute('aria-hidden','true')};
+ document.querySelectorAll('[data-prompt-ia]').forEach(b=>b.addEventListener('click',async()=>{const t=b.dataset.promptIa;const empresa=(nome?.value||'Sua empresa').trim();const cidade=(document.querySelector('input[name="cidade_atendimento"]')?.value||'').trim();const descricao=(desc?.value||sub?.value||'').trim();const cor1=cp?.value||'#6D4AFF',cor2=cs?.value||'#EEF0FF';let prompt='';if(t==='logo'){prompt=`Crie uma logo profissional para a empresa "${empresa}"${cidade?` que atende ${cidade}`:''}. Formato quadrado 1:1, 1200 x 1200 px, pensada para também funcionar em recorte circular. Visual moderno, legível em tamanho pequeno, com identidade própria, sem excesso de elementos e sem texto minúsculo. Paleta de referência: ${cor1} e ${cor2}. ${descricao?`Contexto da empresa: ${descricao}.`:''} Não invente telefone, preço ou informações comerciais. Entregue somente a arte da logo, centralizada e com margem segura.`}else{prompt=`Crie uma capa horizontal profissional para a vitrine da empresa "${empresa}"${cidade?` em ${cidade}`:''}. Tamanho 1400 x 617 px. ${descricao?`Contexto: ${descricao}.`:''} Use a identidade visual da empresa e, se eu anexar a logo, preserve-a sem alterar. Paleta de referência: ${cor1} e ${cor2}. A imagem deve ser comercial, moderna, limpa e legível no celular, com os elementos importantes concentrados no centro para evitar cortes. Não invente preços, telefone ou serviços. Não coloque botões nem redes sociais dentro da imagem.`}try{await navigator.clipboard.writeText(prompt);alert('Prompt copiado. Cole no ChatGPT, Gemini ou Canva e anexe a logo/foto quando necessário.')}catch(e){window.prompt('Copie este prompt:',prompt)}}));
+})();
+
+</script>
+{% endblock %}

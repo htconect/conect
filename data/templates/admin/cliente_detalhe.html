@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<section class="cabecalho-mobile">
+  <a class="voltar" href="/painel/clientes">← Buscar cliente</a>
+  <h1>{{ cliente.nome }}</h1>
+  <p class="texto-discreto">{{ cliente.telefone }} · {{ cliente.cpf or cliente.cnpj or cliente.identificador }}</p>
+</section>
+
+<h2 class="titulo-secao">Reservas do cliente</h2>
+<div class="lista-mobile">
+{% for i in solicitacoes %}
+  {% set link_contrato_visual = request.url_for('contrato_cliente', slug=empresa.slug, solicitacao_id=i.public_token) %}
+  {% set link_contrato_pdf = request.url_for('contrato_cliente_pdf', slug=empresa.slug, solicitacao_id=i.public_token) %}
+  {% set contrato_aceito = status_reserva_confirmada(i.status) %}
+  <article class="card reserva-cliente">
+    <a class="card-link-limpo" href="/painel/solicitacao/{{ i.id }}">
+      <div class="agenda-topo">
+        <div>
+          <b>{{ i.data_evento.strftime('%d/%m/%Y') }} · {{ i.hora_inicio.strftime('%H:%M') }}</b>
+          <small>{{ i.bairro or '-' }} · R$ {{ i.valor|moeda_br }}</small>
+          {% set observacao_card = i.observacoes or cliente.observacoes %}
+          {% if observacao_card %}<small class="observacao-destaque">{{ observacao_card }}</small>{% endif %}
+        </div>
+        <span class="seta-card">›</span>
+      </div>
+    </a>
+    <div class="acoes linha-acoes acoes-cliente-reserva">
+      <a class="botao" href="/painel/solicitacao/{{ i.id }}"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Ver contrato</a>
+      {% if contrato_aceito %}
+        <a class="botao-whats" href="/painel/solicitacao/{{ i.id }}/whatsapp-contrato"><i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp contrato</a>
+      {% else %}
+        <a class="botao-whats" href="/painel/solicitacao/{{ i.id }}/whatsapp"><i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp aceite</a>
+      {% endif %}
+      <a class="botao secundario" href="/painel/solicitacao/{{ i.id }}/editar-completo">Editar</a>
+      <a class="botao secundario" href="{{ link_contrato_pdf }}" target="_blank">Gerar PDF</a>
+      <form method="post" action="/painel/solicitacao/{{ i.id }}/usar-como-base">
+        <button class="secundario" type="submit">Usar como base</button>
+      </form>
+      {% if not contrato_aceito %}
+        <form method="post" action="/painel/solicitacao/{{ i.id }}/aceite-manual">
+          <input type="hidden" name="observacao_aceite" value="Aceite manual registrado pela busca do cliente.">
+          <button class="secundario" type="submit" onclick="return confirm('Registrar aceite manual desta reserva?')">Aceite manual</button>
+        </form>
+      {% elif aceite_manual_ativo(i) %}
+        <form method="post" action="/painel/solicitacao/{{ i.id }}/aceite-manual/excluir">
+          <button class="perigo" type="submit" onclick="return confirm('Excluir o aceite manual e voltar este contrato ao estado anterior?')">Excluir aceite manual</button>
+        </form>
+      {% endif %}
+      <form method="post" action="/painel/solicitacao/{{ i.id }}/status">
+        <input type="hidden" name="status" value="cancelada">
+        <button class="perigo" type="submit" onclick="return confirm('Cancelar esta reserva?')">Cancelar</button>
+      </form>
+    </div>
+  </article>
+{% else %}
+  <div class="box"><p>Nenhuma reserva encontrada para este cliente.</p></div>
+{% endfor %}
+</div>
+
+<details class="accordion">
+  <summary>Dados do cliente / editar cadastro</summary>
+
+  <form method="post" action="/painel/cliente/{{ cliente.id }}/dados" class="form-grid">
+    <p class="texto-discreto campo-cheio"><strong>Endereço do cliente (atalho):</strong> estes dados servem apenas como referência/último endereço usado. O destino operacional pertence a cada contrato e é alterado em <strong>Editar contrato</strong>.</p>
+
+    <label>Nome
+      <input name="nome" value="{{ cliente.nome or '' }}">
+    </label>
+
+    <label>Telefone
+      <input name="telefone" inputmode="numeric" value="{{ cliente.telefone or '' }}">
+    </label>
+
+    <label>CPF
+      <input name="cpf" inputmode="numeric" value="{{ cliente.cpf or '' }}">
+    </label>
+
+    <label>CNPJ
+      <input name="cnpj" inputmode="numeric" value="{{ cliente.cnpj or '' }}">
+    </label>
+
+    <label>E-mail
+      <input name="email" type="email" value="{{ cliente.email or '' }}">
+    </label>
+
+    <label>Como você conheceu a gente?
+      <select name="como_conheceu">
+        <option value="">Selecione</option>
+        {% for origem in COMO_CONHECEU_OPCOES %}<option value="{{ origem }}" {% if cliente.como_conheceu == origem %}selected{% endif %}>{{ origem }}</option>{% endfor %}
+      </select>
+    </label>
+
+    <label>CEP
+      <input name="cep" inputmode="numeric" value="{{ cliente.cep or '' }}">
+    </label>
+
+    <label>Endereço
+      <input name="endereco" value="{{ cliente.endereco or '' }}">
+    </label>
+
+    <label>Número
+      <input name="numero" value="{{ cliente.numero or '' }}">
+    </label>
+
+    <label>Complemento
+      <input name="complemento" value="{{ cliente.complemento or '' }}">
+    </label>
+
+    <label>Bairro
+      <input name="bairro" value="{{ cliente.bairro or '' }}">
+    </label>
+
+    <label>Cidade
+      <input name="cidade" value="{{ cliente.cidade or '' }}">
+    </label>
+
+    <label>Estado
+      <input name="estado" value="{{ cliente.estado or '' }}">
+    </label>
+
+    <label class="campo-cheio">Observações
+      <textarea name="observacoes" rows="3">{{ cliente.observacoes or '' }}</textarea>
+    </label>
+
+    <button class="botao" type="submit">Salvar cadastro</button>
+  </form>
+</details>
+{% endblock %}

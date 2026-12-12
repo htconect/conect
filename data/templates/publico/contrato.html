@@ -1,0 +1,494 @@
+{% extends "publico/base_cliente.html" %}
+{% block conteudo %}
+{% set contrato_pronto = contrato and itens_reserva and itens_reserva|length > 0 %}
+{% set endereco_evento = dados_endereco_solicitacao(item) %}
+{% set sinal_exibido = sinal_primeiro_pagamento if infinitepay_habilitada else item.sinal %}
+{% set comp = composicao_valores_contrato(item) %}
+
+<style>
+.fluxo-publico{max-width:820px;margin:0 auto 36px}.cabecalho-contrato{margin-bottom:14px}.cabecalho-contrato h1{margin-bottom:6px}.resumo-rapido{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}.resumo-rapido>div{padding:12px;border:1px solid #e2e8f0;border-radius:14px;background:#fff}.resumo-rapido small{display:block;color:#64748b;margin-bottom:4px}.resumo-rapido b{font-size:1rem;color:#172033}.secao-recolhivel{border:1px solid #dbe3ee;border-radius:16px;background:#fff;margin:12px 0;overflow:hidden}.secao-recolhivel>summary{list-style:none;cursor:pointer;padding:16px 18px;font-weight:900;display:flex;align-items:center;justify-content:space-between;gap:12px}.secao-recolhivel>summary::-webkit-details-marker{display:none}.secao-recolhivel>summary:after{content:'+';font-size:1.35rem;color:#64748b}.secao-recolhivel[open]>summary:after{content:'–'}.secao-corpo{padding:0 18px 18px}.secao-corpo p{margin:7px 0}.clausulas-publicas{white-space:pre-wrap;font-family:inherit;font-size:.96rem;line-height:1.6;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;max-height:52vh;overflow:auto}.item-locacao{padding:12px 0;border-bottom:1px solid #eef2f7}.item-locacao:last-child{border-bottom:0}.status-pill{display:inline-flex;padding:6px 10px;border-radius:999px;background:#fff7ed;color:#9a3412;font-size:.82rem;font-weight:900}.status-pill.ok{background:#ecfdf5;color:#166534}.aceite-final{margin-top:16px}.check-aceite{display:flex;gap:10px;align-items:flex-start;padding:14px;border:1px solid #dbe3ee;border-radius:14px;background:#f8fafc;font-weight:800;line-height:1.4}.check-aceite input{width:22px;height:22px;min-width:22px;margin-top:1px}.pagamento-destaque{border:2px solid #bfdbfe;background:linear-gradient(180deg,#eff6ff,#fff);border-radius:18px;padding:18px;margin:14px 0}.seguranca-pagamento{padding:14px;border-radius:14px;background:#ecfdf5;border:1px solid #a7f3d0;margin-bottom:16px}.opcao-pagamento{display:block;border:1px solid #dbe3ee;border-radius:16px;padding:16px;margin:10px 0;background:#fff;cursor:pointer}.opcao-pagamento-linha{display:flex;align-items:center;gap:12px}.opcao-pagamento input{width:22px;height:22px;min-width:22px}.opcao-pagamento strong{font-size:1.25rem}.pix-dados{background:#f8fafc;border:1px solid #dbe3ee;border-radius:14px;padding:14px;margin-top:14px}.pix-codigo{width:100%;min-height:88px;resize:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85rem}.pergunta-pagamento{text-align:center;border:2px solid #bfdbfe}.pergunta-pagamento h1{font-size:clamp(1.75rem,6.5vw,2.3rem);line-height:1.1;margin-bottom:8px;overflow-wrap:anywhere}.acoes-duplas{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.final-reserva{text-align:center;padding:28px}.final-reserva h1{font-size:clamp(1.8rem,6.5vw,2.35rem);line-height:1.1;margin-bottom:8px;overflow-wrap:anywhere}.consultar-links{display:flex;gap:10px;flex-wrap:wrap}.alerta-aceite{border-color:#fecaca;background:#fef2f2;color:#991b1b}.pagamento-resumo{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.pagamento-resumo>div{background:#fff;border:1px solid #dbe3ee;border-radius:12px;padding:10px}.pagamento-resumo small{display:block;color:#64748b}.btn-pix-opcao{width:100%;margin:6px 0}.btn-pix-opcao.selecionado{outline:3px solid rgba(37,99,235,.18)}.metodos-infinitepay{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0;min-width:0;max-width:100%}.metodo-infinitepay{min-width:0;max-width:100%;border:1px solid #dbe3ee;border-radius:14px;background:#fff;padding:11px 12px;display:flex;align-items:center;gap:9px;overflow:hidden}.metodo-infinitepay>i{font-size:1.1rem;flex:0 0 auto}.metodo-infinitepay small{display:block;color:#64748b!important;margin-top:1px;font-size:.78rem;line-height:1.22;white-space:normal!important;overflow-wrap:anywhere}.conferencia-pix-infinite{min-width:0;max-width:100%;background:#fff;border:1px solid #a7f3d0;border-radius:12px;padding:11px;margin-top:10px}.conferencia-pix-infinite p{margin:4px 0;font-size:.9rem;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}.metodo-pagamento-visual{min-width:0!important;max-width:100%!important;width:100%!important;background:#fff!important;color:#18202f!important;border:1px solid #dbe3ee!important;justify-content:flex-start!important;text-align:left!important;box-shadow:none!important;transform:none!important;white-space:normal!important;padding:11px 12px!important}.metodo-pagamento-visual b{color:#18202f!important;white-space:normal!important}.metodo-pagamento-visual:hover{box-shadow:0 5px 14px rgba(15,23,42,.07)!important}.metodo-pagamento-visual.selecionado{border:2px solid #2563eb!important;background:#eff6ff!important;color:#18202f!important;box-shadow:0 0 0 3px rgba(37,99,235,.10)!important}.metodo-pagamento-visual div{min-width:0;max-width:100%;overflow:hidden}.simulador-cartao{max-width:100%;min-width:0}.simulador-cartao>summary{cursor:pointer;font-weight:800;color:#1d4ed8;white-space:normal}.simulador-cartao.simulador-destaque>summary{background:#eff6ff;border-radius:10px;padding:10px}.tabela-responsiva{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}.opcao-pagamento-pendente{cursor:default;min-width:0;max-width:100%}.aviso-pagamento-iniciado{border:1px solid #fde68a;background:#fffbeb;border-radius:14px;padding:11px;margin:10px 0}.aviso-pagamento-iniciado p{margin:4px 0 0}.acao-fechar-pagamento{margin:12px 0 16px}.acao-fechar-pagamento button{background:#fff!important;color:#334155!important;border:1px solid #cbd5e1!important}.acao-fechar-pagamento p{text-align:center;margin:8px 8px 0}.pagamento-destaque,.seguranca-pagamento,.pagamento-resumo,.opcao-pagamento{min-width:0;max-width:100%}.pagamento-destaque h1{font-size:clamp(1.8rem,7vw,2.5rem);line-height:1.08;margin:14px 0 12px;overflow-wrap:anywhere}.seguranca-pagamento>p,.seguranca-pagamento>b{overflow-wrap:anywhere}.pagamento-resumo b{overflow-wrap:anywhere}.fluxo-publico{min-width:0;max-width:820px;width:100%}.aviso-retorno-infinitepay{border:2px solid #f59e0b;background:#fffbeb;border-radius:16px;padding:14px 15px;margin:14px 0;box-shadow:0 8px 24px rgba(245,158,11,.10)}.aviso-retorno-infinitepay strong{display:block;color:#92400e;font-size:1.02rem;line-height:1.25;margin-bottom:5px}.aviso-retorno-infinitepay p{margin:0;color:#78350f;font-size:.94rem;line-height:1.42}.aviso-retorno-infinitepay .destaque-continuar{font-weight:900;text-transform:uppercase}.aviso-retorno-infinitepay .linha-final{margin-top:7px;font-weight:800}.horario-aceite-box{border:1px solid #dbe3ee;border-radius:15px;padding:14px;margin-bottom:12px;background:#fff}.horario-aceite-resumo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px}.horario-aceite-resumo>div{background:#f8fafc;border-radius:11px;padding:9px}.horario-aceite-resumo small{display:block;color:#64748b;margin-bottom:3px}.horario-aceite-controles{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}.horario-aceite-controles button{min-width:44px}.cortesia-aceite{padding:10px 12px;border-radius:12px;background:#ecfdf5;border:1px solid #a7f3d0;color:#166534;margin:10px 0}.erro-horario-aceite{padding:9px 11px;border-radius:10px;background:#fef2f2;color:#991b1b;margin-top:9px;font-weight:700}
+@media(max-width:640px){.fluxo-publico{margin-bottom:24px}.resumo-rapido,.pagamento-resumo{grid-template-columns:repeat(2,minmax(0,1fr))}.resumo-rapido>div:last-child,.pagamento-resumo>div:last-child{grid-column:1/-1}.pagamento-destaque{padding:14px;margin:10px 0}.pagamento-destaque h1{font-size:1.85rem}.seguranca-pagamento{padding:12px}.secao-recolhivel>summary{padding:15px}.secao-corpo{padding:0 15px 16px}.acoes-duplas{grid-template-columns:1fr}.aceite-final{position:sticky;bottom:8px;z-index:8;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);padding:10px;border-radius:16px;box-shadow:0 8px 26px rgba(15,23,42,.12)}.clausulas-publicas{max-height:48vh}.consultar-links{display:grid;grid-template-columns:1fr}.consultar-links .botao{width:100%}}
+@media(max-width:430px){.metodos-infinitepay{grid-template-columns:1fr}.metodo-infinitepay{padding:10px 12px}.pagamento-resumo{grid-template-columns:1fr 1fr}.pagamento-destaque h1{font-size:1.7rem}.conferencia-pix-infinite p{font-size:.86rem}}
+.status-pill.ok{background:color-mix(in srgb,var(--cliente-cor) 10%,#fff);color:var(--cliente-cor)}.pagamento-destaque{border-color:color-mix(in srgb,var(--cliente-cor) 28%,#dbe3ee);background:linear-gradient(180deg,color-mix(in srgb,var(--cliente-cor) 8%,#fff),#fff)}.metodo-pagamento-visual.selecionado{border-color:var(--cliente-cor)!important;background:color-mix(in srgb,var(--cliente-cor) 8%,#fff)!important}.simulador-cartao>summary{color:var(--cliente-cor)}
+/* Os opcionais aparecem antes do aceite, sem abrir menus adicionais. */
+.opcionais-cliente{border:1px solid color-mix(in srgb,var(--cliente-cor) 24%,#dbe3ee);border-radius:16px;background:#fff;padding:15px;margin:12px 0;text-align:left}
+.opcionais-cliente h3{margin:0 0 4px;font-size:1rem}
+.opcionais-cliente>p{margin:0 0 10px;font-size:.86rem;line-height:1.4}
+.opcional-cliente-linha{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #eef2f7}
+.opcional-cliente-linha>div{min-width:0}
+.opcional-cliente-linha b,.opcional-cliente-linha small{display:block;overflow-wrap:anywhere}
+.opcional-cliente-linha small{color:#64748b;margin-top:4px}
+.opcional-cliente-linha strong{flex:0 0 auto;white-space:nowrap}
+.opcional-cliente-subtotal{display:flex;justify-content:space-between;gap:10px;padding-top:12px;font-weight:900}
+@media(max-width:430px){.opcionais-cliente{padding:12px}.opcional-cliente-linha{gap:7px}.opcional-cliente-linha strong{font-size:.9rem}}
+</style>
+
+{% macro resumo_opcionais(opcionais, subtotal) %}
+  {% if opcionais %}
+  <section class="opcionais-cliente" aria-label="Opcionais incluídos no contrato">
+    <h3>Opcionais incluídos na locação</h3>
+    <p class="texto-discreto">Os valores abaixo já fazem parte do total do contrato.</p>
+    {% for opc in opcionais %}
+    <div class="opcional-cliente-linha">
+      <div><b>{{ opc.nome }}</b><small>{{ opc.quantidade }} × R$ {{ opc.valor_unitario|moeda_br }} por unidade</small></div>
+      <strong>R$ {{ opc.valor_total|moeda_br }}</strong>
+    </div>
+    {% endfor %}
+    <div class="opcional-cliente-subtotal"><span>Subtotal dos opcionais</span><span>R$ {{ subtotal|moeda_br }}</span></div>
+  </section>
+  {% endif %}
+{% endmacro %}
+
+<div class="fluxo-publico">
+{% if item.retirada_obrigatoria and item.retirada_data and item.data_evento and item.retirada_data > item.data_evento %}
+{% set dias = (item.retirada_data-item.data_evento).days %}
+<p class="box"><strong>Locação de {{ dias }} dia{{ 's' if dias != 1 else '' }}</strong> · Entrega {{ item.data_evento.strftime('%d/%m/%Y') }} · Retirada {{ item.retirada_data.strftime('%d/%m/%Y') }}</p>
+{% endif %}
+
+{% if empresa.modulo_opcionais_ativo and item.status not in ['cancelado_cliente','cancelada','rejeitada','aguardando_nova_data'] and item.contrato_id %}
+  <div class="box" style="padding:14px;margin-bottom:14px;background:#f0fdf4;border:1px solid #86efac;border-radius:14px">
+    <b>✨ Deixe sua festa ainda mais completa!</b>
+    <p class="texto-discreto" style="margin:6px 0 12px">Confira fotos e preços de TV, pedestais e outros opcionais. Escolha, adicione ou retire pelo mesmo link.</p>
+    <a class="botao" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}/opcionais">Ver catálogo de opcionais</a>
+  </div>
+{% endif %}
+{% if item.status == 'cancelado_cliente' %}
+  <div class="box final-reserva">
+    <span class="status-pill">Cancelado</span>
+    <h1>Contrato cancelado</h1>
+    <p>Esta reserva não está mais ativa.</p>
+  </div>
+
+{% elif reserva_quitada %}
+  <div class="box final-reserva">
+    <span class="status-pill ok">Concluído</span>
+    <h1>Reserva concluída</h1>
+    <p>Seu contrato está aceito e o pagamento está totalmente quitado.</p>
+    <p><b>Obrigado! Sua reserva está confirmada.</b></p>
+    {{ resumo_opcionais(opcionais_contrato_view, comp.opcionais) }}
+    <div class="acoes-duplas">
+      <a class="botao secundario" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}.pdf" target="_blank">Ver contrato</a>
+      <button type="button" onclick="fecharPaginaReserva()">Fechar</button>
+    </div>
+    <p id="avisoFechar" class="texto-discreto" hidden>Você já pode fechar esta página.</p>
+  </div>
+
+{% elif not aceite_realizado %}
+  <div class="cabecalho-contrato">
+    <span class="status-pill">Aguardando aceite</span>
+    <h1>Contrato da sua reserva</h1>
+    <p class="texto-discreto">Abra somente as seções que deseja conferir. Antes de aceitar, revise os dados e leia as cláusulas.</p>
+    <div class="resumo-rapido">
+      <div><small>Evento</small><b>{{ item.data_evento.strftime('%d/%m/%Y') if item.data_evento else '-' }}</b></div>
+      <div><small>Horário</small><b>{{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '-' }}{% if item.hora_fim %} às {{ item.hora_fim.strftime('%H:%M') }}{% endif %}</b></div>
+      <div><small>Valor</small><b>R$ {{ item.valor|moeda_br }}</b></div>
+    </div>
+  </div>
+
+<div class="connect-orientador" id="contratoConferenciaGuia" aria-live="polite">
+ <div class="connect-orientador-cab"><span><i class="bi bi-lightning-charge-fill" aria-hidden="true"></i> Confira antes de aceitar</span><span id="contratoConferenciaEtapa" class="connect-orientador-numero">Passo 1 de 6</span><button class="connect-orientador-x" id="contratoConferenciaFechar" type="button" aria-label="Fechar orientações" title="Fechar orientações"><span aria-hidden="true" style="font-size:1.45rem;line-height:1">×</span></button></div>
+ <h2 id="contratoConferenciaTitulo"></h2><p id="contratoConferenciaTexto"></p>
+ <div class="connect-orientador-barras" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+ <div class="connect-orientador-acoes"><button type="button" id="contratoConferenciaAcao"></button><button type="button" class="orientador-secundario" id="contratoConferenciaProximo" hidden></button></div>
+</div><button type="button" class="connect-orientador-reabrir" id="contratoConferenciaReabrir" hidden><i class="bi bi-lightbulb"></i> Mostrar orientações</button>
+  {% if erro_aceite %}<div class="box aviso alerta-aceite"><b>Marque “Li, conferi os dados e aceito o contrato” para continuar.</b></div>{% endif %}
+  {% if not contrato_pronto %}
+    <div class="box aviso"><b>Contrato em preparação.</b><p class="texto-discreto">A empresa ainda precisa incluir os itens e/ou configurar as cláusulas antes do aceite.</p></div>
+  {% endif %}
+
+  <details class="secao-recolhivel" id="guiaDadosContrato">
+    <summary>Dados do contrato</summary>
+    <div class="secao-corpo">
+      <p><b>Cliente:</b> {{ item.cliente.nome or '-' }}</p>
+      <p><b>WhatsApp:</b> {{ item.cliente.telefone or item.cliente.identificador or '-' }}</p>
+      {% if item.cliente.cpf %}<p><b>CPF:</b> {{ item.cliente.cpf }}</p>{% endif %}
+      {% if item.cliente.cnpj %}<p><b>CNPJ:</b> {{ item.cliente.cnpj }}</p>{% endif %}
+      {% if item.cliente.email %}<p><b>E-mail:</b> {{ item.cliente.email }}</p>{% endif %}
+      {% if suporte_contrato %}<p><b>Suporte técnico deste contrato:</b> {{ suporte_contrato[0] }} às {{ suporte_contrato[1] }}</p>{% endif %}
+    </div>
+  </details>
+
+  <details class="secao-recolhivel" id="guiaDadosLocacao">
+    <summary>Dados da locação</summary>
+    <div class="secao-corpo">
+      <p><b>Data:</b> {{ item.data_evento.strftime('%d/%m/%Y') if item.data_evento else '-' }}</p>
+      {% if item.retirada_obrigatoria and item.retirada_data and item.retirada_data > item.data_evento %}
+      <p><b>Retirada obrigatória:</b> {{ item.retirada_data.strftime('%d/%m/%Y') }}</p>
+      {% else %}
+      <p><b>Horário:</b> {{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '-' }}{% if item.hora_fim %} às {{ item.hora_fim.strftime('%H:%M') }}{% endif %}</p>
+      {% if duracao_base_aceite_rotulo %}<p><b>Período contratado:</b> {{ duracao_base_aceite_rotulo }}{% if item.horas_adicionais %} + {{ item.horas_adicionais }} {{ 'hora adicional' if item.horas_adicionais == 1 else 'horas adicionais' }}{% endif %}</p>{% elif item.duracao_contratada_minutos %}<p><b>Período contratado:</b> {{ (item.duracao_contratada_minutos / 60)|int }} {{ 'hora' if (item.duracao_contratada_minutos / 60)|int == 1 else 'horas' }}</p>{% endif %}
+      {% if item.cortesia_retirada %}<div style="padding:11px 12px;border-radius:12px;background:#ecfdf3;border:1px solid #a7f3d0;color:#067647;margin:8px 0"><b>Cortesia:</b> após o período contratado, aproveite o equipamento por mais tempo. A retirada será realizada no próximo dia.</div>{% elif item.retirada_obrigatoria and item.retirada_hora %}<p><b>Retirada no mesmo dia:</b> {{ item.retirada_hora.strftime('%H:%M') }}</p>{% endif %}
+      {% endif %}
+      <p><b>Local:</b> {{ item.local_nome or '-' }}</p>
+      <p><b>Endereço:</b> {{ endereco_rota_solicitacao(item) or '-' }}</p>
+      {% if endereco_evento.complemento %}<p><b>Complemento:</b> {{ endereco_evento.complemento }}</p>{% endif %}
+      <p><b>Responsável no local:</b> {{ item.local_responsavel_nome or '-' }}{% if item.local_responsavel_telefone %} · {{ item.local_responsavel_telefone }}{% endif %}</p>
+      {% if item.acesso_local %}<p><b>Acesso:</b> {{ item.acesso_local }}</p>{% endif %}
+      <p><b>Retirada:</b> {{ retirada_texto }}</p>
+      {% set notas_cliente = observacoes_visiveis(item.observacoes) %}
+      {% if notas_cliente %}<p><b>Observações:</b> {{ notas_cliente }}</p>{% endif %}
+      <h3 style="margin-top:16px">Produtos e serviços</h3>
+      {% for it in itens_reserva %}
+        <div class="item-locacao"><b>{{ it.nome }}</b>{% if it.descricao %}<div class="texto-discreto">{{ it.descricao }}</div>{% endif %}<div>{{ it.quantidade }} × R$ {{ it.valor_unitario|moeda_br }} = <b>R$ {{ it.valor_total|moeda_br }}</b></div></div>
+      {% else %}<p class="texto-discreto">Itens ainda não informados.</p>{% endfor %}
+      {{ resumo_opcionais(opcionais_contrato_view, comp.opcionais) }}
+    </div>
+  </details>
+
+  <details class="secao-recolhivel" id="guiaClausulasContrato">
+    <summary>Cláusulas do contrato</summary>
+    <div class="secao-corpo">
+      {% if contrato and contrato.descricao %}<p><b>{{ contrato.nome }}</b> — {{ contrato.descricao }}</p>{% endif %}
+      <div class="clausulas-publicas">{{ contrato.clausulas if contrato else 'Contrato ainda não configurado.' }}</div>
+    </div>
+  </details>
+
+  <details class="secao-recolhivel" id="guiaPagamentoContrato">
+    <summary>Pagamento</summary>
+    <div class="secao-corpo">
+      <p><b>Equipamentos:</b> R$ {{ comp.equipamentos_sem_opcionais|moeda_br }}</p>
+      {% if opcionais_contrato_view %}<p><b>Opcionais:</b> R$ {{ comp.opcionais|moeda_br }} <small class="texto-discreto">(já incluídos no total)</small></p>{% endif %}
+      {% if comp.desconto > 0 %}
+        {% if comp.cupom_codigo and comp.desconto_cupom > 0 %}<p><b>Cupom {{ comp.cupom_codigo }}:</b> - R$ {{ comp.desconto_cupom|moeda_br }}</p>{% endif %}
+        {% if comp.desconto_manual > 0 %}<p><b>Desconto:</b> - R$ {{ comp.desconto_manual|moeda_br }}</p>{% endif %}
+      {% endif %}
+      {% if comp.horas_adicionais > 0 %}<p><b>Horas adicionais:</b> R$ {{ comp.horas_adicionais|moeda_br }}</p>{% endif %}
+      <p><b>Frete:</b> R$ {{ comp.frete|moeda_br }}</p>
+      <p><b>Valor do contrato:</b> R$ {{ item.valor|moeda_br }}</p>
+      {% if sinal_exibido and sinal_exibido > 0 %}<p><b>Sinal:</b> R$ {{ sinal_exibido|moeda_br }}</p>{% endif %}
+      {% if infinitepay_habilitada %}
+        <p><b>Pagamento seguro pela InfinitePay.</b> Após o aceite, você poderá escolher PIX ou cartão e consultar as opções de parcelamento disponíveis.</p>
+      {% else %}
+        <p><b>Pagamento por PIX.</b> Após o aceite, você poderá escolher o sinal ou o valor total{% if sinal_exibido and sinal_exibido > 0 %}, conforme as opções da reserva{% endif %}.</p>
+        {% if empresa.pix_nome_recebedor %}<p><b>Nome que aparecerá no PIX:</b> {{ empresa.pix_nome_recebedor }}</p>{% endif %}
+        {% if empresa.pix_banco %}<p><b>Instituição:</b> {{ empresa.pix_banco }}</p>{% endif %}
+      {% endif %}
+    </div>
+  </details>
+
+  {% if contrato_pronto %}
+    <div class="box">
+      <a class="botao secundario largura-total" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}/editar">Editar meus dados</a>
+      <form method="post" action="/e/{{ empresa.slug }}/aceitar/{{ item.public_token }}" class="aceite-final" data-loading-title="Registrando seu aceite" data-loading-text="Estamos salvando seu aceite. Depois você poderá decidir se deseja seguir para a etapa de pagamento." data-loading-status-url="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}">
+        {% if item.retirada_obrigatoria and item.retirada_data and item.retirada_data > item.data_evento %}
+        <div class="horario-aceite-box"><b>Retirada obrigatória em {{ item.retirada_data.strftime('%d/%m/%Y') }}</b><p class="texto-discreto">Data definida na reserva. Não é necessário escolher horários ou alterar a retirada.</p></div>
+        {% else %}
+        <div class="horario-aceite-box" id="horarioAceiteBox"
+             data-inicio="{{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '' }}"
+             data-base-minutos="{{ duracao_base_aceite }}"
+             data-limite="{{ limite_retirada_aceite.strftime('%H:%M') }}"
+             data-primeira="{{ empresa.hora_extra_primeira_valor or 0 }}"
+             data-demais="{{ empresa.hora_extra_demais_valor or 0 }}"
+             data-total-sem-horas="{{ (comp.total - comp.horas_adicionais)|round(2) }}">
+          <b>Horário e retirada</b>
+          <p class="texto-discreto" style="margin:5px 0 10px">A duração abaixo já considera o padrão da empresa e qualquer tempo incluído pelos itens. A retirada no mesmo dia e as horas pagas são definidas aqui, antes do aceite.</p>
+          <div class="horario-aceite-resumo" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+            <div><small>Contrato</small><b id="duracaoAceiteTexto">{{ duracao_base_aceite_rotulo }}</b></div>
+            <div><small>Término do período contratado</small><b>{{ hora_fim_base_aceite.strftime('%H:%M') if hora_fim_base_aceite else '-' }}</b></div>
+          </div>
+          {% if empresa.retirada_cortesia_proximo_dia %}
+            <div class="cortesia-aceite" id="cortesiaAceite"><b>Cortesia:</b> se não precisar de retirada no mesmo dia, buscamos no próximo dia para você aproveitar o equipamento por mais tempo.</div>
+            <label class="check-aceite" style="background:#fff"><input id="retiradaMesmoDiaAceite" type="checkbox" name="retirada_mesmo_dia" value="1" {% if item.retirada_obrigatoria %}checked{% endif %}><span>Preciso que retire no mesmo dia</span></label>
+          {% else %}
+            <input id="retiradaMesmoDiaAceite" type="hidden" name="retirada_mesmo_dia" value="1">
+          {% endif %}
+          <div id="horasExtrasAceite" {% if empresa.retirada_cortesia_proximo_dia and not item.retirada_obrigatoria %}hidden{% endif %}>
+            <div class="horario-aceite-resumo" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px">
+              <div><small>Horário da retirada</small><b id="terminoAceiteTexto">{{ item.hora_fim.strftime('%H:%M') if item.hora_fim else (hora_fim_base_aceite.strftime('%H:%M') if hora_fim_base_aceite else '-') }}</b></div>
+              <div><small>Horas adicionais</small><b id="valorHorasAceiteTexto">R$ {{ valor_horas_adicionais_aceite|moeda_br }}</b></div>
+            </div>
+            <div class="horario-aceite-controles"><b>Adicionar hora?</b><button type="button" class="secundario" id="menosHoraAceite">−</button><strong id="qtdHorasAceite">{{ horas_adicionais_aceite }}</strong><button type="button" class="secundario" id="maisHoraAceite">+ 1 hora</button></div>
+            <input type="hidden" name="horas_adicionais_aceite" id="horasAdicionaisAceite" value="{{ horas_adicionais_aceite }}">
+            <p class="texto-discreto" style="margin:8px 0 0">1ª hora: R$ {{ empresa.hora_extra_primeira_valor|moeda_br }} · próximas: R$ {{ empresa.hora_extra_demais_valor|moeda_br }} · limite de retirada: {{ limite_retirada_aceite.strftime('%H:%M') }}.</p>
+            <p style="margin:7px 0 0"><b>Total atualizado:</b> <span id="totalAceiteTexto">R$ {{ item.valor|moeda_br }}</span></p>
+            <div id="erroHorarioAceite" class="erro-horario-aceite" hidden>O horário máximo de retirada no mesmo dia foi atingido.</div>
+          </div>
+        </div>
+        {% endif %}
+        {% if erro_retirada %}<div class="erro-horario-aceite" style="margin-bottom:10px">Revise o horário de retirada. O período escolhido ultrapassa o limite permitido pela empresa.</div>{% endif %}
+        <label class="check-aceite"><input id="aceiteContrato" type="checkbox" name="aceite" value="sim" required><span>Li, conferi os dados e aceito o contrato.</span></label>
+        <button id="botaoAceitarContrato" class="largura-total" type="submit" disabled style="margin-top:10px">Aceitar contrato</button>
+      </form>
+      <form method="post" action="/e/{{ empresa.slug }}/cancelar/{{ item.public_token }}" onsubmit="return confirm('Cancelar este contrato?');" style="margin-top:12px"><button class="perigo largura-total" type="submit">Cancelar</button></form>
+    </div>
+  {% endif %}
+
+{% else %}
+<div class="connect-orientador" id="contratoPagamentoGuia" aria-live="polite">
+ <div class="connect-orientador-cab"><span><i class="bi bi-lightning-charge-fill" aria-hidden="true"></i> Etapa de pagamento</span><span id="contratoPagamentoEtapa" class="connect-orientador-numero">Passo 1 de 2</span><button class="connect-orientador-x" id="contratoPagamentoFechar" type="button" aria-label="Fechar orientações" title="Fechar orientações"><span aria-hidden="true" style="font-size:1.45rem;line-height:1">×</span></button></div>
+ <h2 id="contratoPagamentoTitulo"></h2><p id="contratoPagamentoTexto"></p>
+ <div class="connect-orientador-barras" aria-hidden="true"><span></span><span></span></div>
+ <div class="connect-orientador-acoes"><button type="button" id="contratoPagamentoAcao"></button><button type="button" class="orientador-secundario" id="contratoPagamentoProximo" hidden></button></div>
+</div><button type="button" class="connect-orientador-reabrir" id="contratoPagamentoReabrir" hidden><i class="bi bi-lightbulb"></i> Mostrar orientações</button>
+  {% if mostrar_pergunta_pagamento %}
+    <div id="perguntaPagamento" class="box pergunta-pagamento">
+      <span class="status-pill ok">Contrato aceito</span>
+      <h1>Obrigado! Contrato aceito com sucesso.</h1>
+      <p><b>Deseja passar para a etapa de pagamento?</b></p>
+      <div class="acoes-duplas">
+        <button type="button" onclick="mostrarEtapaPagamento()">Sim, prosseguir</button>
+        <a class="botao secundario" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}">Agora não</a>
+      </div>
+      <p class="texto-discreto">Você poderá usar este mesmo link para pagar depois.</p>
+    </div>
+  {% endif %}
+
+  {{ resumo_opcionais(opcionais_contrato_view, comp.opcionais) }}
+
+  <section id="etapa-pagamento" {% if mostrar_pergunta_pagamento %}hidden{% endif %}>
+    <div class="pagamento-destaque">
+      <span class="status-pill ok">Contrato aceito</span>
+      <h1>{% if pagamento_parcial %}Pagamento do saldo{% else %}Confirmação da reserva{% endif %}</h1>
+      <div class="pagamento-resumo">
+        <div><small>Valor do contrato</small><b>R$ {{ item.valor|moeda_br }}</b></div>
+        <div><small>Já pago</small><b>R$ {{ total_pago_publico|moeda_br }}</b></div>
+        <div><small>Falta pagar</small><b>R$ {{ saldo_restante|moeda_br }}</b></div>
+      </div>
+
+      {% if infinitepay_habilitada %}
+        <div class="seguranca-pagamento">
+          <b>🔒 Pagamento seguro</b>
+          <p style="margin:4px 0 0">Processado pela InfinitePay.</p>
+          <p style="margin:10px 0 5px"><b>Como prefere pagar?</b></p>
+          <div class="metodos-infinitepay metodos-selecionaveis" role="group" aria-label="Forma de pagamento pretendida">
+            <button type="button" class="metodo-infinitepay metodo-pagamento-visual selecionado" data-iconizado="1" data-metodo="pix" aria-pressed="true" onclick="selecionarMetodoInfinite(this)">
+              <i class="bi bi-lightning-charge-fill" aria-hidden="true"></i><div><b>PIX</b><small>À vista</small></div>
+            </button>
+            <button type="button" class="metodo-infinitepay metodo-pagamento-visual" data-iconizado="1" data-metodo="cartao" aria-pressed="false" onclick="selecionarMetodoInfinite(this)">
+              <i class="bi bi-credit-card" aria-hidden="true"></i><div><b>Cartão</b><small>Parcelar</small></div>
+            </button>
+          </div>
+          <p class="texto-discreto" style="margin:7px 0 0">A forma final é confirmada na InfinitePay.</p>
+          {% if empresa.pix_nome_recebedor or empresa.pix_banco %}
+            <div id="dadosPixInfinite" class="conferencia-pix-infinite">
+              <b>No PIX, confira no seu banco:</b>
+              {% if empresa.pix_nome_recebedor %}<p><b>Recebedor:</b> {{ empresa.pix_nome_recebedor }}</p>{% endif %}
+              {% if empresa.pix_banco %}<p><b>Instituição:</b> {{ empresa.pix_banco }}</p>{% endif %}
+            </div>
+          {% endif %}
+        </div>
+
+        {% if cobranca_pendente %}
+          <div class="opcao-pagamento opcao-pagamento-pendente">
+            <div class="opcao-pagamento-linha">
+              <div><b>{{ titulo_cobranca_pendente }}</b><br><strong>R$ {{ valor_cobranca_pendente|moeda_br }}</strong></div>
+            </div>
+            {% if simulacoes_cobranca_pendente %}
+              <details class="simulador-cartao" hidden style="margin-top:12px"><summary>Simular parcelas</summary>
+                <div class="tabela-responsiva" style="margin-top:10px">
+                  <table>
+                    <thead><tr><th>Parcelas</th><th>Parcela aproximada</th><th>Total aproximado</th></tr></thead>
+                    <tbody>
+                    {% for sim in simulacoes_cobranca_pendente %}
+                      <tr><td>{{ sim.parcelas }}x</td><td>R$ {{ sim.parcela|moeda_br }}</td><td>R$ {{ sim.total|moeda_br }}</td></tr>
+                    {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            {% endif %}
+          </div>
+          <div class="aviso-pagamento-iniciado"><b>Pagamento em andamento</b><p class="texto-discreto">Continuaremos na mesma cobrança para evitar duplicidade.</p></div>
+          {% if (item.valor_pago or 0) <= 0.009 %}
+          {% endif %}
+          <a class="botao largura-total" href="/e/{{ empresa.slug }}/pagamento/{{ item.public_token }}/abrir">Abrir pagamento na InfinitePay</a>
+          <p class="texto-discreto" style="text-align:center;margin:8px 0 0">A mesma cobrança será aberta. Não é necessário gerar outro link.</p>
+        {% else %}
+          <form method="post" action="/e/{{ empresa.slug }}/pagamento/{{ item.public_token }}/infinitepay" data-loading-title="Abrindo a InfinitePay" data-loading-text="Estamos preparando o pagamento com o valor escolhido.">
+            {% for opcao in opcoes_pagamento %}
+              <label class="opcao-pagamento">
+                <div class="opcao-pagamento-linha">
+                  <input type="radio" name="tipo_pagamento" value="{{ opcao.tipo }}" {% if loop.first %}checked{% endif %} required>
+                  <div><b>{{ opcao.titulo }}</b><br><strong>R$ {{ opcao.valor|moeda_br }}</strong></div>
+                </div>
+                {% if opcao.simulacoes %}
+                  <details class="simulador-cartao" hidden style="margin-top:12px"><summary>Simular parcelas</summary>
+                    <div class="tabela-responsiva" style="margin-top:10px">
+                      <table>
+                        <thead><tr><th>Parcelas</th><th>Parcela aproximada</th><th>Total aproximado</th></tr></thead>
+                        <tbody>
+                        {% for sim in opcao.simulacoes %}
+                          <tr><td>{{ sim.parcelas }}x</td><td>R$ {{ sim.parcela|moeda_br }}</td><td>R$ {{ sim.total|moeda_br }}</td></tr>
+                        {% endfor %}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+                {% endif %}
+              </label>
+            {% endfor %}
+            {% if opcoes_pagamento %}
+              {% if (item.valor_pago or 0) <= 0.009 %}
+              {% endif %}
+              <button class="largura-total" type="submit">Ir para pagamento</button>
+            {% endif %}
+          </form>
+        {% endif %}
+      {% else %}
+        <div class="seguranca-pagamento">
+          <b>Pagamento por PIX</b>
+          <p style="margin:6px 0 0">Escolha o valor e confira os dados abaixo antes de concluir o PIX no seu banco.</p>
+        </div>
+        {% if opcoes_pagamento|length > 1 %}
+          <p><b>Como deseja pagar?</b></p>
+          {% for opcao in opcoes_pagamento %}<button type="button" class="botao secundario btn-pix-opcao" data-pix-titulo="{{ opcao.titulo }}" data-pix-valor="{{ opcao.valor|moeda_br }}" onclick="selecionarPix(this)">{{ opcao.titulo }} — R$ {{ opcao.valor|moeda_br }}</button>{% endfor %}
+        {% endif %}
+        <div id="painelPix" class="pix-dados" {% if opcoes_pagamento|length > 1 %}hidden{% endif %}>
+          <h2 id="tituloPix">{% if opcoes_pagamento %}{{ opcoes_pagamento[0].titulo }}{% else %}Pagamento{% endif %}</h2>
+          <p>Valor: <b id="valorPix">R$ {% if opcoes_pagamento %}{{ opcoes_pagamento[0].valor|moeda_br }}{% else %}{{ saldo_restante|moeda_br }}{% endif %}</b></p>
+          {% if empresa.pix_nome_recebedor %}<p><b>Nome que aparecerá no PIX:</b> {{ empresa.pix_nome_recebedor }}</p>{% endif %}
+          {% if empresa.pix_banco %}<p><b>Instituição:</b> {{ empresa.pix_banco }}</p>{% endif %}
+          {% if empresa.pix_copia_cola %}
+            <label>PIX copia e cola</label>
+            <textarea id="codigoPix" class="pix-codigo" readonly>{{ empresa.pix_copia_cola }}</textarea>
+            <button type="button" class="largura-total" onclick="copiarPix()">Copiar PIX</button>
+            <p id="pixCopiado" class="texto-discreto" hidden>PIX copiado. Agora abra o aplicativo do seu banco e conclua o pagamento.</p>
+          {% else %}
+            <div class="aviso"><b>Dados PIX ainda não cadastrados.</b><p class="texto-discreto">Entre em contato com o responsável pela reserva para receber os dados de pagamento.</p></div>
+          {% endif %}
+        </div>
+        <p class="texto-discreto">Após o pagamento, a confirmação será registrada pelo responsável. Não é necessário abrir o WhatsApp por esta tela.</p>
+      {% endif %}
+    </div>
+
+    <div class="acao-fechar-pagamento">
+      <button class="secundario largura-total" type="button" onclick="fecharAbaReserva()">Fechar</button>
+      <p id="avisoFecharPagamento" class="texto-discreto" hidden>O navegador não permitiu fechar esta aba automaticamente. Você pode fechá-la pelo seletor de abas do navegador.</p>
+    </div>
+
+    <details class="secao-recolhivel" id="consultaContratoAceito">
+      <summary>Consultar contrato aceito</summary>
+      <div class="secao-corpo consultar-links">
+        <a class="botao secundario" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}.pdf" target="_blank">Ver contrato</a>
+        <a class="botao secundario" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}/clausulas" target="_blank">Ver cláusulas</a>
+      </div>
+    </details>
+  </section>
+{% endif %}
+</div>
+
+<script>
+(function(){
+ const slug={{ empresa.slug|tojson }};
+ const opcoes=[
+   {id:'guiaDadosContrato',titulo:'Confira seus dados',texto:'Veja nome, documento e contatos. Se precisar corrigir, use Editar meus dados.'},
+   {id:'guiaDadosLocacao',titulo:'Confira a locação',texto:'Revise endereço, data, equipamentos, opcionais e responsável pela entrega.'},
+   {id:'guiaClausulasContrato',titulo:'Leia as cláusulas',texto:'Abra esta seção e leia as condições antes de aceitar o contrato.'},
+   {id:'guiaPagamentoContrato',titulo:'Confira os valores',texto:'Revise equipamentos, opcionais, frete, descontos e condições do pagamento.'},
+   {id:'horarioAceiteBox',titulo:'Horário e retirada',texto:'Confira a retirada no mesmo dia, a cortesia e as horas adicionais, se precisar.'},
+   {id:'aceiteContrato',titulo:'Aceite do contrato',texto:'Após conferir todas as seções, marque a caixa de concordância e toque em Aceitar contrato.'}
+ ];
+ const card=document.getElementById('contratoConferenciaGuia');
+ if(card){
+   const guia=window.conectOrientacaoUI('contratoConferencia',slug),titulo=document.getElementById('contratoConferenciaTitulo'),texto=document.getElementById('contratoConferenciaTexto'),etapa=document.getElementById('contratoConferenciaEtapa'),abrir=document.getElementById('contratoConferenciaAcao'),proximo=document.getElementById('contratoConferenciaProximo');
+   let atual=0; // orientação, não é obrigação adicional para aceitar
+   const alvoEtapa=()=>{let el=document.getElementById(opcoes[atual].id);return atual===5?el?.closest('.check-aceite'):el};
+   function atualizar(){if(!opcoes[atual])return;const dados=opcoes[atual];
+     if(titulo)titulo.textContent=dados.titulo;if(texto)texto.textContent=dados.texto;
+     if(etapa)etapa.textContent='Seção '+(atual+1)+' de '+opcoes.length;
+     if(abrir)abrir.textContent=atual===5?'Ir para o aceite':'Conferir seção';
+     if(proximo){proximo.hidden=atual===opcoes.length-1;proximo.textContent='Conferi, próxima seção';}
+     document.querySelectorAll('#contratoConferenciaGuia .connect-orientador-barras span').forEach((el,i)=>{el.classList.toggle('concluido',i<atual);el.classList.toggle('atual',i===atual)});
+     guia.marcar(guia.visivel()?alvoEtapa():null);
+   }
+   abrir?.addEventListener('click',()=>{const sec=document.getElementById(opcoes[atual].id);if(sec?.tagName==='DETAILS')sec.open=true;guia.ir(alvoEtapa());});
+   proximo?.addEventListener('click',()=>{atual=Math.min(atual+1,opcoes.length-1);atualizar();const sec=document.getElementById(opcoes[atual].id);if(sec?.tagName==='DETAILS')sec.open=true;guia.ir(alvoEtapa());});
+   document.getElementById('aceiteContrato')?.addEventListener('change',e=>{if(e.target.checked){atual=5;atualizar()}});
+   window.addEventListener('connect-orientacao-reaberta',atualizar);atualizar();
+ }
+ const cardPagamento=document.getElementById('contratoPagamentoGuia');
+ if(cardPagamento){
+   const guia=window.conectOrientacaoUI('contratoPagamento',slug),titulo=document.getElementById('contratoPagamentoTitulo'),texto=document.getElementById('contratoPagamentoTexto'),etapa=document.getElementById('contratoPagamentoEtapa'),acao=document.getElementById('contratoPagamentoAcao'),proximo=document.getElementById('contratoPagamentoProximo');
+   const pergunta=document.getElementById('perguntaPagamento'),painel=document.getElementById('etapa-pagamento');
+   function atualizar(){const perguntar=!!pergunta&&!pergunta.hidden;const passo=perguntar?1:2;
+     if(etapa)etapa.textContent='Pagamento · '+passo+' de 2';
+     if(titulo)titulo.textContent=perguntar?'Contrato aceito com sucesso!':'Escolha a forma de pagamento';
+     if(texto)texto.textContent=perguntar?'Você pode continuar para o pagamento agora ou usar este link mais tarde.':'Confira o valor, escolha PIX ou cartão (quando disponível) e siga para pagar.';
+     if(acao)acao.textContent=perguntar?'Continuar para pagamento':'Ver opções de pagamento';
+     if(proximo)proximo.hidden=true;
+     document.querySelectorAll('#contratoPagamentoGuia .connect-orientador-barras span').forEach((el,i)=>{el.classList.toggle('concluido',i+1<passo);el.classList.toggle('atual',i+1===passo)});
+     guia.marcar(guia.visivel()?(perguntar?pergunta:painel):null);
+   }
+   acao?.addEventListener('click',()=>{if(pergunta&&!pergunta.hidden&&typeof mostrarEtapaPagamento==='function'){mostrarEtapaPagamento()}atualizar();guia.ir(painel&&!painel.hidden?painel:pergunta)});
+   document.querySelector('#perguntaPagamento button')?.addEventListener('click',()=>{requestAnimationFrame(atualizar)});
+   window.addEventListener('connect-orientacao-reaberta',atualizar);atualizar();
+ }
+})();
+</script>
+<script>
+(function(){
+  const check=document.getElementById('aceiteContrato');
+  const botao=document.getElementById('botaoAceitarContrato');
+  if(check&&botao){const atualizar=()=>{const h=document.getElementById('horarioAceiteBox');botao.disabled=!check.checked || h?.dataset.valido==='0';};check.addEventListener('change',atualizar);atualizar();}
+
+  const box=document.getElementById('horarioAceiteBox');
+  if(!box) return;
+  const campo=document.getElementById('horasAdicionaisAceite');
+  const qtd=document.getElementById('qtdHorasAceite');
+  const fim=document.getElementById('terminoAceiteTexto');
+  const valor=document.getElementById('valorHorasAceiteTexto');
+  const total=document.getElementById('totalAceiteTexto');
+  const extras=document.getElementById('horasExtrasAceite');
+  const erro=document.getElementById('erroHorarioAceite');
+  const menos=document.getElementById('menosHoraAceite');
+  const mais=document.getElementById('maisHoraAceite');
+  const toggle=document.getElementById('retiradaMesmoDiaAceite');
+  const inicio=(box.dataset.inicio||'').split(':').map(Number);
+  const limite=(box.dataset.limite||'22:00').split(':').map(Number);
+  const base=parseInt(box.dataset.baseMinutos||'240',10)||240;
+  const primeira=parseFloat(box.dataset.primeira||'0')||0;
+  const demais=parseFloat(box.dataset.demais||'0')||0;
+  const totalSemHoras=parseFloat(box.dataset.totalSemHoras||'0')||0;
+  const inicioMin=(inicio[0]||0)*60+(inicio[1]||0);
+  const limiteMin=(limite[0]||22)*60+(limite[1]||0);
+  const moeda=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+  const valorHoras=n=>n<=0?0:primeira+Math.max(0,n-1)*demais;
+  const mesmoDia=()=>toggle ? (toggle.type==='hidden' || toggle.checked) : true;
+  function atualizarHorario(){
+    let n=Math.max(0,parseInt(campo?.value||'0',10)||0);
+    if(!mesmoDia()) n=0;
+    if(campo)campo.value=String(n);if(qtd)qtd.textContent=String(n);
+    const fimMin=inicioMin+base+n*60;
+    const valido=!mesmoDia() || (fimMin<1440 && fimMin<=limiteMin);
+    const h=Math.floor((fimMin%1440)/60),m=fimMin%60;
+    if(fim)fim.textContent=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+    const vh=mesmoDia()?valorHoras(n):0;
+    if(valor)valor.textContent=moeda(vh);if(total)total.textContent=moeda(totalSemHoras+vh);
+    if(extras)extras.hidden=!mesmoDia();
+    box.dataset.valido=valido?'1':'0';
+    if(erro)erro.hidden=valido;
+    if(menos)menos.disabled=n<=0;
+    if(mais)mais.disabled=!valido || (inicioMin+base+(n+1)*60>limiteMin) || (inicioMin+base+(n+1)*60>=1440);
+    if(botao && !valido)botao.disabled=true; else if(botao&&check)botao.disabled=!check.checked;
+  }
+  if(toggle&&toggle.type!=='hidden')toggle.addEventListener('change',()=>{if(!toggle.checked&&campo)campo.value='0';atualizarHorario();});
+  if(menos)menos.addEventListener('click',()=>{if(campo)campo.value=String(Math.max(0,(parseInt(campo.value||'0',10)||0)-1));atualizarHorario();});
+  if(mais)mais.addEventListener('click',()=>{if(campo)campo.value=String((parseInt(campo.value||'0',10)||0)+1);atualizarHorario();});
+  atualizarHorario();
+})();
+function mostrarEtapaPagamento(){const p=document.getElementById('perguntaPagamento');const e=document.getElementById('etapa-pagamento');if(p)p.hidden=true;if(e){e.hidden=false;e.scrollIntoView({behavior:'smooth',block:'start'});}}
+function selecionarPix(botao){document.querySelectorAll('.btn-pix-opcao').forEach(b=>b.classList.remove('selecionado'));botao.classList.add('selecionado');const painel=document.getElementById('painelPix');const titulo=document.getElementById('tituloPix');const valor=document.getElementById('valorPix');if(titulo)titulo.textContent=botao.dataset.pixTitulo||'Pagamento';if(valor)valor.textContent='R$ '+(botao.dataset.pixValor||'');if(painel)painel.hidden=false;}
+async function copiarPix(){const campo=document.getElementById('codigoPix');if(!campo)return;try{await navigator.clipboard.writeText(campo.value);}catch(e){campo.select();document.execCommand('copy');}const ok=document.getElementById('pixCopiado');if(ok)ok.hidden=false;}
+function selecionarMetodoInfinite(botao){
+  document.querySelectorAll('.metodo-pagamento-visual').forEach(b=>{b.classList.remove('selecionado');b.setAttribute('aria-pressed','false');});
+  botao.classList.add('selecionado');botao.setAttribute('aria-pressed','true');
+  const metodo=botao.dataset.metodo||'pix';
+  const dadosPix=document.getElementById('dadosPixInfinite');
+  if(dadosPix)dadosPix.hidden=metodo!=='pix';
+  document.querySelectorAll('.simulador-cartao').forEach(d=>{
+    const mostrar=metodo==='cartao';
+    d.hidden=!mostrar;
+    d.classList.toggle('simulador-destaque',mostrar);
+    if(!mostrar)d.open=false;
+  });
+}
+function fecharAbaReserva(){conectFecharAba(document.getElementById('avisoFecharPagamento')?'avisoFecharPagamento':'avisoFechar');}
+function fecharPaginaReserva(){fecharAbaReserva();}
+</script>
+{% if empresa.vitrine_ativa and item.public_token %}
+<form class="box" method="post" action="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}/nova-reserva">
+  <button type="submit" class="botao">Nova reserva com meu cadastro</button>
+  <small>Usar meu cadastro e lembrar neste aparelho.</small>
+</form>
+{% endif %}
+{% endblock %}

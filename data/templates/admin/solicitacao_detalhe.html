@@ -1,0 +1,1151 @@
+{% extends "base.html" %}
+{% block conteudo %}
+{% set comp = composicao_valores_contrato(item) %}
+{% set total = item.valor or 0 %}
+{% set pago = item.valor_pago or 0 %}
+{% set falta_real = total - pago %}
+{% set falta = falta_real if falta_real > 0 else 0 %}
+{% set excedente = (pago - total) if total and pago > total else 0 %}
+{% set tel = item.cliente.telefone or item.cliente.identificador %}
+{% set tel_limpo = tel|replace(' ','')|replace('-','')|replace('(','')|replace(')','') %}
+{% set link_contrato_visual = request.url_for('contrato_cliente', slug=empresa.slug, solicitacao_id=item.public_token) %}
+{% set link_contrato_pdf = request.url_for('contrato_cliente_pdf', slug=empresa.slug, solicitacao_id=item.public_token) %}
+{% set link_aceite_whatsapp = request.url_for('compartilhar_aceite_whatsapp', solicitacao_id=item.id) %}
+{% set link_contrato_whatsapp = request.url_for('compartilhar_contrato_whatsapp', solicitacao_id=item.id) %}
+{% set tem_itens = item.itens and item.itens|length > 0 %}
+{% set contrato_aceito = status_contrato_aceito(item.status) %}
+{% set contrato_pendente = item.status in ["aguardando_aceite", "contrato_enviado"] %}
+{% set em_credito = item.status == "aguardando_nova_data" %}
+{% set em_rascunho = item.status in ["pre_reserva", "reserva"] %}
+{% set pre_reserva_vitrine = vitrine_pendente_aprovacao(item) %}
+{% set pre_reserva_vitrine_aprovada = vitrine_cadastro_liberado(item) %}
+{% set vitrine_lokafest_cancelado = vitrine_enviado_lokafest(item) %}
+{% set erro = request.query_params.get("erro") %}
+
+{% if erro %}<div class="box aviso">{{ erro }}</div>{% endif %}
+{% if request.query_params.get("repasse_validado") == "1" %}<div class="box">Repasse confirmado: estoque liberado na origem e reservado na empresa executora. O sinal é um repasse a pagar; a executora cobra o saldo.</div>{% endif %}
+
+<div style="margin:8px 0 14px"><a class="botao secundario" href="/painel/solicitacao/{{ item.id }}/lokafest" target="_blank" rel="noopener"><i class="bi bi-arrow-up-right-square"></i> Indicar no LokaFest</a></div>
+{% if pre_reserva_vitrine %}
+<section class="proxima-acao" style="border:2px solid #2563eb;background:#eff6ff">
+  <small>RASCUNHO DA VITRINE · PENDENTE</small>
+  <b>Decida se vai atender ou indicar</b>
+  <p>O cliente já preencheu equipamento, opcionais, endereço, deslocamento, horários e valores. Este é o mesmo rascunho padrão do Connect; não é necessário cadastrar o equipamento novamente.</p>
+  <form method="post" action="/painel/solicitacao/{{ item.id }}/pre-reserva/aprovar" style="margin:10px 0">
+    <button class="botao largura-total btn-krj-primary" type="submit"><i class="bi bi-whatsapp"></i> Atender e enviar cadastro</button>
+  </form>
+  <p class="texto-discreto">Ao atender, o Connect apenas libera o cadastro já preenchido para o cliente completar o que falta. Depois ele segue direto para aceite e pagamento, usando o mesmo fluxo da reserva direta.</p>
+
+</section>
+{% endif %}
+
+{% if pre_reserva_vitrine_aprovada %}
+<section class="proxima-acao ok-acao">
+  <small>RASCUNHO DA VITRINE · LIBERADO</small>
+  <b>Aguardando o cliente completar o cadastro</b>
+  <p>Equipamentos e condições comerciais já estão preenchidos. O cliente completa somente os dados restantes e segue direto para aceite e pagamento.</p>
+  <a class="botao-whats largura-total" href="/painel/solicitacao/{{ item.id }}/pre-reserva/cadastro-whatsapp"><i class="bi bi-whatsapp"></i> Enviar / reenviar cadastro pelo WhatsApp</a>
+</section>
+{% endif %}
+
+{% if analise_estoque and analise_estoque.tem_conflito %}
+<div class="box aviso" id="alerta-estoque-contrato">
+  <b>ATENÇÃO — problema de estoque para esta data</b>
+  {% for conflito in analise_estoque.conflitos_produtos %}
+    <p><b>PRODUTO EXCEDIDO:</b> {{ conflito.nome }} · necessário {{ conflito.necessario }} · disponível {{ conflito.disponivel_antes }} · <strong>falta {{ conflito.falta }}</strong></p>
+  {% endfor %}
+  {% if empresa.modulo_recursos_ativo %}{% for conflito in analise_estoque.conflitos_recursos %}
+    <p><b>RECURSO EXCEDIDO:</b> {{ conflito.nome }} · necessário {{ conflito.necessario }} · disponível {{ conflito.disponivel_antes }} · <strong>falta {{ conflito.falta }}</strong></p>
+  {% endfor %}{% endif %}
+  {% if empresa.modulo_recursos_ativo %}<p class="texto-discreto">Se este contrato não utilizar algum recurso padrão, ajuste ou desmarque o recurso no bloco de equipamentos e recursos.</p>{% endif %}
+</div>
+{% endif %}
+
+<section class="reserva-mobile-topo">
+  <a class="voltar" href="/painel/reservas">← Minhas reservas</a>
+
+  <div class="reserva-titulo-card">
+    <p class="mini">Reserva #{{ item.id }}</p>
+    <h1>{{ item.cliente.nome or "Cliente sem nome" }}</h1>
+    <p>{{ item.data_evento.strftime('%d/%m/%Y') if item.data_evento else "-" }} · {{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else "-" }}{% if item.hora_fim %} às {{ item.hora_fim.strftime('%H:%M') }}{% endif %}</p>
+    <p>{{ endereco_rota_solicitacao(item) or "-" }}</p>
+    {% set referencia_topo = endereco_referencia_solicitacao(item) %}
+    {% if referencia_topo %}<p>Referência: {{ referencia_topo }}</p>{% endif %}
+    {% if item.acesso_local %}<p>Acesso: {{ item.acesso_local }}</p>{% endif %}
+    <p>{{ item.cliente.telefone or item.cliente.identificador or "-" }}</p>
+    {% if item.retirada_obrigatoria %}
+      <div class="alerta-retirada-obrigatoria">
+        <b>Retirada obrigatória</b>
+        <span>{{ (item.retirada_data or item.data_evento).strftime('%d/%m/%Y') if (item.retirada_data or item.data_evento) else '-' }} · {{ (item.retirada_hora or item.hora_fim or item.hora_inicio).strftime('%H:%M') if (item.retirada_hora or item.hora_fim or item.hora_inicio) else '-' }}</span>
+        <form id="editarRetiradaObrigatoria" method="post" action="/painel/solicitacao/{{ item.id }}/retirada-obrigatoria" style="display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:10px">
+          <label style="margin:0;min-width:170px">Alterar horário da retirada
+            <input type="time" name="retirada_hora" value="{{ (item.retirada_hora or item.hora_fim).strftime('%H:%M') if (item.retirada_hora or item.hora_fim) else '' }}" max="{{ empresa.retirada_hora_maxima or '22:00' }}" required>
+          </label>
+          <button type="submit" class="botao-secundario">Salvar retirada</button>
+        </form>
+      </div>
+    {% endif %}
+    {% if item.contrato_id and tem_itens and item.status not in ['cancelada', 'cancelado_cliente', 'rejeitada', 'aguardando_nova_data'] %}
+    <div style="border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin-top:12px;background:#f8fafc">
+      <h3 style="margin:0 0 8px;font-size:1rem">Alterar retirada e horas extras</h3>
+      {% if item.retirada_obrigatoria and item.retirada_data and item.data_evento and item.retirada_data > item.data_evento %}
+      <p class="texto-discreto">Contrato de vários dias: utilize a edição completa para alterar o período, sem converter o aluguel em horas.</p>
+      {% else %}
+      <form method="post" action="/painel/solicitacao/{{ item.id }}/personalizar-horario"
+            id="formPersonalizarHorario" style="display:flex;flex-wrap:wrap;align-items:end;gap:12px"
+            data-inicio="{{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '' }}"
+            data-base="{{ duracao_base_ajuste_horas }}"
+            data-limite="{{ empresa.retirada_hora_maxima or '22:00' }}"
+            data-primeira="{{ empresa.hora_extra_primeira_valor or 0 }}"
+            data-demais="{{ empresa.hora_extra_demais_valor or 0 }}"
+            data-total="{{ item.valor or 0 }}" data-horas-valor="{{ item.valor_horas_adicionais or 0 }}">
+        {% if empresa.retirada_cortesia_proximo_dia %}
+        <label style="display:flex;align-items:center;gap:8px;margin:0"><input type="checkbox" id="retiradaMesmoDiaAdmin" name="retirada_mesmo_dia" value="1" {% if item.retirada_obrigatoria %}checked{% endif %}> Retirar no mesmo dia</label>
+        {% else %}<input type="hidden" name="retirada_mesmo_dia" value="1"><b>Retirada no mesmo dia</b>{% endif %}
+        <label style="margin:0">Horas adicionais
+          <input id="horasAdicionaisAdmin" type="number" name="horas_adicionais" value="{{ item.horas_adicionais or 0 }}" min="0" max="24" step="1" style="width:95px">
+        </label>
+        <span id="resumoRetiradaAdmin" class="texto-discreto" style="flex:1 1 180px">Frete preservado · limite {{ empresa.retirada_hora_maxima or '22:00' }}.</span>
+        <button id="salvarRetiradaAdmin" type="submit" class="botao-secundario">Salvar alteração</button>
+      </form>
+      <p class="texto-discreto" style="margin-top:8px">1ª hora: R$ {{ empresa.hora_extra_primeira_valor|moeda_br }} · demais: R$ {{ empresa.hora_extra_demais_valor|moeda_br }}. Atualiza o contrato e a operação, sem recalcular frete. Depois, reenvie o contrato pelo WhatsApp.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+    <div style="margin-top:12px;font-size:.85rem">
+      <strong>Responsável pelo contrato:</strong> {{ item.responsavel_contrato or 'Não definido' }}
+      {% if item.responsavel_contrato_telefone %}<small>· WhatsApp {{ item.responsavel_contrato_telefone }}</small>{% endif %}
+      {% if pode_editar_responsavel and responsaveis_vitrine %}
+      <form method="post" action="/painel/solicitacao/{{ item.id }}/responsavel-contrato" style="display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:7px">
+        <label style="min-width:220px;margin:0">Corrigir responsável
+          <select name="responsavel_token" required>
+            {% for resp in responsaveis_vitrine %}<option value="{{ resp.token }}" {% if item.responsavel_contrato_telefone and (item.responsavel_contrato_telefone|replace(' ', '')|replace('-', '')) == resp.telefone %}selected{% endif %}>{{ resp.nome }} — {{ resp.telefone }}</option>{% endfor %}
+          </select>
+        </label>
+        <button class="botao-secundario" type="submit">Salvar responsável</button>
+      </form>
+      {% endif %}
+    </div>
+    <a class="botao-cliente-card" href="/painel/solicitacao/{{ item.id }}/cliente">Editar cliente</a>
+  </div>
+
+  <div class="status-grid-mobile">
+    <div class="status-pill {% if tem_itens %}ok{% else %}pendente{% endif %}">
+      <small>Itens</small><b>{% if tem_itens %}{{ item.itens|length }}{% else %}Pendente{% endif %}</b>
+    </div>
+    <div class="status-pill {% if contrato_aceito %}ok{% elif contrato_pendente or em_credito %}alerta{% else %}pendente{% endif %}">
+      <small>Contrato</small><b>{% if contrato_aceito and aceite_manual_ativo(item) %}Aceito manualmente{% elif contrato_aceito %}Aceito{% elif contrato_pendente %}Enviado{% elif em_credito %}Crédito{% else %}Rascunho{% endif %}</b>
+    </div>
+    <div class="status-pill {% if pago > 0 %}ok{% else %}neutro{% endif %}">
+      <small>Pagamento</small><b>{% if pago > 0 %}R$ {{ pago|moeda_br }}{% else %}Opcional{% endif %}</b>
+    </div>
+  </div>
+</section>
+
+<details id="transferencia-contrato" class="accordion transferencia-contrato" {% if diagnostico_repasse or request.query_params.get("repasse_validado") or request.query_params.get("erro") %}open{% endif %}>
+  <summary>
+    <span>Transferência para outra empresa</span>
+    {% if item.empresa_transferida %}
+      <b>{{ item.empresa_transferida.nome }}</b>
+    {% else %}
+      <small>Não transferido</small>
+    {% endif %}
+  </summary>
+  <form method="post" action="/painel/solicitacao/{{ item.id }}/transferir" class="form-grid">
+    {% set externos = ids_repasse_externo|default([]) %}
+    {% set externo_atual = item.empresa_transferida_id in externos %}
+    <label>Empresa de destino
+      <select name="empresa_destino_id" id="empresa-destino-repasse">
+        <option value="0">Não transferir / remover transferência</option>
+        {% for e in empresas_transferencia %}
+          <option value="{{ e.id }}" data-repasse-externo="{{ '1' if e.id in externos else '0' }}" {% if item.empresa_transferida_id == e.id %}selected{% endif %}>{{ e.nome }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="box" id="repasse-automatico" {% if externo_atual %}hidden{% endif %} style="margin:0;padding:12px;">
+      <small>Valor do repasse automático · já recebido do cliente</small>
+      <strong style="display:block;font-size:1.3rem;color:var(--cor-primaria,#155bb5);margin:4px 0">R$ {{ repasse_automatico|default(pago)|moeda_br }}</strong>
+      <small>O valor será calculado novamente ao salvar e lançado como repasse a pagar, sem digitação manual. O saldo não recebido continua com a empresa executora.</small>
+    </div>
+    <label id="repasse-externo-manual" {% if not externo_atual %}hidden{% endif %}>Valor do repasse externo
+      <input name="valor_repasse" data-mascara="moeda" value="{{ item.valor_repasse|moeda_br if externo_atual and item.valor_repasse else '' }}" placeholder="Ex.: 1.500,00" {% if not externo_atual %}disabled{% endif %}>
+      <small>Somente para “Outros” / repasse externo.</small>
+    </label>
+    <script>
+    (function(){
+      const destino = document.getElementById('empresa-destino-repasse');
+      const automatico = document.getElementById('repasse-automatico');
+      const manual = document.getElementById('repasse-externo-manual');
+      const valor = manual.querySelector('input');
+      function atualizarRepasse(){
+        const externo = destino.selectedOptions[0]?.dataset.repasseExterno === '1';
+        automatico.hidden = externo;
+        automatico.style.display = externo ? 'none' : '';
+        manual.hidden = !externo;
+        manual.style.display = externo ? '' : 'none';
+        valor.disabled = !externo;
+      }
+      destino.addEventListener('change', atualizarRepasse);
+      atualizarRepasse();
+    })();
+    </script>
+    <small>Para repasses anteriores, selecione a mesma empresa e salve novamente para validar a movimentação física. </small>
+    <small>O sistema confere todos os equipamentos, componentes dos combos e opcionais durante o período da reserva. Se faltar algum item, nenhuma transferência será realizada.</small>
+    <small>Se houver uma parceria operacional pendente com a mesma empresa de destino, ela será convertida em repasse total após a validação do estoque. Avise a equipe sobre a mudança de responsabilidade.</small>
+    {% if diagnostico_repasse and not diagnostico_repasse.validado %}
+    <div style="grid-column:1/-1;border:1px solid #d97706;padding:12px;border-radius:8px">
+      <b>Regularizar transferência física</b>
+      {% if erro %}<p role="alert" style="color:#b91c1c"><b>Repasse não realizado:</b> {{ erro }}</p>{% elif diagnostico_repasse.erro %}<p role="alert" style="color:#b91c1c">{{ diagnostico_repasse.erro }}</p>{% endif %}
+      <p>Confira o equipamento correspondente no estoque da empresa já selecionada. Selecione somente equipamentos fisicamente equivalentes. Para equipamentos avulsos, serão reservados os recursos próprios do cadastro de destino; os opcionais contratados continuam obrigatórios.</p>
+      {% for m in diagnostico_repasse.mapeamentos %}
+      {% if m.opcoes %}<label>{{ m.nome }} ({{ m.quantidade }} un.)
+        <select name="equipamentos_destino">
+          <option value="{{ m.linha }}:0">Localizar automaticamente pelo nome</option>
+          {% for p in m.opcoes %}<option value="{{ m.linha }}:{{ p.id }}">{{ p.nome }} — cadastro #{{ p.id }}</option>{% endfor %}
+        </select>
+      </label>{% endif %}
+      {% endfor %}
+      <small>As opções acima pertencem à empresa do repasse atual. Ao trocar a empresa, volte à seleção automática.</small>
+    </div>
+    {% elif erro %}<p role="alert" style="color:#b91c1c;grid-column:1/-1">{{ erro }}</p>{% endif %}
+    <button type="submit" class="botao">Validar estoque e salvar transferência</button>
+  </form>
+  {% if diagnostico_repasse %}
+    <div class="box">
+      <b>Conferência de estoque — {{ diagnostico_repasse.data.strftime('%d/%m/%Y') }}</b>
+      {% if not diagnostico_repasse.validado %}<p>Repasse registrado, mas sem transferência física validada. O estoque permanece na origem. Confira o equipamento correspondente e o motivo do bloqueio acima.</p>{% endif %}
+      <p>Contrato de destino: {{ diagnostico_repasse.copia_id or 'Não criado' }}</p>
+      {% for linha in diagnostico_repasse.linhas %}
+      <p>{{ linha.empresa }} — {{ linha.produto }}: {{ linha.quantidade }} unidade(s) reservada(s) por este contrato; {% if linha.livres is not none %}{{ linha.livres }} disponível(is) na vitrine{% else %}sem saldo publicado para este item{% endif %}.</p>
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if item.empresa_transferida %}
+    <p class="texto-discreto">
+      Este contrato continua no histórico desta empresa.
+      {% if item.transferencia_copia_id %}
+        A empresa de destino recebeu uma cópia operacional vinculada. A pagar para {{ item.empresa_transferida.nome }}:
+      {% else %}
+        Repasse:
+      {% endif %}
+      <b>R$ {{ item.valor_repasse|moeda_br }}</b>.
+    </p>
+  {% endif %}
+</details>
+
+{% if pre_reserva_vitrine or pre_reserva_vitrine_aprovada %}
+{# A ação da pré-reserva já foi exibida acima. #}
+{% elif em_credito %}
+<section class="proxima-acao aviso-acao">
+  <small>Status</small>
+  <b>Contrato em crédito</b>
+  <p>Sem entrega ou retirada programada. O valor pago permanece disponível para uma nova data.</p>
+  <form method="post" action="/painel/solicitacao/{{ item.id }}/reativar">
+    <button class="botao largura-total btn-krj-primary" type="submit">Reativar contrato</button>
+  </form>
+  <button class="botao largura-total secundario" type="button" onclick="toggleBloco('formPagamento')">Ver pagamentos e crédito</button>
+</section>
+{% elif not tem_itens %}
+<section class="proxima-acao">
+  <small>Próxima ação</small>
+  <b>Adicionar equipamento</b>
+  <button class="botao largura-total" type="button" onclick="toggleBloco('formEquipamentos')">+ Adicionar equipamento</button>
+</section>
+{% elif em_rascunho %}
+<section class="proxima-acao">
+  <small>Próxima ação</small>
+  <b>Salvar e enviar para o cliente</b>
+  <a class="botao-whats largura-total" href="{{ link_aceite_whatsapp }}"><i class="bi bi-whatsapp" aria-hidden="true"></i> {% if item.opcionais_reenvio_pendente %}Reenviar aceite atualizado{% else %}WhatsApp para aceite{% endif %}</a>
+</section>
+{% elif contrato_pendente %}
+<section class="proxima-acao aviso-acao">
+  <small>Status</small>
+  <b>Aguardando aceite do cliente</b>
+  <a class="botao-whats largura-total" href="{{ link_aceite_whatsapp }}"><i class="bi bi-whatsapp" aria-hidden="true"></i> {% if item.opcionais_reenvio_pendente %}Reenviar aceite atualizado{% else %}WhatsApp para aceite{% endif %}</a>
+</section>
+{% elif item.status in ["cancelada", "cancelado_cliente", "rejeitada"] and vitrine_lokafest_cancelado %}
+<section class="proxima-acao aviso-acao">
+  <small>Status</small>
+  <b>Cancelado — enviado para o LokaFest</b>
+  <p>Este rascunho saiu do fluxo operacional do Connect. Se a indicação não foi concluída ou ocorreu algum erro no LokaFest, você pode abrir a indicação novamente.</p>
+  
+</section>
+{% elif item.status in ["cancelada", "cancelado_cliente", "rejeitada"] %}
+<section class="proxima-acao aviso-acao">
+  <small>Status</small>
+  <b>Contrato cancelado</b>
+</section>
+{% elif contrato_aceito %}
+<section class="proxima-acao ok-acao">
+  <small>Status</small>
+  <b>{% if aceite_manual_ativo(item) %}Contrato aceito manualmente{% elif item.status == "aceite_pagamento_pendente" and pago <= 0 %}Contrato aceito — aguardando pagamento{% else %}Contrato aceito{% endif %}</b>
+  {% if item.aceite_em %}<p class="texto-discreto">Aceite registrado em {{ item.aceite_em|datahora_local }}{% if aceite_manual_ativo(item) and item.aceite_manual_por %} por {{ item.aceite_manual_por }}{% endif %}.</p>{% endif %}
+  <button class="botao largura-total btn-krj-primary" type="button" onclick="toggleBloco('formPagamento')">Registrar pagamento</button>
+  {% if pago > 0 or item.status != "aceite_pagamento_pendente" %}
+    <a class="botao-whats largura-total" href="{{ link_contrato_whatsapp }}"><i class="bi bi-whatsapp" aria-hidden="true"></i> {% if item.opcionais_reenvio_pendente %}Enviar contrato atualizado{% else %}WhatsApp contrato{% endif %}</a>
+  {% endif %}
+</section>
+{% else %}
+<section class="proxima-acao aviso-acao">
+  <small>Status</small>
+  <b>Contrato ainda não aceito</b>
+  <p class="texto-discreto">O sistema não encontrou um estado de aceite válido. Revise o contrato antes de cobrar ou enviar o contrato final.</p>
+</section>
+{% endif %}
+
+
+<section class="card-reserva">
+  <div class="card-reserva-head">
+    <h2>Dados da reserva</h2>
+    <a class="link-botao" href="/painel/solicitacao/{{ item.id }}/editar-completo">Editar</a>
+  </div>
+
+  <div class="dados-reserva-lista">
+    {% if item.retirada_obrigatoria and item.retirada_data and item.data_evento and item.retirada_data > item.data_evento %}
+    {% set dias = (item.retirada_data-item.data_evento).days %}
+    <p><small>Período da locação</small><b>{{ dias }} dia{{ 's' if dias != 1 else '' }} · Entrega {{ item.data_evento.strftime('%d/%m/%Y') }} às {{ item.hora_inicio.strftime('%H:%M') }} · Retirada {{ item.retirada_data.strftime('%d/%m/%Y') }}{% if item.retirada_hora %} às {{ item.retirada_hora.strftime('%H:%M') }}{% endif %}</b></p>
+    {% else %}
+    <p><small>Data e horário</small><b>{{ item.data_evento.strftime('%d/%m/%Y') if item.data_evento else '-' }} · {{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '-' }}{% if item.hora_fim %} às {{ item.hora_fim.strftime('%H:%M') }}{% endif %}</b></p>
+    {% if empresa.mostrar_mensagem_hora_fim and (empresa.mensagem_hora_fim or mensagens.hora_fim) %}
+      <p class="box aviso">{{ empresa.mensagem_hora_fim or mensagens.hora_fim }}</p>
+    {% endif %}
+    {% endif %}
+    {% set referencia_evento = endereco_referencia_solicitacao(item) %}
+    {% set endereco_evento = dados_endereco_solicitacao(item) %}
+    <p><small>Local / referência</small><b>{{ item.local_nome or referencia_evento or '-' }}</b></p>
+    <p><small>Endereço do evento</small><b>{{ endereco_rota_solicitacao(item) or '-' }}</b></p>
+    {% if endereco_evento.complemento %}<p><small>Complemento</small><b>{{ endereco_evento.complemento }}</b></p>{% endif %}
+    {% if referencia_evento and referencia_evento != item.local_nome %}<p><small>Ponto de referência</small><b>{{ referencia_evento }}</b></p>{% endif %}
+    {% if item.acesso_local %}<p><small>Acesso ao local</small><b>{{ item.acesso_local }}</b></p>{% endif %}
+    {% if item.local_responsavel_nome or item.local_responsavel_telefone %}
+      <p><small>Responsável no local</small><b>{{ item.local_responsavel_nome or '-' }}{% if item.local_responsavel_telefone %} · {{ item.local_responsavel_telefone }}{% endif %}</b></p>
+    {% endif %}
+    {% set observacao_reserva = observacoes_visiveis(item.observacoes) or item.cliente.observacoes %}
+    {% if observacao_reserva %}<p class="observacao-destaque"><small>Observações</small><b>{{ observacao_reserva }}</b></p>{% endif %}
+  </div>
+</section>
+
+<section class="card-reserva">
+  <div class="card-reserva-head">
+    <h2>Situação na agenda</h2>
+    {% if item.status == "aguardando_nova_data" %}
+      <span class="status alerta">Em crédito</span>
+    {% elif item.status in ["cancelada", "cancelado_cliente", "rejeitada"] %}
+      <span class="status pendente">Cancelado</span>
+    {% else %}
+      <span class="status ok">Ativo</span>
+    {% endif %}
+  </div>
+
+  <p class="texto-discreto">
+    Ao colocar em crédito, o sistema exclui automaticamente Entregar e Buscar da operação. O contrato, os equipamentos e os pagamentos já registrados permanecem salvos para reutilização em uma nova data.
+  </p>
+
+  <form method="post" action="/painel/solicitacao/{{ item.id }}/status" class="grid-acoes-mobile">
+    {% if item.status == "aguardando_nova_data" %}
+      <button type="submit" formaction="/painel/solicitacao/{{ item.id }}/reativar" formmethod="post" class="secundario">Reativar contrato</button>
+      <button type="submit" name="status" value="cancelada" class="secundario" onclick="return confirm('Marcar esta reserva como cancelada?')">Cancelar</button>
+    {% elif item.status in ["cancelada", "cancelado_cliente", "rejeitada"] %}
+      <button type="submit" name="status" value="reserva_confirmada" class="secundario">Ativar</button>
+      <button type="submit" formaction="/painel/solicitacao/{{ item.id }}/credito" formmethod="post" class="secundario" onclick="return confirm('Colocar este contrato em crédito e excluir Entregar/Buscar da operação? Os pagamentos permanecerão salvos.')">Crédito</button>
+    {% else %}
+      <button type="submit" formaction="/painel/solicitacao/{{ item.id }}/credito" formmethod="post" class="secundario" onclick="return confirm('Colocar este contrato em crédito e excluir Entregar/Buscar da operação? Os pagamentos permanecerão salvos.')">Crédito</button>
+      <button type="submit" name="status" value="cancelada" class="secundario" onclick="return confirm('Marcar esta reserva como cancelada?')">Cancelar</button>
+    {% endif %}
+  </form>
+</section>
+
+
+<section class="card-reserva">
+  <div class="card-reserva-head">
+    <h2>Equipamentos e estoque</h2>
+    <button class="link-botao" type="button" onclick="toggleBloco('formEquipamentos')">Registrar equipamentos</button>
+  </div>
+
+  {% if item.itens %}
+    {% for it in item.itens %}
+      <div class="linha-item-mobile">
+        <div>
+          <b>{{ it.quantidade }}x {{ it.nome }}</b>
+          <small>R$ {{ it.valor_unitario|moeda_br }} un.</small>
+        </div>
+        <strong>R$ {{ it.valor_total|moeda_br }}</strong>
+      </div>
+    {% endfor %}
+  {% else %}
+    <p class="texto-discreto">Nenhum equipamento adicionado.</p>
+  {% endif %}
+
+  {% if analise_estoque.opcionais %}
+  <div class="box" style="margin-top:14px">
+    <h3>Opcionais para separar</h3>
+    <p class="texto-discreto">Todos os opcionais do contrato, inclusive os que não consomem estoque.</p>
+    {% for op in analise_estoque.opcionais %}
+    <div style="padding:6px 0;border-bottom:1px solid #e2e8f0">
+      <b>{{ op.quantidade }}x {{ op.nome }}</b>
+      {% if not op.controla_estoque %}<small class="texto-discreto" style="display:block">Sem vínculo de estoque neste contrato — confira se está correto.</small>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if empresa.modulo_recursos_ativo and recursos_contrato %}
+  <div class="box" id="estoque-recursos-contrato" style="margin-top:14px">
+    <h3>Estoque utilizado</h3>
+    <p class="texto-discreto">Os valores padrão incluem equipamentos e opcionais vinculados ao estoque. As quantidades dos opcionais já estão somadas aos recursos abaixo. Você pode ajustar o consumo somente neste contrato.</p>
+    <form method="post" action="/painel/solicitacao/{{ item.id }}/recursos">
+      {% for recurso in recursos_contrato %}
+      <div class="linha" style="align-items:end;border-bottom:1px solid rgba(127,127,127,.18);padding:9px 0">
+        <div>
+          <input type="hidden" name="recurso_item_id" value="{{ recurso.id }}">
+          <input type="hidden" name="recurso_ativo" value="{{ 1 if recurso.ativo_no_contrato else 0 }}" class="recurso-ativo-contrato">
+          <label class="check" style="margin:0">
+            <input type="checkbox" {% if recurso.ativo_no_contrato %}checked{% endif %} onchange="alternarRecursoContrato(this)">
+            {{ recurso.nome }}
+          </label>
+          <small class="texto-discreto">Estoque {{ recurso.estoque_total }} · outros contratos {{ recurso.comprometido_outros }} · livre antes deste contrato {{ recurso.disponivel_antes }}</small>
+          {% if recurso.conflito %}<small style="display:block;font-weight:700">Faltam {{ recurso.falta }} unidade(s)</small>{% endif %}
+          {% if recurso.ajustado %}<small class="texto-discreto">Ajustado especificamente neste contrato.</small>{% endif %}
+        </div>
+        <div>
+          <label>Qtd. nesta locação</label>
+          <input name="recurso_quantidade" type="number" min="0" value="{{ recurso.necessario if recurso.necessario > 0 else recurso.padrao }}">
+        </div>
+      </div>
+      {% endfor %}
+      <button type="submit" class="largura-total">Salvar estoque desta locação</button>
+    </form>
+    <form method="post" action="/painel/solicitacao/{{ item.id }}/recursos/padrao" style="margin-top:8px">
+      <button type="submit" class="secundario largura-total">Restaurar padrão dos produtos</button>
+    </form>
+  </div>
+  {% endif %}
+
+  <form id="formEquipamentos" method="post" action="/painel/solicitacao/{{ item.id }}/preparar" class="form-mobile-simples bloco-oculto">
+    <input type="hidden" name="data_evento" value="{{ item.data_evento.isoformat() if item.data_evento else '' }}">
+    <input type="hidden" name="hora_inicio" value="{{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '' }}">
+    <input type="hidden" name="hora_fim" value="{{ item.hora_fim.strftime('%H:%M') if item.hora_fim else '' }}">
+    <input type="hidden" name="bairro" value="{{ item.bairro or '' }}">
+    <input type="hidden" name="local" value="{{ item.local or '' }}">
+    <input type="hidden" name="acesso_local" value="{{ item.acesso_local or '' }}">
+
+    <div class="box" style="margin-bottom:12px">
+      <label style="margin-bottom:7px">Tabela de preço</label>
+      <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+        <label class="check" style="margin:0"><input type="radio" name="tipo_evento_comercial" value="residencial" {% if (item.tipo_evento_comercial or 'residencial') != 'empresa' %}checked{% endif %}> Residencial</label>
+        <label class="check" style="margin:0"><input type="radio" name="tipo_evento_comercial" value="empresa" {% if item.tipo_evento_comercial == 'empresa' %}checked{% endif %}> Empresa</label>
+      </div>
+      <small class="texto-discreto" style="display:block;margin-top:7px">Residencial é o padrão. Ao trocar a tabela, o Connect atualiza os valores unitários dos equipamentos selecionados conforme o cadastro do item.</small>
+    </div>
+
+    <div id="itensReserva">
+      {% set linhas = item.itens if item.itens else [None] %}
+      {% for linha in linhas %}
+      <div class="item-reserva item-reserva-mobile">
+        <div class="item-reserva-topo">
+          <b>Item</b>
+          <button type="button" class="remover-item-texto" onclick="removerItem(this)">Remover</button>
+        </div>
+        <label>Equipamento/serviço</label>
+        <select name="produto_id">
+          <option value="">Selecione</option>
+          {% for p in produtos %}
+            <option value="{{ p.id }}" data-contrato-id="{{ p.contrato_id or '' }}" data-valor-base="{{ p.valor_base or 0 }}" {% if linha and linha.produto_id == p.id %}selected{% endif %}>{{ p.nome }}</option>
+          {% endfor %}
+        </select>
+        <div class="status-disponibilidade-equipamento texto-discreto" style="margin-top:6px" aria-live="polite"></div>
+        <div class="linha">
+          <div><label>Qtd.</label><input name="quantidade" type="number" min="1" value="{{ linha.quantidade if linha else 1 }}"></div>
+          <div><label>Unitário</label><input name="valor_unitario" inputmode="decimal" value="{{ (linha.valor_unitario|moeda_br) if linha else '0,00' }}"></div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <button type="button" class="secundario largura-total" onclick="adicionarItem()">+ Adicionar outro item</button>
+
+    {% if usa_opcionais %}<div class="box" id="opcionaisContratoBox" style="margin-top:12px">
+      <h3 style="margin-top:0">Opcionais do contrato</h3>
+      <p class="texto-discreto">O opcional é uma cobrança separada do equipamento. Quando estiver vinculado a um recurso, também aumenta automaticamente o consumo do estoque.</p>
+      <div id="listaOpcionaisContrato"><small class="texto-discreto">Selecione os equipamentos para ver os opcionais disponíveis.</small></div>
+    </div>{% endif %}
+
+    <div class="box" id="composicaoComercial" style="margin-top:12px">
+      <h3 style="margin-top:0">Valores do contrato</h3>
+      <p class="texto-discreto">Cupom e desconto manual são aplicados sobre equipamentos + opcionais. O frete é somado depois.</p>
+      <label>Cupom</label>
+      <select name="cupom_codigo" id="cupomCodigo">
+        <option value="" data-tipo="percentual" data-valor="0">Sem cupom</option>
+        {% set codigos_ativos = cupons_ativos|map(attribute='codigo')|list %}
+        {% if item.cupom_codigo and item.cupom_codigo not in codigos_ativos %}
+          {% set cupom_salvo_bruto = item.cupom_percentual or 0 %}
+          <option value="{{ item.cupom_codigo }}" data-tipo="{{ 'fixo' if cupom_salvo_bruto < 0 else 'percentual' }}" data-valor="{{ -cupom_salvo_bruto if cupom_salvo_bruto < 0 else cupom_salvo_bruto }}" selected>{{ item.cupom_codigo }} — {{ rotulo_desconto_cupom('fixo' if cupom_salvo_bruto < 0 else 'percentual', -cupom_salvo_bruto if cupom_salvo_bruto < 0 else cupom_salvo_bruto) }} (salvo no contrato)</option>
+        {% endif %}
+        {% for c in cupons_ativos %}
+          <option value="{{ c.codigo }}" data-tipo="{{ cupom_tipo(c) }}" data-valor="{{ cupom_valor_configurado(c) }}" {% if item.cupom_codigo == c.codigo %}selected{% endif %}>{{ c.codigo }} — {{ rotulo_desconto_cupom(cupom_tipo(c), cupom_valor_configurado(c)) }}{% if validade_efetiva_cupom(c) %} · fechar até {{ validade_efetiva_cupom(c).strftime('%d/%m/%Y') }}{% endif %}</option>
+        {% endfor %}
+      </select>
+      <label>Desconto manual (R$)</label>
+      <input name="desconto_manual" id="descontoManual" data-mascara="moeda" inputmode="decimal" value="{{ comp.desconto_manual|moeda_br }}" placeholder="0,00">
+      <small class="texto-discreto">Uso interno. Não aparece como campo editável para o cliente na vitrine.</small>
+      <label>Frete</label>
+      <input name="frete" id="valorFrete" data-mascara="moeda" inputmode="decimal" value="{{ comp.frete|moeda_br }}">
+      <div class="resumo-financeiro-mobile" style="margin-top:12px">
+        <div><small>Equipamentos</small><b id="resumoEquipamentos">R$ {{ (comp.equipamentos - comp.opcionais)|moeda_br }}</b></div>
+        <div><small>Opcionais</small><b id="resumoOpcionais">R$ {{ comp.opcionais|moeda_br }}</b></div>
+        <div><small>Desconto</small><b id="resumoDesconto">- R$ {{ comp.desconto|moeda_br }}</b></div>
+        <div><small>Frete</small><b id="resumoFrete">R$ {{ comp.frete|moeda_br }}</b></div>
+        <div><small>Total</small><b id="resumoTotalComercial">R$ {{ comp.total|moeda_br }}</b></div>
+      </div>
+    </div>
+
+    {% if empresa.modulo_recursos_ativo %}<div class="box" id="previewRecursosEquipamentos" style="margin-top:12px">
+      <h3 style="margin-top:0">Recursos desta locação</h3>
+      <p class="texto-discreto">Selecione o equipamento e ajuste os recursos agora, antes de salvar. As quantidades abaixo serão gravadas junto com os equipamentos.</p>
+      <div id="listaPreviewRecursos"><small class="texto-discreto">Selecione os equipamentos para calcular os recursos.</small></div>
+    </div>{% endif %}
+
+    <div class="contrato-automatico-campo">
+      <label for="contratoAutomaticoVisual">Modelo de contrato</label>
+      <input type="hidden" id="contratoAutomatico" name="contrato_id" value="{{ item.contrato_id or '' }}" required>
+      <select id="contratoAutomaticoVisual" disabled aria-label="Contrato definido automaticamente pelo equipamento">
+        <option value="">Selecione primeiro o equipamento</option>
+        {% for c in contratos %}
+          <option value="{{ c.id }}" {% if item.contrato_id == c.id %}selected{% endif %}>{{ c.nome }}</option>
+        {% endfor %}
+      </select>
+      <small class="texto-discreto">Definido automaticamente conforme o equipamento selecionado.</small>
+    </div>
+
+    <label>Observações do contrato</label>
+    <textarea name="observacoes" placeholder="Opcional">{{ observacoes_visiveis(item.observacoes) }}</textarea>
+    <input type="hidden" name="valor" value="{{ comp.equipamentos|moeda_br }}">
+    <input type="hidden" name="sinal" value="{{ item.sinal|moeda_br }}">
+
+    <button name="acao" value="salvar" class="largura-total">Salvar equipamentos</button>
+  </form>
+</section>
+
+<section class="card-reserva" id="pagamento">
+  <div class="card-reserva-head">
+    <h2>Pagamento</h2>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+      <button class="link-botao" type="button" onclick="toggleBloco('formPagamento')">Registrar pagamento</button>
+      {% if usa_opcionais and item.contrato_id %}
+        <a class="link-botao" href="/painel/solicitacao/{{ item.id }}/whatsapp-opcionais">Enviar catálogo de opcionais</a>
+      {% endif %}
+      {% if item.opcionais_reenvio_pendente %}
+        <strong style="color:#b45309">Contrato alterado — reenviar pelo WhatsApp</strong>
+      {% endif %}
+      {% if contrato_aceito and link_contrato_whatsapp %}
+        {% if not fluxo_infinitepay or pago > 0 %}
+          <a class="link-botao" rel="noopener noreferrer" href="{{ link_contrato_whatsapp }}">{% if item.opcionais_reenvio_pendente %}Enviar contrato atualizado{% elif item.contrato_enviado_em %}Reenviar contrato{% else %}Enviar contrato{% endif %}</a>
+          {% if not item.contrato_enviado_em or item.opcionais_reenvio_pendente %}
+          <form method="post" action="/painel/solicitacao/{{ item.id }}/contrato-enviado" style="display:inline;margin:0" onsubmit="return confirm('Você realmente enviou o contrato pelo WhatsApp?')">
+            <button type="submit" class="link-botao" style="border-color:#067647;color:#067647">Contrato enviado</button>
+          </form>
+          {% endif %}
+        {% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="box" style="margin:10px 0 14px;padding:12px">
+    <div class="linha-local"><span>Equipamentos</span><b>R$ {{ comp.equipamentos|moeda_br }}</b></div>
+    {% if comp.cupom_codigo and comp.desconto_cupom > 0 %}
+      <div class="linha-local"><span>Cupom {{ comp.cupom_codigo }} ({{ comp.cupom_rotulo }})</span><b>- R$ {{ comp.desconto_cupom|moeda_br }}</b></div>
+    {% endif %}
+    {% if comp.desconto_manual > 0 %}<div class="linha-local"><span>Desconto manual</span><b>- R$ {{ comp.desconto_manual|moeda_br }}</b></div>{% endif %}
+    <div class="linha-local"><span>Frete</span><b>R$ {{ comp.frete|moeda_br }}</b></div>
+  </div>
+  <div class="resumo-financeiro-mobile">
+    <div><small>Total</small><b>R$ {{ total|moeda_br }}</b></div>
+    <div><small>Pago</small><b>R$ {{ pago|moeda_br }}</b></div>
+    <div><small>Falta</small><b>R$ {{ falta|moeda_br }}</b></div>
+  </div>
+  {% if excedente > 0 %}
+    <p class="alerta-texto">Atenção: há R$ {{ excedente|moeda_br }} recebido acima do total. Corrija pelo financeiro.</p>
+  {% endif %}
+
+  {% if fluxo_infinitepay and pago > 0 and contrato_aceito %}
+    <div class="box" style="margin:14px 0;padding:14px">
+      {% if item.contrato_enviado_em %}
+        <b>Contrato enviado</b>
+        <small class="texto-discreto" style="display:block;margin-top:4px">Envio registrado ao acionar o WhatsApp ou pela confirmação manual. Use “Reenviar contrato” se precisar.</small>
+      {% else %}
+        <b>Pagamento confirmado — contrato aguardando envio</b>
+        <small class="texto-discreto" style="display:block;margin-top:4px">Ao acionar “Enviar contrato”, o Connect registra o envio. Use “Contrato enviado” apenas quando o cliente encaminhar diretamente.</small>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if empresa.infinitepay_ativa and cobrancas_infinitepay %}
+  <details class="accordion interno" {% if cobrancas_infinitepay and cobrancas_infinitepay[0].status == 'AGUARDANDO_PAGAMENTO' %}open{% endif %}>
+    <summary>Cobranças InfinitePay</summary>
+    <p class="texto-discreto">Cobranças abertas são liberadas automaticamente após {{ infinitepay_ttl_horas }}h. Cancelar aqui libera uma nova cobrança sem apagar o histórico.</p>
+    <div class="pagamentos-lista">
+      {% for c in cobrancas_infinitepay %}
+      <div class="linha-item-mobile pagamento-consulta infinitepay-cobranca">
+        <div class="infinitepay-principal">
+          <b><span class="infinitepay-valor">R$ {{ ((c.valor_centavos or 0) / 100)|moeda_br }}</span> · {{ {'sinal':'Sinal','integral':'Valor do contrato','restante':'Saldo'}.get(c.tipo_pagamento, c.tipo_pagamento) }}</b>
+          <small>InfinitePay · {{ c.status.replace('_',' ') }}</small>
+          <div class="pagamento-detalhes-consulta">
+            <span><strong>Pedido:</strong> {{ c.order_nsu }}</span>
+            {% if c.criado_em %}<span><strong>Criada:</strong> {{ c.criado_em|datahora_local }}</span>{% endif %}
+            {% if c.cancelado_em %}<span><strong>Encerrada:</strong> {{ c.cancelado_em|datahora_local }}{% if c.cancelado_por %} · {{ c.cancelado_por }}{% endif %}</span>{% endif %}
+            {% if c.motivo_cancelamento %}<span><strong>Motivo:</strong> {{ c.motivo_cancelamento }}</span>{% endif %}
+          </div>
+        </div>
+        {% if c.status == 'AGUARDANDO_PAGAMENTO' %}
+        <div class="infinitepay-acoes">
+          {% if c.checkout_url and c.checkout_url.startswith('https://') %}
+          <a class="botao secundario" href="{{ c.checkout_url }}" target="_blank" rel="noopener noreferrer">Abrir InfinitePay</a>
+          <a class="botao secundario" href="/painel/solicitacao/{{ item.id }}/infinitepay/{{ c.id }}/reenviar-link" rel="noopener noreferrer"><i class="bi bi-whatsapp" aria-hidden="true"></i> Reenviar link</a>
+          {% endif %}
+          <form method="post" action="/painel/solicitacao/{{ item.id }}/infinitepay/{{ c.id }}/cancelar" onsubmit="return confirm('Cancelar esta cobrança no Conect e liberar uma nova? O registro será preservado para auditoria.')">
+            <button class="remover-item-texto" type="submit">Cancelar e liberar nova</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+
+  <form id="formPagamento" method="post" action="/painel/solicitacao/{{ item.id }}/pagamento" class="form-mobile-simples bloco-oculto" onsubmit="return validarPagamentoReserva(this)">
+    <label>Valor recebido</label>
+    <input name="valor_pago" value="{{ pagamento_manual_sugerido|moeda_br }}" required inputmode="decimal" data-max="{{ '%.2f'|format(falta) }}" {% if falta <= 0 %}disabled{% endif %}>
+    <label>Forma</label>
+    <select name="forma_pagamento" {% if falta <= 0 %}disabled{% endif %}>
+      <option value="pix">PIX</option>
+      <option value="dinheiro">Dinheiro</option>
+      <option value="cartao">Cartão</option>
+    </select>
+    <details class="accordion interno">
+      <summary>Detalhes opcionais</summary>
+      <label>Data do pagamento</label><input type="date" name="data_pagamento" value="{{ hoje_iso }}">
+      <label>Comprovante no nome do cliente?</label>
+      <select name="comprovante_no_nome_cliente" onchange="document.getElementById('nomeComprovante').style.display = this.value === 'nao' ? 'block' : 'none'">
+        <option value="sim">Sim</option>
+        <option value="nao">Não</option>
+      </select>
+      <div id="nomeComprovante" style="display:none">
+        <label>Em nome de quem?</label>
+        <input name="nome_comprovante">
+      </div>
+      <label>Observação</label>
+      <input name="observacoes_pagamento" placeholder="Ex.: dinheiro entregue ao Júnior">
+    </details>
+    <button class="largura-total btn-krj-primary" {% if falta <= 0 %}disabled{% endif %}>Registrar pagamento</button>
+  </form>
+
+  {% if item.pagamentos %}
+  <div class="pagamentos-lista">
+    {% for p in item.pagamentos %}
+    <div class="linha-item-mobile pagamento-consulta">
+      <div>
+        <b>R$ {{ p.valor|moeda_br }} · {{ p.forma_pagamento }}</b>
+        <small>{{ p.data_pagamento.strftime('%d/%m/%Y') }} · {{ "Registrado" if empresa.financeiro_simplificado else ("Conciliado" if p.conciliado_em else "Pendente") }}</small>
+        <div class="pagamento-detalhes-consulta">
+          <span><strong>Data:</strong> {{ p.data_pagamento.strftime('%d/%m/%Y') }}</span>
+          <span><strong>Comprovante no nome do cliente:</strong> {{ "Sim" if p.comprovante_no_nome_cliente else "Não" }}</span>
+          {% if p.nome_comprovante %}
+          <span><strong>Nome no comprovante:</strong> {{ p.nome_comprovante }}</span>
+          {% endif %}
+          {% if p.observacoes %}
+          <span><strong>Observação:</strong> {{ p.observacoes }}</span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="pagamento-acoes-inline">
+        <details class="pagamento-edicao-inline">
+          <summary class="botao-editar-pagamento">Editar</summary>
+          <form method="post" action="/painel/pagamento/{{ p.id }}/editar" class="form-editar-pagamento" onsubmit="return confirm('Salvar a correção deste pagamento sem remover os vínculos existentes?')">
+            <input type="hidden" name="retorno" value="/painel/solicitacao/{{ item.id }}#pagamento">
+            <label>Valor recebido
+              <input name="valor_pago" value="{{ p.valor|moeda_br }}" inputmode="decimal" required>
+            </label>
+            <label>Data
+              <input type="date" name="data_pagamento" value="{{ p.data_pagamento.isoformat() }}" required>
+            </label>
+            <label>Forma
+              <select name="forma_pagamento">
+                <option value="pix" {% if (p.forma_pagamento or '')|lower == 'pix' %}selected{% endif %}>PIX</option>
+                <option value="dinheiro" {% if (p.forma_pagamento or '')|lower == 'dinheiro' %}selected{% endif %}>Dinheiro</option>
+                <option value="cartao" {% if (p.forma_pagamento or '')|lower in ['cartao','cartão'] %}selected{% endif %}>Cartão</option>
+              </select>
+            </label>
+            <label>Comprovante no nome do cliente?
+              <select name="comprovante_no_nome_cliente" onchange="this.closest('form').querySelector('[data-nome-comprovante]').style.display=this.value==='nao'?'grid':'none'">
+                <option value="sim" {% if p.comprovante_no_nome_cliente %}selected{% endif %}>Sim</option>
+                <option value="nao" {% if not p.comprovante_no_nome_cliente %}selected{% endif %}>Não</option>
+              </select>
+            </label>
+            <label data-nome-comprovante style="{% if p.comprovante_no_nome_cliente %}display:none{% else %}display:grid{% endif %}">Nome no comprovante
+              <input name="nome_comprovante" value="{{ p.nome_comprovante or '' }}">
+            </label>
+            <label class="pagamento-edicao-observacao">Observação
+              <input name="observacoes_pagamento" value="{{ p.observacoes or '' }}">
+            </label>
+            {% if p.conciliado_em and not empresa.financeiro_simplificado %}
+              <p class="texto-discreto pagamento-vinculo-aviso">Este pagamento está vinculado/conciliado. A edição corrige o pagamento sem excluir o vínculo.</p>
+            {% endif %}
+            <button class="btn-krj-primary" type="submit">Salvar correção</button>
+          </form>
+        </details>
+        {% if not p.conciliado_em %}
+        <form method="post" action="/painel/solicitacao/{{ item.id }}/pagamento/{{ p.id }}/excluir" onsubmit="return confirm('Excluir este pagamento?')">
+          <button class="remover-item-texto" type="submit">Excluir</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="card-reserva">
+  <div class="card-reserva-head">
+    <h2>Contrato</h2>
+    <span class="status">{% if contrato_aceito and aceite_manual_ativo(item) %}Aceito manualmente{% elif contrato_aceito %}Aceito{% elif contrato_pendente %}Aguardando aceite{% else %}Rascunho{% endif %}</span>
+  </div>
+
+  {% if tem_itens %}
+    <a class="botao largura-total btn-krj-info" href="{{ link_contrato_visual }}" target="_blank">Ver tela de aceite</a>
+    <a class="botao-whats largura-total" href="{{ link_aceite_whatsapp }}"><i class="bi bi-whatsapp" aria-hidden="true"></i> {% if item.opcionais_reenvio_pendente %}Reenviar aceite atualizado{% else %}WhatsApp para aceite{% endif %}</a>
+    {% if contrato_aceito %}
+      <a class="botao-whats largura-total" href="{{ link_contrato_whatsapp }}"><i class="bi bi-whatsapp" aria-hidden="true"></i> {% if item.opcionais_reenvio_pendente %}Enviar contrato atualizado{% else %}WhatsApp contrato{% endif %}</a>
+      <a class="botao largura-total" href="{{ link_contrato_pdf }}" target="_blank">Gerar PDF</a>
+    {% endif %}
+  {% endif %}
+
+  {% if tem_itens and not contrato_aceito %}
+    <button class="secundario largura-total" type="button" onclick="toggleBloco('aceiteManual')">Aceite manual</button>
+  {% endif %}
+
+  <form id="aceiteManual" method="post" action="/painel/solicitacao/{{ item.id }}/aceite-manual" class="bloco-oculto form-mobile-simples">
+    <label>Motivo do aceite manual</label>
+    <textarea name="observacao_aceite" required placeholder="Ex.: cliente confirmou pelo WhatsApp."></textarea>
+    <button class="largura-total">Confirmar aceite manual</button>
+  </form>
+
+  {% if aceite_manual_ativo(item) %}
+    <div class="aviso" style="margin-top:14px">
+      <b>Aceite manual ativo</b>
+      <p class="texto-discreto">Use a opção abaixo somente se o aceite manual foi registrado por engano. O aceite digital feito pelo cliente não pode ser removido por este botão.</p>
+      {% if item.aceite_manual_motivo %}<p class="texto-discreto"><b>Motivo informado:</b> {{ item.aceite_manual_motivo }}</p>{% endif %}
+      <form method="post" action="/painel/solicitacao/{{ item.id }}/aceite-manual/excluir" onsubmit="return confirm('Excluir o aceite manual e voltar este contrato ao estado anterior? Esta ação só será concluída se não houver pagamento, cobrança InfinitePay em andamento, contrato final enviado ou operação iniciada.')">
+        <button class="botao-perigo largura-total" type="submit">Excluir aceite manual</button>
+      </form>
+    </div>
+  {% endif %}
+
+  <form method="post" action="/painel/solicitacao/{{ item.id }}/excluir" class="form-excluir-contrato" onsubmit="return confirm('Deseja excluir este contrato/reserva? Isso apaga a reserva e os itens relacionados, mas preserva o cliente. Não é permitido excluir contratos com pagamentos, cobranças InfinitePay ou vínculos financeiros.')">
+    <button class="botao-perigo largura-total" type="submit">Excluir contrato</button>
+  </form>
+
+  {% if empresa.nfse_ativa %}
+  <div class="box" style="margin-top:12px">
+    <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <div>
+        <b>NFS-e de serviço</b>
+        <small class="texto-discreto" style="display:block">Envia ao Organiza somente os dados do contrato necessários para preparar a NFS-e de aluguel.</small>
+      </div>
+      <button class="botao btn-krj-primary" type="button" onclick="enviarNfseOrganiza({{ item.id }})">Enviar NFS-e para o Organiza</button>
+    </div>
+  </div>
+  {% endif %}
+  <script>
+    function enviarNfseOrganiza(solicitacaoId) {
+      const informado = window.prompt('Informe o CNPJ do tomador da NFS-e:', '');
+      if (informado === null) return;
+      const cnpj = String(informado).replace(/\D/g, '');
+      if (cnpj.length !== 14) {
+        window.alert('Informe um CNPJ válido com 14 dígitos.');
+        return;
+      }
+      const destino = `/painel/solicitacao/${solicitacaoId}/nfse-organiza?cliente_cnpj=${encodeURIComponent(cnpj)}`;
+      window.location.href = destino;
+    }
+  </script>
+</section>
+
+<details class="accordion">
+  <summary>Histórico operacional</summary>
+  <div class="linha-historico"><div><b>Reserva criada</b><small>{{ item.criado_em|datahora_local if item.criado_em else '-' }}</small></div></div>
+  {% for p in item.pagamentos %}
+    <div class="linha-historico"><div><b>Pagamento informado</b><small>{{ p.usuario_registro or 'Usuário' }} · R$ {{ p.valor|moeda_br }} · {{ p.forma_pagamento }}</small></div></div>
+  {% endfor %}
+  {% if item.aprovado_em %}<div class="linha-historico"><div><b>{% if aceite_manual_ativo(item) %}Contrato aceito manualmente{% else %}Contrato aceito{% endif %}</b><small>{{ item.aprovado_em|datahora_local }}{% if aceite_manual_ativo(item) and item.aceite_manual_por %} · {{ item.aceite_manual_por }}{% endif %}</small></div></div>{% endif %}
+  {% if item.aceite_manual_desfeito_em %}<div class="linha-historico"><div><b>Aceite manual desfeito</b><small>{{ item.aceite_manual_desfeito_em|datahora_local }}{% if item.aceite_manual_desfeito_por %} · {{ item.aceite_manual_desfeito_por }}{% endif %}</small></div></div>{% endif %}
+  {% if item.whatsapp_pre_contrato_clique_em %}<div class="linha-historico"><div><b>Cliente clicou em Abrir WhatsApp após o pré-contrato</b><small>{{ item.whatsapp_pre_contrato_clique_em|datahora_local }} · o Conect não consegue confirmar se a mensagem foi enviada</small></div></div>{% endif %}
+  {% if item.whatsapp_pre_contrato_delegado_em %}<div class="linha-historico"><div><b>Pré-contrato: cliente deixou o aviso para o responsável</b><small>{{ item.whatsapp_pre_contrato_delegado_em|datahora_local }}</small></div></div>{% endif %}
+  {% if item.whatsapp_aceite_clique_em %}<div class="linha-historico"><div><b>Cliente clicou em Abrir WhatsApp após o aceite</b><small>{{ item.whatsapp_aceite_clique_em|datahora_local }} · o Conect não consegue confirmar se a mensagem foi enviada</small></div></div>{% endif %}
+  {% if item.whatsapp_aceite_delegado_em %}<div class="linha-historico"><div><b>Aceite: cliente deixou o aviso para o responsável</b><small>{{ item.whatsapp_aceite_delegado_em|datahora_local }}</small></div></div>{% endif %}
+  {% if item.whatsapp_contrato_clique_em %}<div class="linha-historico"><div><b>Cliente clicou em Abrir WhatsApp para registrar o contrato</b><small>{{ item.whatsapp_contrato_clique_em|datahora_local }} · registro de versão anterior</small></div></div>{% endif %}
+  {% if item.whatsapp_contrato_delegado_em %}<div class="linha-historico"><div><b>Contrato: cliente deixou o envio para o responsável</b><small>{{ item.whatsapp_contrato_delegado_em|datahora_local }}</small></div></div>{% endif %}
+  {% if item.whatsapp_contrato_acionado_em %}<div class="linha-historico"><div><b>WhatsApp do contrato acionado</b><small>{{ item.whatsapp_contrato_acionado_em|datahora_local }} · o Conect não confirma o envio dentro do WhatsApp</small></div></div>{% endif %}
+  {% if item.contrato_recebido_em %}<div class="linha-historico"><div><b>Contrato recebido pelo cliente</b><small>{{ item.contrato_recebido_em|datahora_local }}{% if item.contrato_recebido_por %} · confirmado por {{ item.contrato_recebido_por }}{% endif %}</small></div></div>{% endif %}
+</details>
+
+<script>
+const RECURSOS_POR_PRODUTO = {{ recursos_por_produto_view|tojson }};
+const PRECOS_CONTRATO_PRODUTOS = {{ precos_produtos_contrato|tojson }};
+const OPCIONAIS_POR_PRODUTO = {{ opcionais_por_produto_view|tojson }};
+const OPCIONAIS_CONTRATO_ATUAIS = {{ opcionais_contrato_view|tojson }};
+let RECURSOS_PREVIEW_MANUAIS = {
+  {% for recurso in recursos_contrato or [] %}
+  "{{ recurso.id }}": {ativo: {{ 'true' if recurso.ativo_no_contrato else 'false' }}, quantidade: {{ recurso.necessario if recurso.ativo_no_contrato else 0 }}},
+  {% endfor %}
+};
+function chaveOpcional(pid, oid){ return String(pid||'') + ':' + String(oid||''); }
+function quantidadesOpcionaisAtuais(){
+  const mapa={};
+  document.querySelectorAll('#listaOpcionaisContrato input[name="opcional_quantidade"]').forEach(inp=>{
+    mapa[chaveOpcional(inp.dataset.produtoId, inp.dataset.opcionalId)] = Math.max(0, parseInt(inp.value||'0',10)||0);
+  });
+  OPCIONAIS_CONTRATO_ATUAIS.forEach(o=>{ const k=chaveOpcional(o.produto_id,o.opcional_id); if(!(k in mapa)) mapa[k]=Math.max(0,parseInt(o.quantidade||0,10)||0); });
+  return mapa;
+}
+function recalcularOpcionaisContrato(){
+  const box=document.getElementById('listaOpcionaisContrato'); if(!box) return;
+  const atuais=quantidadesOpcionaisAtuais();
+  const selecionados=[];
+  document.querySelectorAll('#itensReserva select[name="produto_id"]').forEach(sel=>{ const id=String(sel.value||''); if(id && !selecionados.includes(id)) selecionados.push(id); });
+  const linhas=[];
+  selecionados.forEach(pid=>{
+    (OPCIONAIS_POR_PRODUTO[pid]||[]).forEach(o=>{
+      const k=chaveOpcional(pid,o.id), qtd=Math.min(Math.max(0, atuais[k]||0), Math.max(1,parseInt(o.quantidade_maxima||1,10)||1));
+      const recurso=o.recurso_nome ? `<small class="texto-discreto">Estoque: +${Math.max(1,Number(o.quantidade_maxima)||1)} ${o.recurso_nome} ao marcar</small>` : '';
+      linhas.push(`<div class="linha opcional-contrato-linha" style="align-items:end;border-bottom:1px solid rgba(127,127,127,.18);padding:9px 0">
+        <div>${o.foto_url?`<img src="${o.foto_url}" alt="" loading="lazy" style="width:48px;height:48px;object-fit:contain;border-radius:8px;float:left;margin-right:8px">`:``}<b>${o.nome}</b><small class="texto-discreto" style="display:block">${Math.max(1,Number(o.quantidade_maxima)||1)} unidade(s) — R$ ${moedaBRNumero(o.valor)} por unidade</small>${recurso}
+          <input type="hidden" name="opcional_produto_id" value="${pid}"><input type="hidden" name="opcional_id" value="${o.id}">
+        </div>
+        <div><label class="check" style="display:flex;align-items:center;gap:9px"><input type="checkbox" class="opcional-check-admin" ${qtd>0?'checked':''}> Adicionar</label><input name="opcional_quantidade" type="hidden" value="${qtd>0?1:0}" data-produto-id="${pid}" data-opcional-id="${o.id}" data-valor="${o.valor}" data-qtd-pacote="${Math.max(1,Number(o.quantidade_maxima)||1)}" data-recurso-id="${o.item_estoque_id||''}"><small class="opcional-sem-estoque-admin" style="color:#b42318" hidden>Sem estoque</small></div>
+      </div>`);
+    });
+  });
+  box.innerHTML=linhas.length?linhas.join(''):'<small class="texto-discreto">Os equipamentos selecionados não possuem opcionais ativos.</small>';
+  renderEstoqueOpcionaisAdmin();
+}
+function totalOpcionaisContrato(){
+  let total=0; document.querySelectorAll('#listaOpcionaisContrato input[name="opcional_quantidade"]').forEach(inp=>{ total += Math.max(0,parseInt(inp.value||'0',10)||0)*(parseFloat(inp.dataset.valor||'0')||0)*(Number(inp.dataset.qtdPacote||1)); }); return total;
+}
+function recalcularPreviewRecursos(){
+  const totais = {};
+  document.querySelectorAll('#itensReserva .item-reserva').forEach(linha => {
+    const sel = linha.querySelector('select[name="produto_id"]');
+    const qtdCampo = linha.querySelector('input[name="quantidade"]');
+    const produtoId = sel ? String(sel.value || '') : '';
+    const qtdProduto = Math.max(1, parseInt(qtdCampo?.value || '1', 10) || 1);
+    (RECURSOS_POR_PRODUTO[produtoId] || []).forEach(r => {
+      const chave = String(r.id);
+      if(!totais[chave]) totais[chave] = {id:r.id,nome:r.nome, quantidade:0};
+      totais[chave].quantidade += (parseInt(r.quantidade || 0, 10) || 0) * qtdProduto;
+    });
+  });
+  document.querySelectorAll('#listaOpcionaisContrato input[name="opcional_quantidade"]').forEach(inp=>{
+    const rid=String(inp.dataset.recursoId||''); const qtd=Math.max(0,parseInt(inp.value||'0',10)||0); if(!rid||!qtd)return;
+    let nome='Recurso opcional';
+    const pid=String(inp.dataset.produtoId||''), oid=String(inp.dataset.opcionalId||'');
+    const op=(OPCIONAIS_POR_PRODUTO[pid]||[]).find(x=>String(x.id)===oid); if(op?.recurso_nome) nome=op.recurso_nome;
+    if(!totais[rid]) totais[rid]={id:parseInt(rid,10),nome:nome,quantidade:0}; totais[rid].quantidade += qtd;
+  });
+  const box = document.getElementById('listaPreviewRecursos');
+  if(!box) return;
+  const linhas = Object.values(totais).filter(r => r.quantidade > 0);
+  if(!linhas.length){
+    box.innerHTML = '<small class="texto-discreto">Nenhum recurso padrão vinculado aos equipamentos selecionados.</small>';
+    return;
+  }
+  box.innerHTML = linhas.map(r => {
+    const salvo = RECURSOS_PREVIEW_MANUAIS[String(r.id)];
+    const ativo = salvo ? salvo.ativo : true;
+    const qtd = salvo ? salvo.quantidade : r.quantidade;
+    return `<div class="linha" style="align-items:end;border-bottom:1px solid rgba(127,127,127,.18);padding:9px 0">
+      <div>
+        <input type="hidden" name="recurso_preview_id" value="${r.id}">
+        <input type="hidden" name="recurso_preview_ativo" value="${ativo ? '1':'0'}" class="recurso-preview-ativo">
+        <label class="check" style="margin:0"><input type="checkbox" class="recurso-preview-check" data-recurso-id="${r.id}" ${ativo?'checked':''}> ${r.nome}</label>
+      </div>
+      <div><label>Qtd. nesta locação</label><input class="recurso-preview-quantidade" data-recurso-id="${r.id}" name="recurso_preview_quantidade" type="number" min="0" value="${qtd}"></div>
+    </div>`;
+  }).join('');
+}
+async function consultarDisponibilidadeLinha(select){
+  const linha = select.closest('.item-reserva');
+  const status = linha?.querySelector('.status-disponibilidade-equipamento');
+  const data = document.querySelector('#formEquipamentos input[name="data_evento"]')?.value || '';
+  if(!status) return;
+  if(!select.value || !data){ status.textContent=''; return; }
+  status.textContent='Consultando disponibilidade...';
+  status.style.color='';
+  try{
+    const r = await fetch(`/api/estoque/produto/${encodeURIComponent(select.value)}?data=${encodeURIComponent(data)}&solicitacao_id={{ item.id }}`);
+    if(!r.ok) throw new Error('estoque');
+    const d = await r.json();
+    const qtdPedida = Math.max(1, parseInt(linha?.querySelector('input[name="quantidade"]')?.value || '1', 10) || 1);
+    if((d.disponiveis||0) >= qtdPedida){
+      status.textContent = `Equipamento disponível · ${d.disponiveis} unidade(s) livre(s)`;
+      status.style.color = '#16803a';
+      status.style.fontWeight = '700';
+    }else{
+      status.textContent = 'Equipamento indisponível para esta data';
+      status.style.color = '#c62828';
+      status.style.fontWeight = '700';
+    }
+  }catch(e){ status.textContent='Não foi possível consultar a disponibilidade agora.'; status.style.color=''; }
+}
+document.addEventListener('change', function(ev){
+  if(ev.target?.classList?.contains('recurso-preview-check')){
+    const linha=ev.target.closest('.linha'); const hid=linha?.querySelector('.recurso-preview-ativo');
+    if(hid) hid.value=ev.target.checked?'1':'0';
+    const id=String(ev.target.dataset.recursoId||''); const qtd=linha?.querySelector('.recurso-preview-quantidade');
+    RECURSOS_PREVIEW_MANUAIS[id]={ativo:ev.target.checked, quantidade:parseInt(qtd?.value||'0',10)||0};
+  }
+});
+document.addEventListener('input', function(ev){
+  if(ev.target?.classList?.contains('recurso-preview-quantidade')){
+    const linha=ev.target.closest('.linha'); const check=linha?.querySelector('.recurso-preview-check');
+    const id=String(ev.target.dataset.recursoId||'');
+    RECURSOS_PREVIEW_MANUAIS[id]={ativo:check ? check.checked : true, quantidade:Math.max(0,parseInt(ev.target.value||'0',10)||0)};
+  }
+});
+function alternarRecursoContrato(check){
+  const linha = check.closest('.linha');
+  const hidden = linha ? linha.querySelector('.recurso-ativo-contrato') : null;
+  if(hidden) hidden.value = check.checked ? '1' : '0';
+}
+function tipoPrecoContrato(){
+  return document.querySelector('#formEquipamentos input[name="tipo_evento_comercial"]:checked')?.value || 'residencial';
+}
+function aplicarPrecoTabelaProduto(select, forcar=false){
+  const linha = select.closest('.item-reserva');
+  if(!linha) return;
+  const campo = linha.querySelector('input[name="valor_unitario"]');
+  if(!campo) return;
+  const atual = moedaParaNumero(campo.value || '0');
+  if(!forcar && atual > 0){
+    recalcularResumoComercial();
+    return;
+  }
+  const produtoId = String(select.value || '');
+  if(!produtoId){
+    if(forcar) campo.value = '0,00';
+    recalcularResumoComercial();
+    return;
+  }
+  const tipo = tipoPrecoContrato();
+  const tabela = PRECOS_CONTRATO_PRODUTOS[produtoId] || {};
+  const valorTabela = Object.prototype.hasOwnProperty.call(tabela, tipo) ? tabela[tipo] : null;
+  if(valorTabela === null || typeof valorTabela === 'undefined'){
+    if(forcar) campo.value = '0,00';
+    recalcularResumoComercial();
+    return;
+  }
+  const valor = Number(valorTabela) || 0;
+  campo.value = valor.toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
+  recalcularResumoComercial();
+}
+function aplicarTabelaPrecoSelecionada(){
+  document.querySelectorAll('#itensReserva select[name="produto_id"]').forEach(sel => aplicarPrecoTabelaProduto(sel, true));
+}
+function aplicarContratoPadrao(select){
+  const contratoId = select.options[select.selectedIndex]?.dataset.contratoId || '';
+  const contrato = document.getElementById('contratoAutomatico');
+  const contratoVisual = document.getElementById('contratoAutomaticoVisual');
+  if(contrato){
+    contrato.value = contratoId;
+  }
+  if(contratoVisual){
+    contratoVisual.value = contratoId;
+  }
+}
+document.addEventListener('change', function(ev){
+  if(ev.target && ev.target.name === 'produto_id'){
+    aplicarContratoPadrao(ev.target);
+    aplicarPrecoTabelaProduto(ev.target, true);
+    recalcularOpcionaisContrato();
+    recalcularPreviewRecursos();
+    consultarDisponibilidadeLinha(ev.target);
+  }
+  if(ev.target && ev.target.name === 'quantidade') { recalcularPreviewRecursos(); recalcularResumoComercial(); const sel=ev.target.closest('.item-reserva')?.querySelector('select[name="produto_id"]'); if(sel) consultarDisponibilidadeLinha(sel); }
+  if(ev.target && ev.target.name === 'tipo_evento_comercial') aplicarTabelaPrecoSelecionada();
+  if(ev.target && ev.target.name === 'cupom_codigo') recalcularResumoComercial();
+  if(ev.target && ev.target.name === 'opcional_quantidade'){ const rid=String(ev.target.dataset.recursoId||''); if(rid) delete RECURSOS_PREVIEW_MANUAIS[rid]; recalcularPreviewRecursos(); recalcularResumoComercial(); }
+});
+document.addEventListener('input', function(ev){
+  if(ev.target && ev.target.name === 'quantidade') { recalcularPreviewRecursos(); recalcularResumoComercial(); const sel=ev.target.closest('.item-reserva')?.querySelector('select[name="produto_id"]'); if(sel) consultarDisponibilidadeLinha(sel); }
+  if(ev.target && (ev.target.name === 'valor_unitario' || ev.target.name === 'frete' || ev.target.name === 'desconto_manual' || ev.target.name === 'opcional_quantidade')) recalcularResumoComercial();
+});
+document.addEventListener('DOMContentLoaded', function(){
+  document.querySelectorAll('select[name="produto_id"]').forEach(sel => { aplicarContratoPadrao(sel); aplicarPrecoTabelaProduto(sel, false); consultarDisponibilidadeLinha(sel); });
+  recalcularOpcionaisContrato();
+  recalcularPreviewRecursos();
+  recalcularResumoComercial();
+});
+
+function adicionarItem(){
+  const container = document.getElementById('itensReserva');
+  const base = container.querySelector('.item-reserva');
+  if(!base) return;
+  const clone = base.cloneNode(true);
+  clone.querySelectorAll('select,input').forEach(campo => {
+    if(campo.tagName === 'SELECT') campo.selectedIndex = 0;
+    if(campo.name === 'quantidade') campo.value = 1;
+    if(campo.name === 'valor_unitario') campo.value = '0,00';
+  });
+  const statusClone=clone.querySelector('.status-disponibilidade-equipamento'); if(statusClone){ statusClone.textContent=''; statusClone.style.color=''; }
+  container.appendChild(clone);
+  recalcularOpcionaisContrato();
+  recalcularPreviewRecursos();
+  recalcularResumoComercial();
+}
+function removerItem(botao){
+  const linha = botao.closest('.item-reserva');
+  if(linha) linha.remove();
+  recalcularOpcionaisContrato();
+  recalcularPreviewRecursos();
+  recalcularResumoComercial();
+}
+function toggleBloco(id){
+  const el = document.getElementById(id);
+  if(!el) return;
+  el.classList.toggle('bloco-oculto');
+  if(!el.classList.contains('bloco-oculto')) el.scrollIntoView({behavior:'smooth', block:'start'});
+}
+function moedaParaNumero(valor){
+  return parseFloat(String(valor || '0').replace(/\./g,'').replace(',','.')) || 0;
+}
+function moedaBRNumero(valor){
+  return Number(valor || 0).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+function recalcularResumoComercial(){
+  let equipamentosBase = 0;
+  document.querySelectorAll('#itensReserva .item-reserva').forEach(linha => {
+    const qtd = Math.max(1, parseInt(linha.querySelector('input[name="quantidade"]')?.value || '1',10) || 1);
+    const unit = moedaParaNumero(linha.querySelector('input[name="valor_unitario"]')?.value || '0');
+    equipamentosBase += qtd * unit;
+  });
+  const opcionais = totalOpcionaisContrato();
+  const baseDesconto = equipamentosBase + opcionais;
+  const cupom = document.getElementById('cupomCodigo');
+  const optCupom = cupom?.options[cupom.selectedIndex];
+  const tipoCupom = optCupom?.dataset.tipo || 'percentual';
+  const valorCupom = parseFloat(optCupom?.dataset.valor || '0') || 0;
+  const descontoCupom = tipoCupom === 'fixo' ? Math.min(baseDesconto, valorCupom) : Math.min(baseDesconto, baseDesconto * valorCupom / 100);
+  const manualBruto = moedaParaNumero(document.getElementById('descontoManual')?.value || '0');
+  const descontoManual = Math.min(Math.max(manualBruto,0), Math.max(baseDesconto-descontoCupom,0));
+  const desconto = descontoCupom + descontoManual;
+  const frete = moedaParaNumero(document.getElementById('valorFrete')?.value || '0');
+  const total = Math.max(baseDesconto - desconto + frete, 0);
+  const mapa = {resumoEquipamentos:equipamentosBase,resumoOpcionais:opcionais,resumoDesconto:desconto,resumoFrete:frete,resumoTotalComercial:total};
+  Object.entries(mapa).forEach(([id,valor]) => {
+    const el=document.getElementById(id); if(!el) return;
+    el.textContent = (id==='resumoDesconto' ? '- R$ ' : 'R$ ') + moedaBRNumero(valor);
+  });
+}
+
+document.addEventListener('submit', function(ev){
+  const form = ev.target;
+  const btn = form.querySelector('button[type="submit"], button:not([type])');
+  if(btn && !form.dataset.enviando){
+    form.dataset.enviando = '1';
+    setTimeout(() => { btn.disabled = true; btn.classList.add('botao-enviando'); }, 20);
+  }
+});
+
+function validarPagamentoReserva(form){
+  const campo = form.querySelector('[name="valor_pago"]');
+  const valor = moedaParaNumero(campo.value);
+  const maximo = parseFloat(campo.dataset.max || '0');
+  if(valor <= 0){
+    alert('Informe um valor maior que zero.');
+    return false;
+  }
+  if(maximo > 0 && valor > maximo){
+    alert('O pagamento não pode ser maior que o saldo do contrato.');
+    campo.value = maximo.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    return false;
+  }
+  return true;
+}
+
+// Opcionais: checkbox (0/1) e controle por data e recurso compartilhado.
+let SALDOS_OPCIONAIS_ADMIN = null, SEQUENCIA_ESTOQUE_OPCIONAIS = 0;
+function usoRecursosOpcionaisAdmin(){
+  const uso={};
+  const itens=[...document.querySelectorAll('#itensReserva .item-reserva')].map(linha=>[linha.querySelector('select[name="produto_id"]')?.value||'',linha.querySelector('input[name="quantidade"]')?.value||1]);
+  itens.forEach(([pid,qtd])=>(RECURSOS_POR_PRODUTO[String(pid)]||[]).forEach(r=>{const id=String(r.id);uso[id]=(uso[id]||0)+Math.max(1,Number(qtd)||1)*Number(r.quantidade||0);}));
+  document.querySelectorAll('#listaOpcionaisContrato input[name="opcional_quantidade"]').forEach(inp=>{if(inp.value==='1'&&inp.dataset.recursoId){const id=inp.dataset.recursoId;uso[id]=(uso[id]||0)+Number(inp.dataset.qtdPacote||1);}});
+  return uso;
+}
+function renderEstoqueOpcionaisAdmin(){
+  const controles=document.querySelectorAll('#listaOpcionaisContrato input[name="opcional_quantidade"]');
+  if(!controles.length)return;
+  const uso=usoRecursosOpcionaisAdmin();
+  controles.forEach(inp=>{
+    const linha=inp.closest('.linha'),check=linha?.querySelector('.opcional-check-admin'),aviso=linha?.querySelector('.opcional-sem-estoque-admin'),rid=inp.dataset.recursoId;
+    if(!check)return;
+    let liberado=true;
+    if(rid){if(SALDOS_OPCIONAIS_ADMIN===null)liberado=false;
+      else if(SALDOS_OPCIONAIS_ADMIN.controle_estoque)liberado=Number(SALDOS_OPCIONAIS_ADMIN.livres[rid]??0)-Number(uso[rid]||0)+(check.checked?Number(inp.dataset.qtdPacote||1):0)>=Number(inp.dataset.qtdPacote||1);}
+    if(!liberado&&check.checked&&SALDOS_OPCIONAIS_ADMIN!==null){check.checked=false;inp.value='0';if(rid)uso[rid]=Math.max(0,(uso[rid]||0)-Number(inp.dataset.qtdPacote||1));recalcularPreviewRecursos();recalcularResumoComercial();}
+    check.disabled=!liberado;
+    if(aviso)aviso.hidden=liberado||(!rid&&SALDOS_OPCIONAIS_ADMIN!==null);
+    if(aviso&&!liberado)aviso.textContent=SALDOS_OPCIONAIS_ADMIN?'Sem estoque nesta data':'Consultando estoque...';
+  });
+}
+async function consultarEstoqueOpcionaisAdmin(){
+  const data=document.querySelector('#formEquipamentos input[name="data_evento"]')?.value||'';
+  const seq=++SEQUENCIA_ESTOQUE_OPCIONAIS;
+  SALDOS_OPCIONAIS_ADMIN=null;renderEstoqueOpcionaisAdmin();
+  if(!data)return;
+  try{
+    const url=`/api/estoque/opcionais-disponiveis?data=${encodeURIComponent(data)}&solicitacao_id={{ item.id }}`;
+    const resp=await fetch(url);
+    if(!resp.ok)throw new Error('Estoque indisponível');
+    const resultado=await resp.json();
+    if(seq!==SEQUENCIA_ESTOQUE_OPCIONAIS)return;
+    SALDOS_OPCIONAIS_ADMIN=resultado;renderEstoqueOpcionaisAdmin();
+  }catch(_){if(seq===SEQUENCIA_ESTOQUE_OPCIONAIS){SALDOS_OPCIONAIS_ADMIN=null;renderEstoqueOpcionaisAdmin();}}
+}
+document.addEventListener('change',ev=>{
+  if(ev.target?.classList?.contains('opcional-check-admin')){
+    const linha=ev.target.closest('.linha'),inp=linha?.querySelector('input[name="opcional_quantidade"]');
+    if(!inp)return;
+    inp.value=ev.target.checked?'1':'0';
+    inp.dispatchEvent(new Event('change',{bubbles:true}));
+    renderEstoqueOpcionaisAdmin();
+    recalcularPreviewRecursos();
+  }
+  if(ev.target?.name==='data_evento')consultarEstoqueOpcionaisAdmin();
+  if(ev.target?.name==='produto_id'||ev.target?.name==='quantidade')queueMicrotask(()=>renderEstoqueOpcionaisAdmin());
+});
+document.addEventListener('DOMContentLoaded',()=>consultarEstoqueOpcionaisAdmin());
+</script>
+<script>
+(()=>{
+ const form=document.getElementById('formPersonalizarHorario');if(!form)return;
+ const dia=document.getElementById('retiradaMesmoDiaAdmin'),horas=document.getElementById('horasAdicionaisAdmin'),
+   resumo=document.getElementById('resumoRetiradaAdmin'),botao=document.getElementById('salvarRetiradaAdmin');
+ const minutos=t=>{const [h,m]=(t||'').split(':').map(Number);return Number.isFinite(h)&&Number.isFinite(m)?h*60+m:NaN};
+ const br=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(v);
+ function atualizar(){
+  const mesmoDia=dia?dia.checked:true;horas.disabled=!mesmoDia;
+  const qtd=mesmoDia?Number(horas.value):0;
+  const totalMin=minutos(form.dataset.inicio)+Number(form.dataset.base||0)+qtd*60;
+  const invalido=!Number.isInteger(qtd)||qtd<0||qtd>24||!Number.isFinite(totalMin)||
+        (mesmoDia&&(totalMin>=1440||totalMin>minutos(form.dataset.limite)));
+  const valor=qtd>0?Number(form.dataset.primeira||0)+Math.max(0,qtd-1)*Number(form.dataset.demais||0):0;
+  const total=Number(form.dataset.total||0)-Number(form.dataset.horasValor||0)+valor;
+  const fim=`${String(Math.floor((totalMin%1440)/60)).padStart(2,'0')}:${String(totalMin%60).padStart(2,'0')}`;
+  resumo.textContent=invalido?`Retirada inválida. Limite ${form.dataset.limite}.`:
+    `${mesmoDia?'Retirada às '+fim:'Retirada no dia seguinte (cortesia)'} · Horas: ${br(valor)} · Total: ${br(total)} · Frete mantido`;
+  resumo.style.color=invalido?'#b42318':'';botao.disabled=invalido;
+ }
+ if(dia)dia.addEventListener('change',atualizar);horas.addEventListener('input',atualizar);atualizar();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<div class="inteligencia-wrap intel-page">
+  <div class="intel-hero compacto">
+    <div>
+      <a href="/painel/inteligencia-logistica" class="voltar">← Central de Inteligência</a>
+      <h1>{{ rota.codigo }}</h1>
+      <p>{{ rota.data_operacao.strftime('%d/%m/%Y') }} · {{ rota.equipe.nome if rota.equipe else 'Todas as equipes' }} · {{ rota.veiculo.nome if rota.veiculo else 'Veículo não informado' }}</p>
+    </div>
+    <div class="intel-saldo"><small>Semana operacional</small><strong>{{ inicio_semana.strftime('%d/%m') }}</strong><span>até {{ fim_semana.strftime('%d/%m') }}</span></div>
+  </div>
+
+  {% if sucesso %}<div class="alerta sucesso">{{ sucesso }}</div>{% endif %}
+  {% if erro %}<div class="alerta erro">{{ erro }}</div>{% endif %}
+
+
+  <section class="intel-week-nav">
+    <div class="intel-section-head">
+      <div>
+        <h2>Planejamento da semana</h2>
+        <p>As operações concluídas somem da visão ativa. O histórico permanece salvo.</p>
+      </div>
+    </div>
+    <div class="intel-week-days">
+      {% for r in rotas_semana %}
+      <a href="/painel/inteligencia-logistica/rota/{{ r.id }}" class="{% if r.id == rota.id %}ativo{% endif %}">
+        <small>{{ ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'][r.data_operacao.weekday()] }}</small>
+        <strong>{{ r.data_operacao.strftime('%d/%m') }}</strong>
+        <span>{{ r.status|replace('_', ' ') }}</span>
+      </a>
+      {% else %}
+      <span class="intel-empty-week">Nenhuma rota ativa nesta semana.</span>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="intel-card">
+    <div class="intel-section-head">
+      <div>
+        <h2>Prévia operacional</h2>
+        <p>O horário pode ser ajustado antes da saída. Você também pode iniciar qualquer pedido da sequência.</p>
+      </div>
+      <form method="post" action="/painel/inteligencia-logistica/rota/{{ rota.id }}/horario-saida" class="intel-inline-time">
+        <label>Início da 1ª rota
+          <input type="time" name="horario_saida" value="{{ rota.horario_saida.strftime('%H:%M') }}" required>
+        </label>
+        <button class="botao btn-krj-outline btn-krj-compact" type="submit">Atualizar prévia</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="intel-day-summary">
+    {% for resumo in resumos_rotas %}
+    <article class="intel-route-summary {% if resumo.concluida %}concluida{% elif resumo.em_execucao %}ativa{% endif %}">
+      <header>
+        <div>
+          <span class="intel-kicker">{{ resumo.numero }}ª rota do dia</span>
+          <h2>
+            {% if resumo.concluida %}Concluída
+            {% elif resumo.em_execucao %}Em execução
+            {% else %}Prevista{% endif %}
+          </h2>
+        </div>
+        <strong>
+          {{ resumo.inicio.strftime('%H:%M') if resumo.inicio else '--:--' }}
+          {% if resumo.fim %} → {{ resumo.fim.strftime('%H:%M') }}{% endif %}
+        </strong>
+      </header>
+
+      {% if resumo.sair_com %}
+      <div class="intel-summary-block">
+        <h3><i class="bi bi-box-arrow-up-right"></i> Sair da loja com</h3>
+        {% if resumo.operacoes and resumo.operacoes[0].ocupacao_saida_view %}
+        <p class="intel-volume-line {% if resumo.operacoes[0].carga_saida_excede_view %}intel-volume-error{% endif %}"><strong>Volume na saída:</strong> {{ resumo.operacoes[0].ocupacao_saida_view }}</p>
+        {% endif %}
+        <ul>{% for item in resumo.sair_com %}<li>{{ item }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+
+      {% if resumo.reaproveitar %}
+      <div class="intel-summary-block destaque-reuso">
+        <h3><i class="bi bi-arrow-left-right"></i> Retirar e levar na próxima entrega</h3>
+        <ul>{% for item in resumo.reaproveitar %}<li>{{ item }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+
+      {% if resumo.deixar %}
+      <div class="intel-summary-block">
+        <h3><i class="bi bi-house-down"></i> Ao voltar à loja, deixar</h3>
+        <ul>{% for item in resumo.deixar %}<li>{{ item }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+
+      {% if resumo.retorno %}
+      <div class="intel-return-row">
+        <i class="bi bi-house-door"></i>
+        <span>Voltar à loja para preparar a {{ resumo.numero + 1 }}ª rota</span>
+        <strong>{{ resumo.retorno.chegada_prevista.strftime('%H:%M') if resumo.retorno.chegada_prevista else '--:--' }}</strong>
+      </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </section>
+
+  <details class="intel-explain-panel" {% if request.query_params.get('explicar') %}open{% endif %}>
+    <summary><i class="bi bi-calculator"></i><span><strong>Entender o cálculo da rota</strong><small>Veja regras, limites e o motivo da ordem escolhida</small></span><i class="bi bi-chevron-down seta"></i></summary>
+    <div class="intel-explain-body">
+      <div class="intel-rule-grid">
+        <div><small>Antecedência das entregas</small><strong>{{ cfg_inteligencia.antecedencia_entrega or 60 }} min</strong></div>
+        <div><small>Chegada mínima ao cliente</small><strong>{{ cfg_inteligencia.horario_minimo_cliente.strftime('%H:%M') if cfg_inteligencia.horario_minimo_cliente else '08:00' }}</strong></div>
+        <div><small>Tempo de instalação</small><strong>{{ cfg_inteligencia.minutos_montagem or 30 }} min</strong></div>
+        <div><small>Tempo de retirada</small><strong>{{ cfg_inteligencia.minutos_desmontagem or 20 }} min</strong></div>
+        <div><small>Velocidade média</small><strong>{{ cfg_inteligencia.velocidade_media_kmh or 30 }} km/h</strong></div>
+        <div><small>Raio da retirada estratégica</small><strong>{{ cfg_inteligencia.raio_retirada_estrategica_km or 10 }} km</strong></div>
+        <div><small>Desvio máximo estratégico</small><strong>{{ cfg_inteligencia.desvio_max_retirada_estrategica_min or 60 }} min</strong></div>
+        <div><small>Regra principal</small><strong>Menor pontuação vence</strong></div>
+      </div>
+      <p class="intel-explain-note"><i class="bi bi-info-circle"></i> Atrasar uma entrega gera a maior penalidade. Retiradas flexíveis podem subir quando ficam próximas da rota, reaproveitam o mesmo equipamento e não criam atraso.</p>
+      <div class="intel-calc-list">
+        {% for p in paradas %}
+        <article class="intel-calc-item">
+          <header><span class="calc-order">{{ p.ordem }}</span><div><strong>{{ p.titulo }}</strong><small>{{ p.tipo|capitalize }} · chegada {{ p.chegada_prevista.strftime('%H:%M') if p.chegada_prevista else '--:--' }}</small></div></header>
+          <ul>{% for linha in p.calculo_view %}<li>{{ linha }}</li>{% endfor %}</ul>
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+  </details>
+
+  <div class="acoes-rota">
+    <form method="post" action="/painel/inteligencia-logistica/rota/{{ rota.id }}/aplicar-operacao" onsubmit="return confirm('Aplicar na Operação somente as datas e os horários recomendados pela Inteligência?');">
+      <button class="botao btn-krj-primary" type="submit"><i class="bi bi-check2-square"></i> Aplicar na Operação</button>
+    </form>
+    <form method="post" action="/painel/inteligencia-logistica/rota/{{ rota.id }}/recalcular">
+      <button class="botao btn-krj-outline"><i class="bi bi-arrow-repeat"></i> Recalcular plano atual</button>
+    </form>
+    <span>Somente data e hora serão salvas. A Operação continuará totalmente editável.</span>
+  </div>
+
+  <section class="timeline-rota">
+    {% for p in paradas %}
+    <article class="parada-rota {{ p.risco }} {% if p.status=='concluido' %}concluida{% elif p.status=='em_andamento' %}em-andamento{% endif %}">
+      <div class="ordem">{% if p.tipo=='loja' %}<i class="bi bi-house-door"></i>{% else %}{{ p.ordem }}{% endif %}</div>
+      <div class="parada-corpo">
+        <div class="parada-topo">
+          <div>
+            <span class="tipo {{ p.tipo }}">{% if p.tipo=='loja' %}loja{% else %}{{ p.tipo }}{% endif %}</span>
+            <h3>{{ p.titulo }}</h3>
+          </div>
+          <div class="horario">
+            <small>{% if em_execucao %}Chegada prevista{% else %}Horário recomendado{% endif %}</small>
+            <strong>{{ p.chegada_prevista.strftime('%H:%M') if p.chegada_prevista else '--:--' }}</strong>
+          </div>
+        </div>
+
+        <div class="parada-data">
+          <i class="bi bi-calendar3"></i>
+          <strong>{{ p.dia_semana_view }} • {{ p.data_operacao_view.strftime('%d/%m/%Y') }}</strong>
+          {% if p.aguardando_entrega_view %}<span>Aguardando entrega</span>{% endif %}
+          {% if p.fixada %}<span class="intel-fixed-badge"><i class="bi bi-lock-fill"></i> Ordem travada</span>{% endif %}
+        </div>
+        {% if p.endereco %}<p class="endereco"><i class="bi bi-geo-alt"></i> {{ p.endereco }}</p>{% endif %}
+        {% if p.contrato_url_view %}
+        <a class="botao btn-krj-outline btn-krj-compact ver-contrato" href="{{ p.contrato_url_view }}" target="_blank" rel="noopener">
+          <i class="bi bi-file-earmark-text"></i> Ver contrato
+        </a>
+        {% endif %}
+        <div class="dados-parada">
+          {% if p.ocupacao_antes_view %}<span class="{% if p.carga_antes_excede_view %}folga-atraso{% endif %}"><strong>Volume antes:</strong> {{ p.ocupacao_antes_view }}</span>{% endif %}
+          {% if p.ocupacao_depois_view %}<span class="{% if p.carga_depois_excede_view %}folga-atraso{% endif %}"><strong>Volume depois:</strong> {{ p.ocupacao_depois_view }}{% if p.carga_depois_excede_view %} — NÃO CABE{% endif %}</span>{% endif %}
+          {% if p.deslocamento_anterior_min is not none %}<span><strong>Deslocamento {{ p.deslocamento_anterior_min }} min</strong></span>{% endif %}
+          {% if p.distancia_anterior_km is not none %}<span>{{ '%.1f'|format(p.distancia_anterior_km) }} km no trecho</span>{% endif %}
+          {% if p.tipo == 'entrega' and p.servico_min %}<span>Instalação {{ p.servico_min }} min</span>{% elif p.tipo == 'retirada' and p.servico_min %}<span>Retirada {{ p.servico_min }} min</span>{% endif %}
+          {% if p.tipo == 'entrega' and p.saida_prevista %}<span><strong>Pronto às {{ p.saida_prevista.strftime('%H:%M') }}</strong></span>{% endif %}
+          {% if p.tipo == 'entrega' and p.hora_inicio_evento_view %}<span><strong>Evento {{ p.hora_inicio_evento_view.strftime('%H:%M') }}</strong></span>{% endif %}
+          {% if p.tipo == 'retirada' and p.retirada_hora_view %}<span><strong>Retirada obrigatória {{ p.retirada_hora_view.strftime('%H:%M') }}</strong></span>
+          {% elif p.tipo == 'retirada' and p.hora_fim_evento_view %}<span>Evento terminou {{ p.hora_fim_evento_view.strftime('%H:%M') }}</span>{% endif %}
+          {% if p.horario_limite %}<span>Compromisso até {{ p.horario_limite.strftime('%H:%M') }}</span>{% endif %}
+          {% if p.folga_min_view is not none %}<span class="{% if p.folga_min_view < 0 %}folga-atraso{% else %}folga-ok{% endif %}">{% if p.folga_min_view < 0 %}Atraso previsto {{ -p.folga_min_view }} min{% else %}Folga {{ p.folga_min_view }} min{% endif %}</span>{% endif %}
+        </div>
+        {% if p.motivo_prioridade %}
+        <details class="intel-card-calc">
+          <summary><i class="bi bi-calculator"></i> Entender este cálculo <i class="bi bi-chevron-down"></i></summary>
+          <ul>{% for linha in p.calculo_view %}<li>{{ linha }}</li>{% endfor %}</ul>
+        </details>
+        {% endif %}
+
+        <div class="acoes-parada">
+          {% if p.status not in ('concluido', 'em_andamento') and p.tipo != 'loja' %}
+          <div class="intel-order-buttons" aria-label="Alterar e travar ordem da parada">
+            <form method="post" action="/painel/inteligencia-logistica/rota/{{ rota.id }}/mover/{{ p.id }}">
+              <input type="hidden" name="direcao" value="subir">
+              <button class="botao btn-krj-outline btn-krj-compact" type="submit" title="Subir esta parada" {% if p.fixada %}disabled{% endif %}><i class="bi bi-arrow-up"></i> Subir</button>
+            </form>
+            <form method="post" action="/painel/inteligencia-logistica/rota/{{ rota.id }}/mover/{{ p.id }}">
+              <input type="hidden" name="direcao" value="descer">
+              <button class="botao btn-krj-outline btn-krj-compact" type="submit" title="Descer esta parada" {% if p.fixada %}disabled{% endif %}><i class="bi bi-arrow-down"></i> Descer</button>
+            </form>
+            <form method="post" action="/painel/inteligencia-logistica/rota/{{ rota.id }}/fixar/{{ p.id }}">
+              <button class="botao {% if p.fixada %}btn-krj-primary{% else %}btn-krj-outline{% endif %} btn-krj-compact" type="submit" title="{% if p.fixada %}Destravar posição{% else %}Travar esta posição{% endif %}">
+                <i class="bi {% if p.fixada %}bi-lock-fill{% else %}bi-unlock{% endif %}"></i> {% if p.fixada %}Travado{% else %}Travar{% endif %}
+              </button>
+            </form>
+          </div>
+          {% endif %}
+          {% if p.aguardando_entrega_view %}
+            <span class="intel-waiting"><i class="bi bi-hourglass-split"></i> Previsão semanal — libera após concluir a entrega</span>
+          {% else %}
+            <form method="post" action="/painel/inteligencia-logistica/rota/{{ rota.id }}/iniciar/{{ p.id }}">
+              <button class="botao {% if p.status=='em_andamento' %}btn-krj-primary{% else %}btn-krj-outline{% endif %} btn-krj-compact" type="submit">
+                <i class="bi bi-play-fill"></i> {% if p.status=='em_andamento' %}Em andamento{% elif p.tipo=='loja' %}Iniciar retorno à loja{% else %}Iniciar esta parada{% endif %}
+              </button>
+            </form>
+            <form method="post" action="/painel/inteligencia-logistica/rota/{{ rota.id }}/concluir/{{ p.id }}">
+              <button class="botao btn-krj-primary btn-krj-compact" type="submit">{% if p.tipo=='loja' %}Cheguei à loja{% else %}Concluir{% endif %}</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </section>
+</div>
+
+<style>
+.intel-inline-time{display:flex;gap:.75rem;align-items:end;flex-wrap:wrap}.intel-inline-time label{font-weight:700}.intel-inline-time input{display:block;margin-top:.35rem;padding:.65rem;border:1px solid #d7dce2;border-radius:.65rem}.intel-day-summary{display:grid;gap:1rem;margin:1rem 0}.intel-route-summary{background:#fff;border:1px solid #e6e9ee;border-radius:1rem;padding:1rem;box-shadow:0 8px 22px rgba(0,0,0,.04)}.intel-route-summary.ativa{border-color:#6c63ff}.intel-route-summary.concluida{opacity:.78}.intel-route-summary header{display:flex;justify-content:space-between;gap:1rem;align-items:center;border-bottom:1px solid #edf0f4;padding-bottom:.75rem}.intel-route-summary h2{margin:.15rem 0 0}.intel-summary-block{margin-top:.85rem}.intel-summary-block h3{font-size:1rem;margin:0 0 .45rem}.intel-summary-block ul{margin:0;padding-left:1.15rem}.destaque-reuso{background:#f4fbf7;border-radius:.75rem;padding:.75rem}.intel-return-row{display:flex;align-items:center;gap:.65rem;margin-top:.85rem;padding:.75rem;background:#f7f8fa;border-radius:.75rem}.intel-return-row span{flex:1}.parada-rota.em-andamento{border-color:#6c63ff;box-shadow:0 0 0 2px rgba(108,99,255,.12)}@media(max-width:720px){.intel-route-summary header{align-items:flex-start}.intel-section-head{align-items:flex-start}.intel-inline-time{width:100%}.intel-inline-time label{flex:1}.intel-inline-time input{width:100%}}
+.intel-week-nav{background:#fff;border:1px solid #e6e9ee;border-radius:1rem;padding:1rem;margin:1rem 0}.intel-week-days{display:flex;gap:.65rem;overflow-x:auto;padding-bottom:.15rem}.intel-week-days a{min-width:92px;text-decoration:none;color:inherit;border:1px solid #e2e6eb;border-radius:.8rem;padding:.7rem;display:flex;flex-direction:column;gap:.2rem}.intel-week-days a.ativo{border-color:#6c63ff;box-shadow:0 0 0 2px rgba(108,99,255,.12)}.intel-week-days small,.intel-week-days span{font-size:.78rem;color:#667085}.parada-data{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:.45rem 0 .6rem}.parada-data span,.intel-waiting{background:#fff4d6;color:#805b00;border-radius:999px;padding:.32rem .6rem;font-size:.82rem;font-weight:700}.ver-contrato{display:inline-flex;margin:0 0 .7rem}.intel-empty-week{color:#667085}.intel-waiting{display:inline-flex;align-items:center;gap:.35rem}
+.intel-order-buttons{display:flex;gap:.4rem;align-items:center}.intel-order-buttons form{margin:0}.intel-order-buttons .botao{white-space:nowrap}.intel-order-buttons .botao:disabled{opacity:.45;cursor:not-allowed}.intel-fixed-badge{background:#e9e7ff!important;color:#4338ca!important;display:inline-flex;align-items:center;gap:.3rem}@media(max-width:720px){.acoes-parada{align-items:stretch}.intel-order-buttons{width:100%}.intel-order-buttons form{flex:1}.intel-order-buttons .botao{width:100%;justify-content:center}}
+
+.intel-explain-panel{background:#fff;border:1px solid #dbe3ee;border-radius:1rem;margin:1rem 0;overflow:hidden;box-shadow:0 8px 22px rgba(0,0,0,.04)}.intel-explain-panel>summary{display:flex;align-items:center;gap:.75rem;padding:1rem;cursor:pointer;list-style:none}.intel-explain-panel>summary::-webkit-details-marker{display:none}.intel-explain-panel>summary>span{display:flex;flex:1;flex-direction:column}.intel-explain-panel>summary small{font-weight:400;color:#667085;margin-top:.15rem}.intel-explain-panel .seta{transition:transform .2s}.intel-explain-panel[open] .seta{transform:rotate(180deg)}.intel-explain-body{border-top:1px solid #edf0f4;padding:1rem}.intel-rule-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem}.intel-rule-grid>div{border:1px solid #e3e8ef;background:#f8fafc;border-radius:.75rem;padding:.7rem;display:flex;flex-direction:column;gap:.2rem}.intel-rule-grid small{color:#667085}.intel-explain-note{display:flex;gap:.5rem;align-items:flex-start;background:#eef6ff;border:1px solid #b7d7ff;border-radius:.75rem;padding:.75rem}.intel-calc-list{display:grid;gap:.7rem}.intel-calc-item{border:1px solid #e4e7ec;border-radius:.8rem;padding:.8rem}.intel-calc-item header{display:flex;gap:.6rem;align-items:center}.intel-calc-item header>div{display:flex;flex-direction:column}.intel-calc-item header small{color:#667085}.calc-order{width:2rem;height:2rem;border-radius:999px;background:#eaf2ff;color:#075bc7;display:grid;place-items:center;font-weight:800}.intel-calc-item ul,.intel-card-calc ul{margin:.65rem 0 0;padding-left:1.2rem}.intel-calc-item li,.intel-card-calc li{margin:.25rem 0}.intel-card-calc{margin:.65rem 0;background:#f8fafc;border:1px solid #e3e8ef;border-radius:.75rem;padding:.65rem .75rem}.intel-card-calc summary{cursor:pointer;display:flex;align-items:center;gap:.4rem;font-weight:700;list-style:none}.intel-card-calc summary::-webkit-details-marker{display:none}.intel-card-calc summary .bi-chevron-down{margin-left:auto;transition:transform .2s}.intel-card-calc[open] summary .bi-chevron-down{transform:rotate(180deg)}@media(max-width:720px){.intel-rule-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+{% endblock %}

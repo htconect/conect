@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>HUMIAT Conect</title>
+  <link rel="manifest" href="/static/manifest.webmanifest?v=4">
+  <meta name="theme-color" content="#0F3D91">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=4">
+  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png?v=4">
+  <link rel="shortcut icon" href="/static/favicon.ico?v=4">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=4">
+  <link rel="stylesheet" href="/static/css/style.css?v=20260725-intel2">
+  
+  
+</head>
+<body class="tema-global-azul publico-cliente ">
+<header class="topo-app">
+  <a class="marca-app" href="/">
+    
+    <span class="marca-app-texto">
+      <span class="marca-app-nome">Karaokê RJ</span>
+      <small class="marca-app-versao">Versão do app 1.0.16</small>
+    </span>
+  </a>
+  
+    <a class="sair-app" href="/empresa/login">Entrar</a>
+  
+</header>
+
+<main class="container-app">
+  
+
+
+
+<style>
+.pagamento-confirmado-pagina{max-width:720px;margin:0 auto 30px;min-width:0}
+.confirmacao-card{padding:24px;text-align:center}
+.confirmacao-status{display:inline-flex;padding:6px 10px;border-radius:999px;background:#ecfdf5;color:#166534;font-weight:900;font-size:.82rem}
+.confirmacao-card h1{font-size:clamp(1.8rem,7vw,2.55rem);line-height:1.08;margin:16px 0 10px;overflow-wrap:anywhere}
+.confirmacao-card h2{margin:8px 0 6px}
+.confirmacao-valores{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:18px 0 0;text-align:left}
+.confirmacao-valores>div{border:1px solid #dbe3ee;border-radius:14px;padding:12px;background:#f8fafc;min-width:0}
+.confirmacao-valores small{display:block;color:#64748b;margin-bottom:4px}
+.confirmacao-valores b{display:block;font-size:1.08rem;overflow-wrap:anywhere}
+.confirmacao-valores.um>div{grid-column:1/-1;text-align:center}
+.entrega-contrato-card{padding:22px}
+.entrega-contrato-card h2{font-size:1.35rem;line-height:1.2;margin-top:0}
+.entrega-contrato-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.confirmacao-fechar{margin-top:18px}
+.confirmacao-fechar .largura-total{width:100%}
+#avisoFecharPagamento{text-align:center;margin:9px 0 0}
+@media(max-width:560px){
+  .pagamento-confirmado-pagina{margin-bottom:20px}
+  .confirmacao-card,.entrega-contrato-card{padding:18px}
+  .confirmacao-card h1{font-size:1.9rem}
+  .confirmacao-valores{grid-template-columns:1fr}
+  .confirmacao-valores>div{grid-column:auto!important;text-align:left!important}
+  .entrega-contrato-grid{grid-template-columns:1fr}
+}
+</style>
+
+<div class="pagamento-confirmado-pagina">
+  
+    <div class="box confirmacao-card">
+      <span class="confirmacao-status">Pagamento concluído</span>
+      
+        <h1>Seu contrato está quitado.</h1>
+        <p>O pagamento final foi registrado com sucesso.</p>
+      
+
+      <div class="confirmacao-valores um">
+        <div>
+          <small>Valor pago agora</small>
+          <b>R$ 100,00</b>
+        </div>
+        
+      </div>
+
+      <p style="margin:16px 0 0"><b>Obrigado pelo pagamento!</b></p>
+      <div class="confirmacao-fechar">
+        <button type="button" class="largura-total" onclick="conectFecharAba('avisoFecharPagamento')">Fechar</button>
+        <p id="avisoFecharPagamento" class="texto-discreto" hidden>Se esta aba não fechar automaticamente, você pode fechá-la pelo seletor de abas do navegador.</p>
+      </div>
+    </div>
+  
+</div>
+
+<script>
+function deixarResponsavel(){
+  const a=document.getElementById('entregaContrato');
+  const b=document.getElementById('responsavelEnvia');
+  if(a)a.hidden=true;
+  if(b){b.hidden=false;b.scrollIntoView({behavior:'smooth',block:'start'});}
+}
+</script>
+
+</main>
+
+
+<style id="orion-botoes-padrao">
+/* ORION: padrão global de botões + ícones sem duplicidade */
+.botao,
+button,
+a.botao,
+a.botao-whats,
+.botao-whats,
+.botao-whats-btn,
+.btn-filtrar,
+.btn-limpar-filtros,
+.btn-importar-topo,
+.btn-importar,
+.btn-ok,
+.btn-mover,
+.btn-secundario,
+.btn-lancar,
+.btn-perigo,
+.botao-pequeno,
+.botao-secundario,
+.botao-perigo,
+.botao-mini,
+.link-botao,
+.remover-item-texto,
+.registrar-pagamento-operacao > summary{
+  min-height:42px !important;
+  border-radius:14px !important;
+  padding:10px 15px !important;
+  border:1px solid transparent !important;
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  gap:8px !important;
+  font-size:14px !important;
+  font-weight:900 !important;
+  line-height:1.15 !important;
+  text-decoration:none !important;
+  cursor:pointer !important;
+  transition:transform .16s ease, box-shadow .16s ease, background .16s ease, border-color .16s ease, color .16s ease !important;
+  white-space:nowrap;
+}
+.registrar-pagamento-operacao > summary{list-style:none;width:100%!important;}
+.registrar-pagamento-operacao > summary::-webkit-details-marker{display:none;}
+.botao i, button i, .botao-whats i, .botao-whats-btn i, .botao-mini i, .botao-rota i, .btn-importar-topo i, .link-botao i, .registrar-pagamento-operacao > summary i{font-size:1.05em;line-height:1;}
+.botao:hover, button:hover, a.botao:hover, .botao-whats:hover, .btn-importar-topo:hover, .link-botao:hover, .registrar-pagamento-operacao > summary:hover{transform:translateY(-1px);box-shadow:0 8px 18px rgba(15,23,42,.10);}
+button:disabled, .botao:disabled, .botao[aria-disabled="true"]{transform:none!important;box-shadow:none!important;opacity:.55!important;cursor:not-allowed!important;}
+.btn-krj-primary, button.btn-krj-primary, .botao.btn-krj-primary, .registrar-pagamento-operacao > summary.btn-krj-primary{background:#16a34a!important;color:#fff!important;border-color:#16a34a!important;box-shadow:0 7px 16px rgba(22,163,74,.18);}
+.btn-krj-outline, button.btn-krj-outline, .botao.btn-krj-outline, .link-botao.btn-krj-outline{background:rgba(22,163,74,.06)!important;color:#15803d!important;border-color:#86efac!important;}
+.btn-krj-info, button.btn-krj-info, .botao.btn-krj-info{background:rgba(37,99,235,.06)!important;color:#1d4ed8!important;border-color:#bfdbfe!important;}
+.btn-krj-warning, button.btn-krj-warning, .botao.btn-krj-warning{background:rgba(245,158,11,.09)!important;color:#b45309!important;border-color:#fde68a!important;}
+.btn-krj-danger, button.btn-krj-danger, .botao.btn-krj-danger, .perigo.btn-krj-danger, .botao-perigo.btn-krj-danger, .btn-perigo.btn-krj-danger{background:#ef4444!important;color:#fff!important;border-color:#ef4444!important;}
+.btn-krj-ghost, button.btn-krj-ghost, .botao.btn-krj-ghost{background:#fff!important;color:#334155!important;border-color:#cbd5e1!important;}
+.btn-krj-route, button.btn-krj-route, .botao.btn-krj-route{background:#16a34a!important;color:#fff!important;border-color:#16a34a!important;box-shadow:0 7px 16px rgba(22,163,74,.18);}
+.btn-krj-compact{min-height:34px!important;padding:7px 10px!important;font-size:12px!important;border-radius:11px!important;}
+.largura-total.btn-krj-primary, .largura-total.btn-krj-outline, .largura-total.btn-krj-info, .largura-total.btn-krj-warning, .largura-total.btn-krj-danger, .largura-total.btn-krj-ghost{width:100%!important;}
+.acoes, .linha-acoes, .acoes-lancamento{gap:9px!important;}
+@media(max-width:520px){.botao, button, a.botao, .botao-whats, .btn-filtrar, .btn-limpar-filtros, .btn-importar-topo, .registrar-pagamento-operacao > summary{min-height:44px!important;font-size:14px!important}.acoes.empilhadas .botao,.acoes.empilhadas .botao-whats,.acoes.empilhadas button,.largura-total{width:100%!important}}
+.publico-cliente .botao,
+.publico-cliente button,
+.publico-cliente a.botao,
+.publico-cliente .botao-whats{
+  max-width:100%!important;
+  white-space:normal!important;
+  overflow-wrap:anywhere;
+  word-break:normal;
+  line-height:1.2!important;
+}
+.publico-cliente .container-app{overflow-x:hidden;}
+@media(max-width:520px){
+  .publico-cliente .botao,
+  .publico-cliente button,
+  .publico-cliente a.botao,
+  .publico-cliente .botao-whats{font-size:14px!important;padding:11px 13px!important;}
+}
+</style>
+
+
+<div id="app-loading" class="app-loading" aria-live="polite" aria-hidden="true">
+  <div class="app-loading-card">
+    <div class="app-loading-spinner"></div>
+    <strong id="app-loading-title">Carregando informações</strong>
+    <span id="app-loading-text">Organizando suas informações...</span>
+    <div class="app-loading-bar"><i></i></div>
+  </div>
+</div>
+
+
+
+
+<script>
+(function () {
+  function aplicarMascaraMoeda(input) {
+    input.addEventListener("input", function () {
+      const permiteNegativo = this.dataset.allowNegative === "1";
+      const negativo = permiteNegativo && (/^\s*-/.test(this.value) || this.value.indexOf("-") >= 0);
+      let digitos = this.value.replace(/\D/g, "");
+      if (!digitos) {
+        this.value = negativo ? "-" : "";
+        return;
+      }
+      let numero = (parseInt(digitos, 10) / 100).toFixed(2);
+      let valor = numero.replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+      this.value = negativo ? "-" + valor : valor;
+    });
+  }
+
+  document.querySelectorAll('input[name="valor"], input[name="sinal"], input[name="valor_unitario"], input[name="valor_pago"], input[data-mascara="moeda"]').forEach(aplicarMascaraMoeda);
+})();
+</script>
+
+<script>
+(function () {
+  const overlay = document.getElementById("app-loading");
+  const titulo = document.getElementById("app-loading-title");
+  const texto = document.getElementById("app-loading-text");
+  let timer = null;
+
+  function mostrarCarregando(tituloMsg, textoMsg) {
+    if (!overlay) return;
+    if (titulo && tituloMsg) titulo.textContent = tituloMsg;
+    if (texto && textoMsg) texto.textContent = textoMsg;
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      overlay.classList.add("ativo");
+      overlay.setAttribute("aria-hidden", "false");
+    }, 450);
+  }
+
+  window.mostrarCarregando = mostrarCarregando;
+  window.fecharCarregando = function(){
+    clearTimeout(timer);
+    if(!overlay) return;
+    overlay.classList.remove("ativo");
+    overlay.setAttribute("aria-hidden", "true");
+  };
+
+  function linkInternoValido(link) {
+    if (!link || link.target === "_blank" || link.hasAttribute("download")) return false;
+    if (link.dataset.noLoading === "1") return false;
+    const href = link.getAttribute("href") || "";
+    if (!href || href.startsWith("#") || href.startsWith("javascript:") || href.startsWith("mailto:") || href.startsWith("tel:")) return false;
+    try {
+      const url = new URL(href, window.location.href);
+      return url.origin === window.location.origin;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  document.addEventListener("submit", function (e) {
+    const form = e.target;
+    if (!form || form.dataset.noLoading === "1") return;
+    const msg = form.dataset.loadingText || "Atualizando informações...";
+    mostrarCarregando(form.dataset.loadingTitle || "Processando solicitação", msg);
+    const botao = form.querySelector('button[type="submit"], button:not([type])');
+    if (botao) {
+      botao.dataset.textoOriginal = botao.textContent;
+      botao.textContent = "Aguarde...";
+      botao.disabled = true;
+    }
+  }, true);
+
+  document.addEventListener("click", function (e) {
+    const link = e.target.closest("a");
+    if (!linkInternoValido(link)) return;
+    mostrarCarregando(link.dataset.loadingTitle || "Abrindo tela", link.dataset.loadingText || "Carregando informações atualizadas.");
+  }, true);
+
+  document.querySelectorAll("select[onchange*='submit']").forEach(function (select) {
+    select.addEventListener("change", function () {
+      mostrarCarregando("CONECT", "Atualizando informações...");
+    });
+  });
+
+  window.addEventListener("pageshow", function () {
+    if (!overlay) return;
+    clearTimeout(timer);
+    overlay.classList.remove("ativo");
+    overlay.setAttribute("aria-hidden", "true");
+    document.querySelectorAll("button[disabled][data-texto-original]").forEach(function (botao) {
+      botao.disabled = false;
+      botao.textContent = botao.dataset.textoOriginal;
+      delete botao.dataset.textoOriginal;
+    });
+  });
+})();
+</script>
+
+
+
+<script id="orion-pwa">
+(function () {
+  let eventoInstalacao = null;
+  const botao = document.getElementById("instalar-conect");
+  const emModoApp = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const ehIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("/static/service-worker.js").catch(function () {});
+    });
+  }
+
+  if (!botao || emModoApp) return;
+
+  window.addEventListener("beforeinstallprompt", function (evento) {
+    evento.preventDefault();
+    eventoInstalacao = evento;
+    botao.hidden = false;
+  });
+
+  if (ehIOS) botao.hidden = false;
+
+  botao.addEventListener("click", async function () {
+    if (eventoInstalacao) {
+      eventoInstalacao.prompt();
+      await eventoInstalacao.userChoice;
+      eventoInstalacao = null;
+      botao.hidden = true;
+      return;
+    }
+
+    if (ehIOS) {
+      alert("Toque em Compartilhar e depois em Adicionar à Tela de Início.");
+      return;
+    }
+
+    alert("Abra o menu do navegador e toque em Instalar app.");
+  });
+
+  window.addEventListener("appinstalled", function () {
+    botao.hidden = true;
+    eventoInstalacao = null;
+  });
+})();
+</script>
+
+<script id="conect-fechar-aba">
+(function(){
+  window.conectFecharAba = function(avisoId){
+    const aviso = avisoId ? document.getElementById(avisoId) : null;
+    try { window.close(); } catch (_) {}
+    window.setTimeout(function(){
+      if (!window.closed && aviso) aviso.hidden = false;
+    }, 350);
+  };
+})();
+</script>
+
+<script id="orion-botoes-icones">
+(function(){
+  const regras = [
+    [/pré-contrato|pre-contrato|compartilh|whatsapp|whats/i, 'bi-whatsapp', 'btn-krj-primary'],
+    [/^sinal\b|^valor total\b|^valor do contrato\b|^saldo restante\b/i, 'bi-cash-coin', 'btn-krj-outline'],
+    [/registrar pagamento|pagamento|pagar|registrar$/i, 'bi-cash-stack', 'btn-krj-primary'],
+    [/iniciar rota|rota/i, 'bi-play-circle-fill', 'btn-krj-route'],
+    [/previsão|previsao/i, 'bi-whatsapp', 'btn-krj-primary'],
+    [/a caminho/i, 'bi-whatsapp', 'btn-krj-primary'],
+    [/entrar/i, 'bi-box-arrow-in-right', 'btn-krj-primary'],
+    [/^fechar$|encerrar/i, 'bi-x-lg', 'btn-krj-ghost'],
+    [/agora não|agora nao/i, 'bi-clock-history', 'btn-krj-ghost'],
+    [/deixar para o responsável|deixar para o responsavel/i, 'bi-person-check', 'btn-krj-ghost'],
+    [/sim,? prosseguir|prosseguir|continuar/i, 'bi-arrow-right-circle', 'btn-krj-primary'],
+    [/tentar novamente/i, 'bi-arrow-clockwise', 'btn-krj-outline'],
+    [/voltar/i, 'bi-arrow-left-circle', 'btn-krj-ghost'],
+    [/enviar reserva|enviar contrato/i, 'bi-send', 'btn-krj-primary'],
+    [/salvar|criar|confirmar|aceitar|ativar|finalizar|ok$|^ok$/i, 'bi-check-circle', 'btn-krj-primary'],
+    [/editar|alterar|desv\.*/i, 'bi-pencil-square', 'btn-krj-outline'],
+    [/buscar|pesquisar|filtrar|carregar/i, 'bi-search', 'btn-krj-outline'],
+    [/atualizar|limpar|recarregar/i, 'bi-arrow-clockwise', 'btn-krj-outline'],
+    [/iniciar contrato|adicionar|novo|manual|crédito|credito|lançar/i, 'bi-plus-circle', 'btn-krj-outline'],
+    [/ver cláusulas|ver clausulas|cláusulas|clausulas/i, 'bi-file-earmark-text', 'btn-krj-info'],
+    [/ver contrato|visualizar/i, 'bi-eye', 'btn-krj-info'],
+    [/aceite/i, 'bi-file-earmark-check', 'btn-krj-info'],
+    [/pdf|gerar pdf|política|politica|modelo|imprimir/i, 'bi-file-earmark-pdf', 'btn-krj-info'],
+    [/importar|exportar|download|upload/i, 'bi-cloud-arrow-up', 'btn-krj-info'],
+    [/copiar pix|copiar/i, 'bi-clipboard-check', 'btn-krj-outline'],
+    [/duplicar|reenviar|usar como base/i, 'bi-files', 'btn-krj-warning'],
+    [/cancelar|cancelada/i, 'bi-x-circle', 'btn-krj-danger'],
+    [/excluir|remover/i, 'bi-trash3', 'btn-krj-danger'],
+    [/sair/i, 'bi-box-arrow-right', 'btn-krj-danger'],
+    [/subir|↑/i, 'bi-arrow-up', 'btn-krj-ghost'],
+    [/descer|↓/i, 'bi-arrow-down', 'btn-krj-ghost']
+  ];
+  const emojiRx = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu;
+  function textoDo(el){return (el.innerText || el.textContent || el.getAttribute('title') || '').replace(emojiRx,'').replace(/\s+/g,' ').trim();}
+  function limparIconesAntigos(el){
+    el.querySelectorAll('svg').forEach(svg => svg.remove());
+    Array.from(el.childNodes).forEach(n => {
+      if(n.nodeType === Node.TEXT_NODE){
+        n.nodeValue = n.nodeValue.replace(emojiRx,'').replace(/^\s*[·•-]?\s*/, '');
+      }
+    });
+  }
+  function decorar(el){
+    if(!el || el.dataset.iconizado === '1') return;
+    if(el.closest('.nav-inferior') || el.closest('.menu-topo-card')) return;
+    const textoInicial = textoDo(el);
+    if(!textoInicial && !el.getAttribute('title')) return;
+    let regra = regras.find(([rx]) => rx.test(textoInicial) || rx.test(el.getAttribute('title') || ''));
+    if(!regra) regra = ['','','btn-krj-ghost'];
+    const classeAtual = el.className || '';
+    if(/botao-rota/i.test(classeAtual)) regra = ['', 'bi-play-circle-fill', 'btn-krj-route'];
+    if(/whats/i.test(classeAtual) && /whats|whatsapp|pré-contrato|pre-contrato|compartilh|a caminho/i.test(textoInicial)) regra = ['', 'bi-whatsapp', 'btn-krj-primary'];
+    if(/perigo|danger|btn-perigo|botao-perigo/i.test(classeAtual)){
+      if(/cancel/i.test(textoInicial)) regra = ['', 'bi-x-circle', 'btn-krj-danger'];
+      else if(/sair/i.test(textoInicial)) regra = ['', 'bi-box-arrow-right', 'btn-krj-danger'];
+      else regra = ['', 'bi-trash3', 'btn-krj-danger'];
+    }
+    limparIconesAntigos(el);
+    el.classList.add(regra[2]);
+    if(textoInicial.length <= 3 || /btn-ok|btn-mover|remover-item/.test(classeAtual)) el.classList.add('btn-krj-compact');
+    if(regra[1] && !el.querySelector('i.bi')){
+      const i=document.createElement('i');
+      i.className='bi '+regra[1];
+      i.setAttribute('aria-hidden','true');
+      el.prepend(i);
+    }
+    el.dataset.iconizado='1';
+  }
+  function aplicar(){
+    document.querySelectorAll('button, a.botao, a.botao-whats, .botao-whats, .botao-whats-btn, .botao-rota, label.btn-importar-topo, a.btn-limpar-filtros, .link-botao, .registrar-pagamento-operacao > summary').forEach(decorar);
+  }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aplicar); else aplicar();
+})();
+</script>
+
+
+</body>
+</html>

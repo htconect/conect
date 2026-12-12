@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<div class="contrato-publico" style="max-width:820px;margin:0 auto 30px;min-width:0">
+  <h1>{{ empresa.nome }}</h1>
+  <h2>Cláusulas da reserva #{{ item.id }}</h2>
+  <p><b>Cliente:</b> {{ item.cliente.nome or '-' }}</p>
+  <p><b>Data:</b> {{ item.data_evento.strftime('%d/%m/%Y') if item.data_evento else '-' }} às {{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '-' }}</p>
+
+  {% if contratos_clausulas %}
+    {% for contrato in contratos_clausulas %}
+      <section class="box">
+        <h3>{{ contrato.nome }}</h3>
+        {% if contrato.descricao %}<p>{{ contrato.descricao }}</p>{% endif %}
+        <div style="white-space:pre-wrap;line-height:1.5;overflow-wrap:anywhere">{{ contrato.clausulas }}</div>
+      </section>
+    {% endfor %}
+  {% else %}
+    <section class="box">
+      <h3>Condições da locação</h3>
+      <p>Nenhuma cláusula específica foi vinculada aos itens desta reserva.</p>
+    </section>
+  {% endif %}
+
+  <div class="box" style="text-align:center">
+    <button type="button" class="largura-total" onclick="conectFecharAba('avisoFecharClausulas')">Fechar</button>
+    <p id="avisoFecharClausulas" class="texto-discreto" hidden>Se esta aba não fechar automaticamente, você pode fechá-la pelo seletor de abas do navegador.</p>
+  </div>
+</div>
+{% endblock %}

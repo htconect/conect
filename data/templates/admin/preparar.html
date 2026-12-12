@@ -1,0 +1,1261 @@
+{% extends "base.html" %}
+{% block conteudo %}
+{% set mensagens = mensagens|default({}) %}
+<section class="cabecalho-mobile">
+    <a class="voltar" href="/painel">← Início</a>
+    <div>
+        <h1>Operação</h1>
+        <small style="font-size:.9rem;font-weight:750;color:var(--cor-primaria,#155bb5)">{{ total_equipamentos }} equipamentos no período · {{ total_contratos }} contratos</small>
+    </div>
+</section>
+
+<form method="get" class="filtro-periodo" id="filtroOperacao">
+    <label>
+        <span>Início</span>
+        <input type="date" name="data_inicial" value="{{ data_inicial }}" onchange="this.form.submit()">
+    </label>
+    <label>
+        <span>Fim</span>
+        <input type="date" name="data_final" value="{{ data_final }}" onchange="this.form.submit()">
+    </label>
+
+    <label><span>Equipe</span><select name="equipe_id" onchange="this.form.submit()">{% for e in equipes %}<option value="{{ e.id }}" {% if e.id == equipe_id %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}</select></label>
+    <label><span>Situação</span><select name="situacao_rota" onchange="this.form.submit()"><option value="todos" {% if situacao_rota == 'todos' %}selected{% endif %}>Todos</option><option value="nao_roteirizado" {% if situacao_rota == 'nao_roteirizado' %}selected{% endif %}>Não roteirizados</option><option value="roteirizado" {% if situacao_rota == 'roteirizado' %}selected{% endif %}>Roteirizados</option></select></label>
+    <div class="filtros-operacao filtros-operacao-compactos">
+        <label><input type="checkbox" name="mostrar_entregas" value="1" {% if mostrar_entregas %}checked{% endif %}
+                      onchange="this.form.submit()"> <i class="bi bi-truck"></i> Entregar</label>
+        <label><input type="checkbox" name="mostrar_retiradas" value="1" {% if mostrar_retiradas %}checked{% endif %}
+                      onchange="this.form.submit()"> <i class="bi bi-arrow-return-left"></i> Retirar</label>
+        <label><input type="checkbox" name="mostrar_concluidas" value="1" {% if mostrar_concluidas %}checked{% endif %}
+                      onchange="this.form.submit()"> <i class="bi bi-check-circle"></i> Encerrado</label>
+        {% if pode_ver_parcerias %}
+        <input type="hidden" name="filtro_parcerias_direcao" value="1">
+        <label title="Operações de outras empresas que a sua equipe executará"><input type="checkbox" name="mostrar_parcerias_recebidas" value="1" {% if mostrar_parcerias_recebidas %}checked{% endif %}
+                      onchange="this.form.submit()"> <i class="bi bi-box-arrow-in-down"></i> Parcerias recebidas</label>
+        {% if pode_gerir_parcerias %}
+        <label title="Operações que foram atribuídas a outra empresa; marque para acompanhar"><input type="checkbox" name="mostrar_parcerias_enviadas" value="1" {% if mostrar_parcerias_enviadas %}checked{% endif %}
+                      onchange="this.form.submit()"> <i class="bi bi-box-arrow-up-right"></i> Parcerias enviadas</label>
+        {% endif %}
+        {% endif %}
+    </div>
+</form>
+
+{% if request.query_params.get('google_erro') %}<div class="alerta-operacao-pagamento">{{ request.query_params.get('google_erro') }}</div>{% endif %}
+{% if request.query_params.get('google_ok') is not none %}
+<div class="box google-sync-status"><small><b>Google Agenda:</b> {{ request.query_params.get('google_ok') }} sincronizado(s){% if request.query_params.get('google_excluidos')|int %} · {{ request.query_params.get('google_excluidos') }} finalizado(s){% endif %}{% if request.query_params.get('google_ignorados')|int %} · {{ request.query_params.get('google_ignorados') }} ignorado(s){% endif %}{% if request.query_params.get('google_erros')|int %} · {{ request.query_params.get('google_erros') }} erro(s){% endif %}</small></div>
+{% endif %}
+
+<div class="operacao-estoque-atalho">
+  <a class="botao-mini principal" href="/painel/reservas/consumo-estoque?data={{ data_inicial }}">
+    <i class="bi bi-box-seam" aria-hidden="true"></i> Estoque do dia
+  </a>
+  <small class="texto-discreto">Total cadastrado, na rua, na loja e itens para preparar</small>
+</div>
+
+<section class="operacao-ferramentas">
+    {% if empresa.google_calendar_ativo and empresa.google_calendar_operacao %}
+    <form method="post" action="/painel/reservas/google-calendar/sincronizar" class="acoes google-sync-form">
+        {% for a in itens_google|default(itens) %}<input type="hidden" name="agenda_ids" value="{{ a.id }}">{% endfor %}
+        <button type="submit" class="botao-mini principal" {% if not (itens_google|default(itens)) %}disabled{% endif %}><i class="bi bi-calendar-check"></i> Sincronizar Google</button>
+    </form>
+    {% endif %}
+    <button type="button" class="botao-mini principal" id="calcularTemposOperacao">
+        <i class="bi bi-clock-history"></i> Calcular tempo
+    </button>
+    <details class="adicionar-pausa-loja">
+        <summary class="botao-mini principal"><i class="bi bi-house-door"></i> Parada na loja</summary>
+        <form method="post" action="/painel/reservas/pausa-loja" class="form-pausa-loja">
+            <p class="texto-discreto">Insere uma pausa manual na sequência. Não altera nenhum contrato.</p>
+            <div class="linha">
+                <div><label>Data</label><input type="date" name="data_pausa" value="{{ hoje_iso }}" required></div>
+                <div><label>Hora</label><input type="time" name="hora_pausa" required></div>
+                <div><label>Equipe</label><select name="equipe_id" required>{% for e in equipes %}<option value="{{ e.id }}" {% if e.id == equipe_id %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}</select></div>
+            </div>
+            <button type="submit" class="botao-mini principal">Adicionar card Parada na loja</button>
+        </form>
+    </details>
+</section>
+
+{% set lista_op = lista_opcionais|default({'grupos': [], 'total': 0, 'contratos': 0}) %}
+<details class="lista-opcionais-operacao">
+    <summary class="botao-mini principal"><i class="bi bi-list-check" aria-hidden="true"></i> Lista de opcionais · {{ lista_op.total }}</summary>
+    <div class="box opcionais-operacao-conteudo">
+        <h2>Conferência de opcionais</h2>
+        <p class="texto-discreto">{{ lista_op.total }} unidade(s) · {{ lista_op.contratos }} contrato(s) com opcionais no filtro atual. Cada contrato é contado uma vez, mesmo com entrega e retirada visíveis.</p>
+        {% if lista_op.grupos %}
+        {% for grupo in lista_op.grupos %}
+        <section class="opcionais-operacao-grupo">
+            <div class="opcionais-operacao-titulo"><b>{{ grupo.nome }}</b><strong>{{ grupo.quantidade }} un.</strong></div>
+            {% for contrato in grupo.contratos %}
+            <label class="opcionais-operacao-check">
+                <input type="checkbox" aria-label="Conferir {{ grupo.nome }} para {{ contrato.cliente }}">
+                <span><b>{{ contrato.quantidade }}x · {{ contrato.cliente }}</b> <small>#{{ contrato.id }}</small>
+                    <small class="opcionais-operacao-etapas">{{ contrato.etapas|join(' / ') }}</small>
+                </span>
+            </label>
+            {% endfor %}
+        </section>
+        {% endfor %}
+        <p class="texto-discreto">Marque os itens conforme a conferência. As marcações não alteram contratos e são reiniciadas ao atualizar a tela.</p>
+        {% else %}
+        <p>Nenhum opcional nos contratos deste filtro.</p>
+        {% endif %}
+    </div>
+</details>
+
+{% if request.query_params.get('datas_ok') %}
+<div class="box" role="status"><b>Datas sincronizadas:</b> {{ request.query_params.get('datas_ok') }} operação(ões) atualizada(s). Confira a equipe e os horários da rota.</div>
+{% endif %}
+{% if request.query_params.get('op_erro') %}
+<div class="alerta-operacao-pagamento">{{ request.query_params.get('op_erro') }}</div>
+{% endif %}
+
+<div class="lista-agenda agenda-compacta lista-roteirizacao" id="listaRoteirizacao">
+    {% for linha in itens_timeline %}
+    {% if linha.tipo_linha == 'pausa' %}
+    {% set p = linha.pausa %}
+    {% set pausa_concluida = p.status == 'concluido' %}
+    <details class="linha-preparo linha-operacao pausa-loja {% if pausa_concluida %}concluido{% endif %}" data-operacao-chave="pausa-{{ p.id }}" data-operacao-data="{{ p.data.isoformat() if p.data else '' }}" data-operacao-equipe-id="{{ p.equipe_id or '' }}">
+        <summary>
+            <div class="bolinha-operacao bolinha-pausa" aria-label="pausa"></div>
+            <div class="operacao-data-card"><small>{{ p.hora_inicio.strftime('%H:%M') if p.hora_inicio else '--' }}</small><strong>{{ p.data.strftime('%d/%m') if p.data else '-' }}</strong></div>
+            <div class="info-agenda operacao-info-card">
+                <b>Parada na loja</b>
+                <small>{{ endereco_loja_operacao or 'Endereço da loja não configurado' }}</small>
+                <small class="tempo-equipe-resumo" data-equipe-tempo hidden></small>
+                <small class="tempo-operacao-resumo" data-tempo-resumo hidden></small>
+                <em>PAUSA</em>
+            </div>
+            <div class="status-rota-card {% if pausa_concluida %}status-encerrado{% else %}status-roteirizado{% endif %}">{% if pausa_concluida %}Encerrado{% else %}Roteirizado<small>{{ p.equipe.nome if p.equipe else '' }}</small>{% endif %}</div>
+            <span class="seta-card seta-expandir">⌄</span>
+        </summary>
+        <div class="preparo-acoes form-operacao">
+            <div class="descricao-roteiro"><span><b>Destino:</b> {{ endereco_loja_operacao or 'Cadastre o endereço da loja na Inteligência' }}</span></div>
+            <div class="tempo-operacao-calculado" data-tempo-detalhe hidden></div>
+            <p class="texto-discreto">Pausa manual. Não altera entrega, retirada ou contrato.</p>
+            {% if not pausa_concluida %}
+            <form method="post" action="/painel/reservas/pausa-loja/{{ p.id }}/editar-hora" class="form-editar-hora-pausa">
+                <label for="hora-pausa-{{ p.id }}">Editar horário da parada</label>
+                <div class="editar-hora-pausa-campos">
+                    <input id="hora-pausa-{{ p.id }}" type="time" name="hora_pausa" value="{{ p.hora_inicio.strftime('%H:%M') if p.hora_inicio else '' }}" required>
+                    <button type="submit" class="botao-mini principal"><i class="bi bi-pencil-square"></i> Salvar horário</button>
+                </div>
+            </form>
+            {% endif %}
+            <div class="acoes-rota operacao-acoes-novas">
+                {% if endereco_loja_operacao %}
+                <a class="botao-mini botao-rota btn-krj-route" href="{{ url_maps_loja }}" target="_blank" rel="noopener" data-waze="{{ url_waze_loja }}" data-destino="{{ endereco_loja_operacao|e }}" data-maps="{{ url_maps_loja }}">Iniciar rota</a>
+                {% else %}
+                <span class="botao-mini botao-rota desabilitado">Iniciar rota</span>
+                {% endif %}
+                {% if not pausa_concluida %}
+                <form method="post" action="/painel/reservas/pausa-loja/{{ p.id }}/concluir"><button type="submit" class="botao-mini principal">Encerrar pausa</button></form>
+                {% endif %}
+                <form method="post" action="/painel/reservas/pausa-loja/{{ p.id }}/excluir" onsubmit="return confirm('Excluir este card Parada na loja?')"><button type="submit" class="botao-mini">Excluir</button></form>
+            </div>
+        </div>
+    </details>
+    {% elif linha.tipo_linha == 'parceria' %}
+    {% set d = linha.dados %}
+    {% set concluido = d.status == 'concluido' %}
+    <details class="linha-preparo linha-operacao operacao-parceria {{ d.tipo }} {% if concluido %}concluido{% endif %}" id="operacao-{{ d.id }}" data-parceria-id="{{ d.id }}"{% if not linha.enviado %} data-operacao-chave="agenda-{{ d.id }}" data-operacao-data="{{ d.data.isoformat() }}" data-operacao-equipe-id="{{ d.equipe_parceira_id or '' }}"{% endif %}>
+      <summary>
+        <div class="bolinha-operacao" aria-label="{{ d.tipo }}"></div>
+        <div class="operacao-data-card"><small>{{ d.hora.strftime('%H:%M') if d.hora else '--' }}{% if d.tipo == 'entrega' and d.hora_inicio %} / {{ d.hora_inicio.strftime('%H:%M') }}{% endif %}</small><strong>{{ d.data.strftime('%d/%m') }}</strong></div>
+        <div class="info-agenda operacao-info-card">
+          {% for i in d.itens %}<b>{{ i.quantidade }}x {{ i.nome }}</b>{% endfor %}
+          <small>{{ d.contatos[0].nome }} · {{ d.endereco.bairro or '-' }}</small>
+          <em>{{ 'RETIRADA' if d.tipo == 'retirada' else 'ENTREGA' }} · PARCERIA</em>
+          <small><b>{{ 'Enviada para ' ~ d.parceira if linha.enviado else 'Recebida de ' ~ d.origem }}</b></small>
+          <small class="saldo-parceria-resumo {{ 'saldo-pendente' if d.saldo_pendente else 'saldo-quitado' }}">
+            {% if d.saldo_pendente %}Falta receber: R$ {{ d.saldo_restante|moeda_br }}{% else %}Quitado{% endif %}
+          </small>
+          {% if not linha.enviado %}<small class="tempo-equipe-resumo" data-equipe-tempo hidden></small><small class="tempo-operacao-resumo" data-tempo-resumo hidden></small>{% endif %}
+        </div>
+        <div class="status-rota-card {{ 'status-encerrado' if concluido else ('status-roteirizado' if d.roteiro_parceira_salvo or d.status == 'a_caminho' else 'status-nao-roteirizado') }}">
+          <span data-parceria-status>{{ 'Encerrado' if concluido else ('A caminho' if d.status == 'a_caminho' else ('Roteirizado' if d.roteiro_parceira_salvo else 'Não roteirizado')) }}</span>
+          {% if d.equipe_parceira_nome %}<small>{{ d.equipe_parceira_nome }}</small>{% endif %}
+        </div>
+        <span class="seta-card seta-expandir">⌄</span>
+      </summary>
+      <div class="preparo-acoes form-operacao">
+        {% if linha.enviado %}
+          <p class="texto-discreto">A empresa {{ d.parceira }} executa esta etapa. Estoque e contrato continuam em {{ d.origem }}.</p>
+          <a class="link-detalhe" href="/painel/solicitacao/{{ d.contrato_id }}">Ver contrato</a>
+          {% if d.status == 'pendente' %}
+          <form data-parceria-pendente method="post" action="/painel/reservas/parceria/{{ d.id }}/recolher" onsubmit="return confirm('Recolher esta operação da empresa parceira? Confirme que ela foi avisada.')">
+            <button type="submit" class="botao-mini">Voltar à equipe própria</button>
+          </form>
+          {% endif %}
+        {% else %}
+          <p class="texto-discreto">Serviço para {{ d.origem }}. O saldo pode ser solicitado pelo link da empresa de origem; recebimentos e financeiro permanecem com ela.</p>
+          {% include 'admin/operacao_parceria_dados.html' %}
+          {% if d.status == 'pendente' %}
+          {% set bloqueada = d.tipo == 'retirada' and d.retirada_obrigatoria %}
+          <form class="box roteiro-parceria-form" data-parceria-pendente method="post" action="/painel/reservas/parceria/{{ d.id }}/roteiro"
+                data-tipo="{{ d.tipo }}" data-limite-data="{{ d.data_evento.isoformat() }}" data-limite-hora="{{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '' }}"
+                {% if bloqueada %}data-hora-retirada-original="{{ d.hora.strftime('%H:%M') if d.hora else '' }}"{% endif %}
+                onsubmit="return validarRoteiroParceria(this)">
+            {% if bloqueada %}<input type="hidden" name="confirmar_retirada_obrigatoria" value="0">{% endif %}
+            <b>Roteirizar com sua equipe</b>
+            <p class="texto-discreto">{% if d.tipo == 'entrega' %}Horário máximo da entrega: {{ d.data_evento.strftime('%d/%m/%Y') }} às {{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '--' }}. Defina seu horário sem alterar o contrato.{% elif bloqueada %}Retirada obrigatória: horário contratado {{ (d.retirada_hora or d.hora_fim or d.hora_inicio).strftime("%H:%M") }}. A data permanece fixa; altere a hora somente se combinado com o cliente.{% else %}Defina a retirada após o término do evento.{% endif %}</p>
+            <div class="linha">
+              {% if equipes %}
+              <div><label>Equipe</label><select name="equipe_id" required>
+                <option value="">Selecione</option>
+                {% for e in equipes %}<option value="{{ e.id }}" {% if d.equipe_parceira_id == e.id or (not d.equipe_parceira_id and e.id == equipe_id) %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}
+              </select></div>
+              {% else %}<input type="hidden" name="equipe_id" value="0">{% endif %}
+              <div><label>Data da {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</label>
+                <input type="date" name="data_operacao" required value="{{ (d.retirada_data or d.data_evento).isoformat() if bloqueada else d.data.isoformat() }}" {% if d.tipo == 'entrega' %}max="{{ d.data_evento.isoformat() }}"{% endif %} {% if bloqueada %}readonly{% endif %} onchange="atualizarLimiteRoteiroParceria(this.form)"></div>
+              <div><label>Hora da {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</label>
+                <input type="time" name="previsao_entrega" required value="{{ d.hora.strftime('%H:%M') if d.hora else '' }}" {% if d.tipo == 'entrega' and d.data == d.data_evento and d.hora_inicio %}max="{{ d.hora_inicio.strftime('%H:%M') }}"{% endif %}></div>
+            </div>
+            <button type="submit" class="botao-mini principal">Salvar roteiro</button>
+          </form>
+          {% endif %}
+          <div class="tempo-operacao-calculado" data-tempo-detalhe hidden></div>
+          <div class="acoes-rota operacao-acoes-novas">
+            <a class="botao-mini principal" href="/painel/reservas/parceria/{{ d.id }}/contrato">Ver contrato operacional</a>
+            {% if d.maps %}<a class="botao-mini botao-rota btn-krj-route" href="{{ d.maps }}" target="_blank" rel="noopener noreferrer" data-waze="{{ d.waze }}" data-destino="{{ d.destino }}" data-maps="{{ d.maps }}">Iniciar rota</a>{% endif %}
+            {% if not concluido %}
+            <form method="post" action="/painel/reservas/parceria/{{ d.id }}/concluir" onsubmit="return confirm('Confirmar a conclusão desta operação?')">
+              <button type="submit" class="botao-mini principal">Concluir {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</button>
+            </form>
+            {% endif %}
+          </div>
+        {% endif %}
+        {# As duas empresas podem comunicar e solicitar o saldo do contrato de origem. #}
+        {% set c, loc, ret = d.contatos[0], d.contatos[1], d.contatos[2] %}
+        {% set hora_parceria = d.hora.strftime('%H:%M') if d.hora else '-' %}
+        {% set msg_prev = (mensagens.preparacao or 'Olá, {{cliente}}. Nossa previsão de chegada é entre {{hora_previsao_inicio}} e {{hora_previsao_fim}}. Equipe {{empresa}}')|replace('{{cliente}}', c.nome or 'cliente')|replace('{{empresa}}', empresa.nome)|replace('{{hora_entrega}}',hora_parceria)|replace('{{hora_previsao_inicio}}',ajustar_hora_texto(hora_parceria,-1))|replace('{{hora_previsao_fim}}',ajustar_hora_texto(hora_parceria,1)) %}
+        {% set msg_vai = (mensagens.a_caminho or 'Olá, {{cliente}}. Nossa equipe já está a caminho. Equipe {{empresa}}')|replace('{{cliente}}',c.nome or 'cliente')|replace('{{empresa}}',empresa.nome)|replace('{{hora_entrega}}',hora_parceria)|replace('{{hora_previsao_inicio}}',ajustar_hora_texto(hora_parceria,-1))|replace('{{hora_previsao_fim}}',ajustar_hora_texto(hora_parceria,1)) %}
+        {% if not concluido %}
+        <div class="acoes-rota operacao-acoes-novas">
+          {% for acao, texto, classe, mensagem in [('previsao','Previsão','',msg_prev),('a-caminho','A caminho','botao-a-caminho',msg_vai)] %}
+          <button type="button" class="botao-mini botao-whats-btn escolher-contato-whatsapp {{ classe }}"
+            data-msg="{{ mensagem|urlencode }}" data-tipo="{{ d.tipo }}" data-parceria-acao="{{ acao }}"
+            data-parceria-id="{{ d.id }}" data-parceria-enviada="{{ '1' if linha.enviado else '0' }}"
+            data-cliente-nome="{{ c.nome }}" data-cliente-contrato="{{ c.nome or 'cliente' }}" data-cliente-tel="{{ c.telefone }}"
+            data-local-nome="{{ loc.nome }}" data-local-tel="{{ loc.telefone }}"
+            data-retirada-nome="{{ ret.nome }}" data-retirada-tel="{{ ret.telefone }}"
+            {% if acao == 'a-caminho' and not linha.enviado %}data-abrir-rota="1" data-waze="{{ d.waze }}" data-maps="{{ d.maps }}" data-destino="{{ d.destino }}"{% endif %}>{{ texto }}</button>
+          {% endfor %}
+          <form data-parceria-pendente method="post" action="/painel/reservas/parceria/{{ d.id }}/a-caminho" {% if d.status != 'pendente' %}hidden{% endif %}>
+            <button type="submit" class="botao-mini" title="Atualizar o status sem abrir o WhatsApp">Marcar sem mensagem</button>
+          </form>
+          <form data-parceria-voltar method="post" action="/painel/reservas/parceria/{{ d.id }}/voltar-pendente" {% if d.status != 'a_caminho' %}hidden{% endif %} onsubmit="return confirm('Voltar a operação para pendente?')">
+            <button type="submit" class="botao-mini">Voltar a pendente</button>
+          </form>
+        </div>
+        {% endif %}
+        <div class="falta-receber-operacao saldo-parceria-detalhe {{ 'saldo-pendente' if d.saldo_pendente else 'saldo-quitado' }}">
+            <span>{{ 'Falta receber' if d.saldo_pendente else 'Quitado · Falta receber' }}</span>
+            <b>R$ {{ (d.saldo_restante if d.saldo_pendente else 0)|moeda_br }}</b>
+        </div>
+        {% if d.saldo_pendente %}
+        <button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo" data-parceria-saldo-url="/painel/reservas/parceria/{{ d.id }}/solicitar-saldo">
+            Solicitar pagamento do saldo · {{ d.origem }}
+        </button>
+        {% endif %}
+      </div>
+    </details>
+    {% else %}
+    {% set a = linha.agenda %}
+    {% set data_agenda = a.data.strftime('%d/%m') if a.data else (a.solicitacao.data_evento.strftime('%d/%m') if
+    a.solicitacao and a.solicitacao.data_evento else '-') %}
+    {% set data_entrega = a.data.strftime('%Y-%m-%d') if a.data else '' %}
+    {% set data_entrega_texto = a.data.strftime('%d/%m/%Y') if a.data else '-' %}
+    {% set hora_entrega = a.previsao_entrega if a.previsao_entrega else (a.hora_inicio.strftime('%H:%M') if
+    a.hora_inicio else '--') %}
+    {% set itens_contrato = a.solicitacao.itens if a.solicitacao and a.solicitacao.itens else [] %}
+    {% set item_nome = a.solicitacao.produto.nome if a.solicitacao.produto else a.titulo %}
+    {% set tipo = a.tipo_evento or 'entrega' %}
+    {% set falta_receber = (a.solicitacao.valor or 0) - (a.solicitacao.valor_pago or 0) %}
+    {% set concluido = a.status_operacional == 'concluido' %}
+    {% set roteirizado = a.roteirizado %}
+    {% set data_contrato_iso = a.solicitacao.data_evento.isoformat() if a.solicitacao and a.solicitacao.data_evento else
+    '' %}
+    {% set data_contrato_texto = a.solicitacao.data_evento.strftime('%d/%m/%Y') if a.solicitacao and
+    a.solicitacao.data_evento else '-' %}
+    {% if tipo == 'retirada' %}
+        {% set hora_contrato_obj = a.solicitacao.retirada_hora or a.solicitacao.hora_fim or a.solicitacao.hora_inicio if a.solicitacao else none %}
+    {% else %}
+        {% set hora_contrato_obj = a.solicitacao.hora_inicio if a.solicitacao else none %}
+    {% endif %}
+    {% set hora_contrato_texto = hora_contrato_obj.strftime('%H:%M') if hora_contrato_obj else '-' %}
+    {% set hora_card_operacao = hora_entrega|replace(':00','H') if hora_entrega != '--' else '--' %}
+    {% set hora_card_contrato = hora_contrato_texto|replace(':00','H') if hora_contrato_texto != '-' else '-' %}
+    {% set horarios_card = hora_card_operacao ~ (' / ' ~ hora_card_contrato if hora_card_contrato != '-' else '') %}
+    {% set entrega_fora_data = tipo == 'entrega' and a.solicitacao and a.solicitacao.data_evento and a.data and a.data
+    != a.solicitacao.data_evento %}
+    {% set retirada_obrigatoria = tipo == 'retirada' and a.solicitacao and a.solicitacao.retirada_obrigatoria %}
+    {% if retirada_obrigatoria %}{% set data_contrato_texto = (a.solicitacao.retirada_data or a.solicitacao.data_evento).strftime('%d/%m/%Y') %}{% endif %}
+    {% set tel = a.solicitacao.cliente.telefone or a.solicitacao.cliente.identificador %}
+    {% set tel_limpo = tel|replace(' ','')|replace('-','')|replace('(','')|replace(')','') %}
+    {% set hora_previsao_inicio = ajustar_hora_texto(hora_entrega, -1) %}
+    {% set hora_previsao_fim = ajustar_hora_texto(hora_entrega, 1) %}
+    {% set msg_preparacao = (mensagens.preparacao)|replace('{{cliente}}', a.solicitacao.cliente.nome or 'cliente')|replace('{{empresa}}', empresa.nome
+    or 'Empresa')|replace('{{hora_entrega}}', hora_entrega if hora_entrega != '--' else
+    '-')|replace('{{hora_previsao_inicio}}', hora_previsao_inicio)|replace('{{hora_previsao_fim}}', hora_previsao_fim)
+    %}
+    {% set msg_caminho = (mensagens.a_caminho)|replace('{{cliente}}', a.solicitacao.cliente.nome or 'cliente')|replace('{{empresa}}', empresa.nome
+    or 'Empresa')|replace('{{hora_entrega}}', hora_entrega if hora_entrega != '--' else
+    '-')|replace('{{hora_previsao_inicio}}', hora_previsao_inicio)|replace('{{hora_previsao_fim}}', hora_previsao_fim)
+    %}
+    {% set link_contrato_visual = '/painel/solicitacao/' ~ a.solicitacao_id %}
+    {% set ae = a.solicitacao.analise_estoque_view if a.solicitacao else none %}
+    {% set c = a.solicitacao.cliente %}
+    {% set endereco_rota = endereco_rota_solicitacao(a.solicitacao) %}
+    {% set url_waze = '/painel/solicitacao/' ~ a.solicitacao_id ~ '/iniciar-rota?provedor=waze' %}
+    {% set url_maps = '/painel/solicitacao/' ~ a.solicitacao_id ~ '/iniciar-rota?provedor=maps' %}
+    <details
+            class="linha-preparo linha-operacao {{ tipo }} {% if concluido %}concluido{% endif %} {% if retirada_obrigatoria %}roteiro-retirada-obrigatoria{% elif entrega_fora_data %}roteiro-outra-data{% elif tipo == 'retirada' %}roteiro-retirada{% elif roteirizado %}roteiro-salvo{% endif %}"
+            id="operacao-{{ a.id }}" data-agenda-id="{{ a.id }}" data-operacao-chave="agenda-{{ a.id }}" data-operacao-data="{{ a.data.isoformat() if a.data else '' }}" data-operacao-equipe-id="{{ a.equipe_id or '' }}">
+        <summary>
+            <div class="bolinha-operacao" aria-label="{{ tipo }}"></div>
+            <div class="operacao-data-card">
+                <small>{{ horarios_card }}</small>
+                <strong>{{ data_agenda }}</strong>
+            </div>
+            <div class="info-agenda operacao-info-card">
+                {% if itens_contrato %}
+                <div class="itens-operacao-card">
+                    {% for ri in itens_contrato %}
+                    <b class="item-operacao-linha">{% if (ri.quantidade or 1) > 1 %}{{ ri.quantidade }}x {% endif %}{{ ri.nome }}</b>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <b>{{ item_nome }}</b>
+                {% endif %}
+                {% if ae and ae.recursos %}
+                <small class="responsaveis-operacao-mini"><b>Separar do estoque:</b> {% for r in ae.recursos if r.necessario > 0 %}{% if not loop.first %} · {% endif %}{{ r.necessario }}x {{ r.nome }}{% endfor %}</small>
+                {% endif %}
+                {% if ae and ae.opcionais %}
+                <small class="responsaveis-operacao-mini"><b>Opcionais do contrato:</b> {% for op in ae.opcionais %}{% if not loop.first %} · {% endif %}{{ op.quantidade }}x {{ op.nome }}{% if not op.controla_estoque %} (sem vínculo de estoque){% endif %}{% endfor %}</small>
+                {% endif %}
+                {% if ae and ae.tem_conflito %}
+                  <small class="observacao-destaque"><b>ATENÇÃO:</b> estoque excedido neste contrato</small>
+                {% endif %}
+                <small>{{ a.solicitacao.cliente.nome }}</small>
+                <small>{{ a.bairro or a.solicitacao.bairro or '-' }}</small>
+                {% set resp_contrato = a.solicitacao.responsavel_contrato or '' %}
+                {% if not resp_contrato and a.solicitacao.pagamentos %}{% set resp_contrato = (a.solicitacao.pagamentos|sort(attribute='id')|first).usuario_registro or '' %}{% endif %}
+                {% if resp_contrato or a.solicitacao.responsavel_operacao %}<small class="responsaveis-operacao-mini">Contrato: {{ resp_contrato or '-' }} · Operação: {{ a.solicitacao.responsavel_operacao or '-' }}</small>{% endif %}
+                {% set observacao_card = a.solicitacao.observacoes or a.solicitacao.cliente.observacoes %}
+                {% if observacao_card %}
+                <small class="observacao-destaque">{{ observacao_card }}</small>
+                {% endif %}
+                <small class="tempo-equipe-resumo" data-equipe-tempo hidden></small>
+                <small class="tempo-operacao-resumo" data-tempo-resumo hidden></small>
+                <em>{{ 'RETIRADA' if tipo == 'retirada' else 'ENTREGA' }}</em>
+            </div>
+            <div class="status-rota-card {% if concluido %}status-encerrado{% elif roteirizado %}status-roteirizado{% else %}status-nao-roteirizado{% endif %}">
+                {% if concluido %}
+                    Encerrado
+                {% elif roteirizado %}
+                    Roteirizado{% if a.equipe %}<small>{{ a.equipe.nome }}</small>{% endif %}
+                {% else %}
+                    Não roteirizado
+                {% endif %}
+                {% set gs = a.google_calendar_status_view or 'nao_sincronizado' %}
+                {% if empresa.google_calendar_ativo and empresa.google_calendar_operacao %}<small>Google: {% if gs == 'sincronizado' %}Sincronizado{% elif gs == 'atualizar' %}Atualizar{% elif gs == 'erro' %}Erro{% elif gs == 'finalizado' %}Finalizado{% elif gs == 'substituido' %}Substituído{% else %}Não sincronizado{% endif %}</small>{% endif %}
+            </div>
+            <span class="seta-card seta-expandir">⌄</span>
+        </summary>
+
+        <form id="sincronizar-data-{{ a.id }}" method="post" action="/painel/agenda/{{ a.id }}/sincronizar-data-contrato"></form>
+        <form id="roteiro-{{ a.id }}" method="post" action="/painel/reservas/{{ a.id }}/roteiro"
+              class="preparo-acoes form-operacao"
+              data-data-evento="{{ a.solicitacao.data_evento.isoformat() if a.solicitacao and a.solicitacao.data_evento else '' }}"
+              data-tipo="{{ tipo }}" {% if retirada_obrigatoria %}data-hora-retirada-original="{{ hora_entrega if hora_entrega != '--' else '' }}"{% endif %} onsubmit="return validarDataOperacao(this)">
+            {% if retirada_obrigatoria %}<input type="hidden" name="confirmar_retirada_obrigatoria" value="0">{% endif %}
+            <a class="link-detalhe link-contrato-operacao" href="{{ link_contrato_visual }}">Ver contrato</a>
+
+            {% if ae and (ae.recursos or ae.tem_conflito) %}
+            <div class="box {% if ae.tem_conflito %}aviso{% endif %}" style="margin:10px 0">
+                <b>Recursos do contrato</b>
+                {% if ae.recursos %}
+                <p style="margin:.4rem 0">{% for r in ae.recursos if r.necessario > 0 %}{% if not loop.first %} · {% endif %}{{ r.nome }}: {{ r.necessario }}{% endfor %}</p>
+                {% endif %}
+                {% for p in ae.conflitos_produtos %}<p style="margin:.35rem 0"><b>ATENÇÃO — PRODUTO EXCEDIDO:</b> {{ p.nome }} · falta {{ p.falta }}</p>{% endfor %}
+                {% for r in ae.conflitos_recursos %}<p style="margin:.35rem 0"><b>ATENÇÃO — RECURSO EXCEDIDO:</b> {{ r.nome }} · falta {{ r.falta }}</p>{% endfor %}
+            </div>
+            {% endif %}
+
+            {% set vinculada = operacoes_vinculadas.get(a.id) %}
+            {% if vinculada %}
+                <a class="link-detalhe link-operacao-vinculada"
+                   href="/painel/agenda/{{ a.id }}/localizar-vinculada">
+                    {{ 'Ver busca vinculada' if tipo == 'entrega' else 'Ver entrega vinculada' }}
+                </a>
+            {% else %}
+                <span class="link-detalhe link-operacao-vinculada indisponivel"
+                      title="Nenhum registro correspondente foi encontrado no banco de dados">
+                    {{ 'Busca ainda não criada' if tipo == 'entrega' else 'Entrega não encontrada' }}
+                </span>
+            {% endif %}
+
+            <div class="linha">
+                <div><label>Responsável</label><select name="equipe_id" data-required-functional="1" data-required-message="Selecione o responsável para continuar." onchange="const campo=this.form.querySelector('[data-instrucoes-parceria]'); if(campo) campo.hidden=!this.value.startsWith('empresa:')"><option value="">Selecione</option><optgroup label="Equipes próprias">{% for e in equipes %}<option value="{{ e.id }}" {% if a.equipe_id == e.id %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}</optgroup>{% if parceiros_operacionais and not concluido %}<optgroup label="Empresas parceiras">{% for p in parceiros_operacionais %}<option value="empresa:{{ p.id }}">{{ p.nome }} — Parceira</option>{% endfor %}</optgroup>{% endif %}</select></div>
+                <div>
+                    <label>{{ 'Data da busca' if tipo == 'retirada' else 'Data da entrega' }}</label>
+                    <input type="date" name="data_operacao" value="{{ (a.solicitacao.retirada_data or a.solicitacao.data_evento).isoformat() if retirada_obrigatoria and not concluido else data_entrega }}" {% if retirada_obrigatoria %}readonly{% endif %}>
+                </div>
+                <div>
+                    <label>{{ 'Hora da busca' if tipo == 'retirada' else 'Hora da entrega' }}</label>
+                    <input type="time" name="previsao_entrega"
+                           value="{{ hora_entrega if hora_entrega != '--' else '' }}" {% if retirada_obrigatoria %}required {% if concluido %}readonly{% endif %}{% endif %}>
+                </div>
+            </div>
+
+            {% if parceiros_operacionais and not concluido %}
+            <div data-instrucoes-parceria hidden>
+              <label>Instruções à parceira (opcional, apenas operacionais)</label>
+              <textarea name="instrucoes_parceira" maxlength="2000" placeholder="Ex.: portaria, montagem e acesso ao local. Não informe valores ou dados de cobrança."></textarea>
+            </div>
+            {% endif %}
+
+            <div class="descricao-roteiro">
+                <span><b>Contrato:</b> {{ data_contrato_texto }} às {{ hora_contrato_texto }}</span>
+                <span><b>{{ 'Retirar' if tipo == 'retirada' else 'Entregar' }}:</b> {{ data_entrega_texto }} às {{ hora_entrega }}</span>
+            </div>
+            {% set data_divergente = not concluido and (
+               (tipo == 'entrega' and a.data and a.solicitacao.data_evento and a.data != a.solicitacao.data_evento)
+               or (tipo == 'retirada' and retirada_obrigatoria and a.data != (a.solicitacao.retirada_data or a.solicitacao.data_evento))
+               or (tipo == 'retirada' and a.data and a.solicitacao.data_evento and a.data < a.solicitacao.data_evento)
+            ) %}
+            {% if data_divergente %}
+            <div class="box aviso" style="margin:8px 0; padding:10px;">
+                <b>Datas diferentes</b>
+                <p style="margin:5px 0 8px">Se o contrato foi remarcado, alinhe a entrega e a busca com a nova data. Entregas antecipadas intencionalmente podem permanecer como estão.</p>
+                <button type="submit" form="sincronizar-data-{{ a.id }}" class="botao-mini principal"
+                        onclick="return confirm('Atualizar as datas das operações pendentes conforme o contrato? A equipe será mantida, mas você deve revisar a rota.')">
+                    Corrigir datas pelo contrato
+                </button>
+            </div>
+            {% endif %}
+            {% if a.solicitacao.observacoes %}
+            <div class="observacoes-contrato-operacao">
+                <b>Observações do contrato</b>
+                <p>{{ a.solicitacao.observacoes }}</p>
+            </div>
+            {% endif %}
+            <p class="texto-discreto operacao-ajuda">
+                {% if retirada_obrigatoria %}
+                  Retirada obrigatória solicitada pelo cliente. A data permanece bloqueada. A hora pode ser alterada mediante confirmação, se combinado com o cliente.
+                {% else %}
+                  Data do contrato: <b>{{ data_contrato_texto }}</b>. {% if tipo ==
+                  'retirada' %}A busca pode ser depois, mas nunca antes do contrato.{% else %}A entrega pode ser antes,
+                  mas nunca depois do contrato.{% endif %}
+                {% endif %}
+            </p>
+
+            {% set endereco_evento = dados_endereco_solicitacao(a.solicitacao) %}
+            <div class="descricao-roteiro">
+                <span><b>Destino:</b> {{ endereco_rota or 'Endereço não informado' }}</span>
+            </div>
+            <div class="tempo-operacao-calculado" data-tempo-detalhe hidden></div>
+            {% if endereco_evento.endereco and not endereco_evento.numero %}
+            <div class="box aviso">Número do endereço não confirmado neste contrato antigo. Revise o endereço do contrato antes de iniciar a rota.</div>
+            {% endif %}
+
+            <div class="acoes-rota operacao-acoes-novas">
+                <button type="button" class="botao-mini botao-whats-btn escolher-contato-whatsapp"
+                   data-msg="{{ msg_preparacao|urlencode }}"
+                   data-cliente-nome="{{ a.solicitacao.cliente.nome or 'Responsável pelo contrato' }}"
+                   data-cliente-contrato="{{ a.solicitacao.cliente.nome or 'cliente' }}"
+                   data-cliente-tel="{{ tel_limpo }}"
+                   data-local-nome="{{ a.solicitacao.local_responsavel_nome or '' }}"
+                   data-local-tel="{{ (a.solicitacao.local_responsavel_telefone or '')|replace(' ','')|replace('-','')|replace('(','')|replace(')','') }}"
+                   data-retirada-nome="{{ a.solicitacao.retirada_responsavel_nome or '' }}"
+                   data-retirada-tel="{{ (a.solicitacao.retirada_responsavel_telefone or '')|replace(' ','')|replace('-','')|replace('(','')|replace(')','') }}"
+                   data-tipo="{{ tipo }}" data-agenda-id="{{ a.id }}">Previsão</button>
+                {% if data_entrega and hora_entrega != '--' %}
+                <button type="button" class="botao-mini botao-whats-btn botao-a-caminho escolher-contato-whatsapp"
+                   data-msg="{{ msg_caminho|urlencode }}"
+                   data-cliente-nome="{{ a.solicitacao.cliente.nome or 'Responsável pelo contrato' }}"
+                   data-cliente-contrato="{{ a.solicitacao.cliente.nome or 'cliente' }}"
+                   data-cliente-tel="{{ tel_limpo }}"
+                   data-local-nome="{{ a.solicitacao.local_responsavel_nome or '' }}"
+                   data-local-tel="{{ (a.solicitacao.local_responsavel_telefone or '')|replace(' ','')|replace('-','')|replace('(','')|replace(')','') }}"
+                   data-retirada-nome="{{ a.solicitacao.retirada_responsavel_nome or '' }}"
+                   data-retirada-tel="{{ (a.solicitacao.retirada_responsavel_telefone or '')|replace(' ','')|replace('-','')|replace('(','')|replace(')','') }}"
+                   data-tipo="{{ tipo }}" data-agenda-id="{{ a.id }}" data-operacao-chave="agenda-{{ a.id }}"
+                   data-abrir-rota="1" data-waze="{{ url_waze }}" data-destino="{{ endereco_rota|e }}" data-maps="{{ url_maps }}">A caminho</button>
+                {% else %}
+                <span class="botao-mini botao-whats-btn desabilitado"
+                      title="Salve a data e a hora para liberar o aviso ao cliente.">A caminho</span>
+                {% endif %}
+
+                {% if endereco_rota|trim %}
+                <a class="botao-mini botao-rota btn-krj-route" href="{{ url_maps }}" target="_blank" rel="noopener" data-waze="{{ url_waze }}" data-destino="{{ endereco_rota|e }}"
+                   data-maps="{{ url_maps }}" data-rota-agenda-id="{{ a.id }}"
+                   title="Iniciar rota">Iniciar rota</a>
+                {% else %}
+                <span class="botao-mini botao-rota btn-krj-route"
+                      title="Cadastre o endereço/local da reserva para iniciar rota.">Iniciar rota</span>
+                {% endif %}
+            </div>
+        </form>
+
+        <details class="responsavel-retirada-box" open>
+            <summary>Responsável pela retirada</summary>
+            <form method="post" action="/painel/solicitacao/{{ a.solicitacao_id }}/responsavel-retirada" data-loading-title="Salvando contato" data-loading-text="Atualizando o responsável pela retirada...">
+                <p class="texto-discreto">Use quando, durante a entrega, informarem outra pessoa para acompanhar a retirada.</p>
+                <div class="linha-responsavel-retirada">
+                    <div class="campo-responsavel"><label>Nome</label><input name="retirada_responsavel_nome" value="{{ a.solicitacao.retirada_responsavel_nome or '' }}"></div>
+                    <div class="campo-responsavel campo-whatsapp"><label>WhatsApp</label><input name="retirada_responsavel_telefone" inputmode="tel" placeholder="(21) 99999-9999" value="{{ a.solicitacao.retirada_responsavel_telefone or '' }}"></div>
+                    <button type="submit" class="botao-mini principal botao-salvar-responsavel">Salvar responsável</button>
+                </div>
+            </form>
+        </details>
+
+        <div class="falta-receber-operacao">
+            <span>Falta receber</span>
+            <b>R$ {{ falta_receber|moeda_br }}</b>
+        </div>
+        {% if falta_receber > 0.009 and a.solicitacao.mensagem_saldo_operacao_view %}
+        <button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo"
+                data-tel="{{ tel_limpo }}" data-msg="{{ a.solicitacao.mensagem_saldo_operacao_view|urlencode }}">
+            Solicitar pagamento do saldo
+        </button>
+        {% endif %}
+
+        <details class="registrar-pagamento-operacao">
+            <summary>Registrar pagamento</summary>
+            {% set comp_pag = composicao_valores_contrato(a.solicitacao) %}
+            <div class="box" style="margin:10px 0;padding:10px">
+                <div class="linha-local"><span>Equipamentos</span><b>R$ {{ comp_pag.equipamentos|moeda_br }}</b></div>
+                {% if comp_pag.cupom_codigo and comp_pag.desconto > 0 %}
+                <div class="linha-local"><span>Cupom {{ comp_pag.cupom_codigo }} ({{ comp_pag.cupom_rotulo }})</span><b>- R$ {{ comp_pag.desconto|moeda_br }}</b></div>
+                {% endif %}
+                <div class="linha-local"><span>Frete</span><b>R$ {{ comp_pag.frete|moeda_br }}</b></div>
+                <div class="linha-local"><span>Total</span><b>R$ {{ comp_pag.total|moeda_br }}</b></div>
+            </div>
+            <form method="post" action="/painel/solicitacao/{{ a.solicitacao_id }}/pagamento"
+                  class="form-pagamento-operacao">
+                <input type="hidden" name="retorno" value="{{ request.url }}">
+                <div class="linha">
+                    <div>
+                        <label>Valor recebido</label>
+                        <input type="text" name="valor_pago" inputmode="decimal" placeholder="Ex.: 100,00">
+                    </div>
+                    <div>
+                        <label>Forma</label>
+                        <select name="forma_pagamento">
+                            <option value="pix">PIX</option>
+                            <option value="dinheiro">Dinheiro</option>
+                            <option value="cartao">Cartão</option>
+                            <option value="transferencia">Transferência</option>
+                            <option value="outro">Outro</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="linha">
+                    <div>
+                        <label>Data do pagamento</label>
+                        <input type="date" name="data_pagamento">
+                    </div>
+                    <div>
+                        <label>Comprovante no nome do cliente?</label>
+                        <select name="comprovante_no_nome_cliente">
+                            <option value="sim">Sim</option>
+                            <option value="nao">Não</option>
+                        </select>
+                    </div>
+                </div>
+                <label>Observação</label>
+                <input type="text" name="observacoes_pagamento" placeholder="Ex.: dinheiro entregue ao Júnior">
+                <button class="botao-mini principal botao-registrar-pagamento" type="submit">Registrar pagamento
+                </button>
+            </form>
+        </details>
+
+        <div class="status-operacao-final">
+            <label>Status</label>
+            <select name="status_operacional" form="roteiro-{{ a.id }}">
+                <option value="pendente" {% if not concluido %}selected{% endif %}>{{ 'Falta buscar' if tipo ==
+                    'retirada' else 'Falta entregar' }}
+                </option>
+                <option value="concluido" {% if concluido %}selected{% endif %}>Encerrado</option>
+            </select>
+        </div>
+
+
+        <button form="roteiro-{{ a.id }}" name="direcao" value="" class="botao-mini principal botao-salvar-operacao"
+                type="submit">Salvar
+        </button>
+    </details>
+    {% endif %}
+    {% else %}
+    <div class="box"><p>Nenhum evento operacional no período.</p></div>
+    {% endfor %}
+</div>
+
+<details class="accordion">
+    <summary>Mensagens WhatsApp não usadas nesta tela</summary>
+    <p class="texto-discreto">Nesta operação usamos apenas <b>Previsão</b> e <b>A caminho</b>.</p>
+    <ul class="lista-simples">
+        <li>Pré-reserva / link do cliente</li>
+        <li>Aceite do contrato</li>
+        <li>Pagamento</li>
+        <li>Confirmação de pagamento</li>
+        <li>Localização</li>
+    </ul>
+</details>
+
+
+<script>
+async function executarAcaoParceria(url){
+  const resposta=await fetch(url,{method:'POST',headers:{Accept:'application/json'},credentials:'same-origin'});
+  let dados;
+  try{dados=await resposta.json();}catch(_){throw new Error('Não foi possível acessar a operação. Atualize a página e tente novamente.');}
+  if(!resposta.ok || !dados.ok) throw new Error(typeof dados.detail==='string'?dados.detail:'Não foi possível completar a operação.');
+  return dados;
+}
+function atualizarStatusParceria(card){
+  const status=card?.querySelector('[data-parceria-status]');
+  if(status) status.textContent='A caminho';
+  const caixa=status?.closest('.status-rota-card');
+  if(caixa){caixa.classList.remove('status-nao-roteirizado');caixa.classList.add('status-roteirizado');}
+  card?.querySelectorAll('[data-parceria-pendente]').forEach(el=>el.hidden=true);
+  card?.querySelectorAll('[data-parceria-voltar]').forEach(el=>el.hidden=false);
+}
+document.addEventListener('click', async function(e){
+  const b=e.target.closest('.escolher-contato-whatsapp'); if(!b)return;
+  e.preventDefault();
+  e.stopPropagation();
+  const contatos=[]; const usados=new Set();
+  function add(rotulo,nome,tel){tel=(tel||'').replace(/\D/g,'');if(!tel||usados.has(tel))return;usados.add(tel);contatos.push({rotulo,nome,tel});}
+  if(b.dataset.tipo==='retirada') add('Responsável pela retirada',b.dataset.retiradaNome,b.dataset.retiradaTel);
+  add('Responsável no local',b.dataset.localNome,b.dataset.localTel);
+  add('Responsável pelo contrato',b.dataset.clienteNome,b.dataset.clienteTel);
+  if(!contatos.length){alert('Nenhum WhatsApp válido foi encontrado.');return;}
+  let escolhido=0;
+  if(contatos.length>1){
+    const texto=contatos.map((c,i)=>`${i+1}. ${c.rotulo}: ${c.nome||c.tel}`).join('\\n');
+    const r=prompt(`Enviar mensagem para:
+
+${texto}
+
+Digite o número da opção:`, '1');
+    if(r===null)return; escolhido=parseInt(r,10)-1; if(!contatos[escolhido]){alert('Opção inválida.');return;}
+  }
+  const contato = contatos[escolhido];
+  let tel=contato.tel; if(!tel.startsWith('55'))tel='55'+tel;
+  let mensagem = decodeURIComponent(b.dataset.msg || '');
+  const nomeDestino = contato.nome || 'cliente';
+  const nomeContrato = b.dataset.clienteContrato || b.dataset.clienteNome || 'cliente';
+  mensagem = mensagem.replace(/^Olá,\s*[^.]+\./i, `Olá, ${nomeDestino}.`);
+  if(contato.rotulo === 'Responsável no local'){
+    const tipoDeslocamento = b.dataset.tipo === 'retirada' ? 'retirada' : 'entrega';
+    mensagem = mensagem.replace(
+      /Nossa equipe já está a caminho\./i,
+      `Estamos a caminho da ${tipoDeslocamento} do equipamento de ${nomeContrato}.`
+    );
+  }
+  // No card de parceria, o status é compartilhado e autorizado no servidor.
+  // Reserva a janela no clique para evitar bloqueio de popup após a espera.
+  let janelaParceria=null;
+  if(b.dataset.parceriaId){
+    janelaParceria=window.open('about:blank','_blank');
+    if(!janelaParceria){alert('Permita abrir o WhatsApp e tente novamente.');return;}
+    if(b.dataset.parceriaAcao==='a-caminho'){
+      try{
+        b.disabled=true;
+        await executarAcaoParceria('/painel/reservas/parceria/'+encodeURIComponent(b.dataset.parceriaId)+'/a-caminho');
+        atualizarStatusParceria(b.closest('[data-parceria-id].linha-operacao'));
+      }catch(err){
+        janelaParceria.close();alert(err.message);return;
+      }finally{b.disabled=false;}
+    }
+  }
+  // O aviso operacional da empresa própria fixa o responsável.
+  if(b.dataset.agendaId){
+    try {
+      await fetch(`/painel/agenda/${b.dataset.agendaId}/assumir-comunicacao-operacao`, {method:'POST'});
+    } catch (_) { /* não impede o WhatsApp caso a rede oscile */ }
+  }
+
+  // Ao iniciar o deslocamento, recalcula apenas a data/equipe deste card e
+  // somente as etapas ainda pendentes. O ETA enviado ao cliente usa apenas o
+  // trecho que começa agora; tempos operacionais alimentam a próxima etapa.
+  if(b.dataset.abrirRota === '1'){
+    await recalcularTemposDaEtapa(b, true);
+  }
+  if(b.dataset.abrirRota === '1' && b.dataset.deslocamentoMin){
+    const minutos = Math.max(0, parseInt(b.dataset.deslocamentoMin, 10) || 0);
+    const chegada = new Date(Date.now() + minutos * 60000);
+    const horaChegada = chegada.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
+    mensagem += `\n\n*Previsão de chegada:* aproximadamente ${horaChegada} (${minutos} min de deslocamento).`;
+  }
+  const whatsappUrl=`https://wa.me/${tel}?text=${encodeURIComponent(mensagem)}`;
+  if(janelaParceria){janelaParceria.opener=null;janelaParceria.location.replace(whatsappUrl);}
+  else window.open(whatsappUrl,'_blank');
+
+  // Ao avisar "A caminho", inicia a navegação sem perguntar.
+  // Waze é prioritário; em celular, se o aplicativo não abrir, usa o Google Maps.
+  if(b.dataset.abrirRota === '1'){
+    abrirNavegacaoPreferida(b);
+  }
+});
+
+function abrirNavegacaoPreferida(elemento){
+  const wazeWeb = elemento.dataset.waze;
+  const maps = elemento.dataset.maps || elemento.href;
+  const destino = (elemento.dataset.destino || '').trim();
+  if(!maps && !wazeWeb) return;
+
+  const ehAndroid = /Android/i.test(navigator.userAgent);
+  const ehIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  if(!ehAndroid && !ehIOS){
+    window.open(wazeWeb || maps, '_blank', 'noopener');
+    return;
+  }
+
+  // Android permite declarar o fallback no próprio "intent". Assim somente um
+  // navegador é disparado: Waze quando instalado, Maps quando não estiver.
+  if(ehAndroid && destino){
+    const parametro = `q=${encodeURIComponent(destino)}`;
+    const fallback = encodeURIComponent(new URL(maps, window.location.origin).href);
+    window.location.href =
+      `intent://?${parametro}&navigate=yes#Intent;scheme=waze;package=com.waze;S.browser_fallback_url=${fallback};end`;
+    return;
+  }
+
+  // iOS não oferece detecção confiável de aplicativo instalado no navegador.
+  // Tentamos o scheme do Waze e só usamos Maps se a página continuar realmente
+  // ativa. blur/pagehide/visibility cancelam o fallback assim que o Waze abre.
+  if(ehIOS && destino){
+    let aplicativoAbriu = false;
+    let timerFallback = null;
+    const cancelarFallback = () => {
+      aplicativoAbriu = true;
+      if(timerFallback) window.clearTimeout(timerFallback);
+    };
+    const aoOcultar = () => { if(document.hidden) cancelarFallback(); };
+
+    window.addEventListener('blur', cancelarFallback, {once:true});
+    window.addEventListener('pagehide', cancelarFallback, {once:true});
+    document.addEventListener('visibilitychange', aoOcultar, {once:true});
+
+    const parametro = `q=${encodeURIComponent(destino)}`;
+    window.location.href = `waze://?${parametro}&navigate=yes`;
+    timerFallback = window.setTimeout(() => {
+      if(!aplicativoAbriu && !document.hidden && document.hasFocus() && maps){
+        window.location.href = maps;
+      }
+    }, 2200);
+    return;
+  }
+
+  window.location.href = wazeWeb || maps;
+}
+
+document.addEventListener('click', async function(e){
+  const botao = e.target.closest('a.botao-rota');
+  if(!botao) return;
+  e.preventDefault();
+  // "Iniciar rota" sempre refaz os tempos só daquele dia/equipe antes de abrir
+  // a navegação. Entregas, retiradas e paradas já concluídas ficam fora do cálculo.
+  await recalcularTemposDaEtapa(botao, true);
+  abrirNavegacaoPreferida(botao);
+});
+
+document.addEventListener('click', async function(e){
+  const b=e.target.closest('.solicitar-pagamento-saldo');
+  if(!b) return;
+  e.preventDefault();
+  if(b.dataset.parceriaSaldoUrl){
+    const janela=window.open('about:blank','_blank');
+    if(!janela){alert('Permita abrir o WhatsApp e tente novamente.');return;}
+    b.disabled=true;
+    try{
+      const dados=await executarAcaoParceria(b.dataset.parceriaSaldoUrl);
+      janela.opener=null;
+      janela.location.replace(`https://wa.me/${dados.telefone}?text=${encodeURIComponent(dados.mensagem)}`);
+    }catch(err){janela.close();alert(err.message);}
+    finally{b.disabled=false;}
+    return;
+  }
+  let tel=(b.dataset.tel||'').replace(/\D/g,'');
+  if(!tel){ alert('O contrato não possui WhatsApp válido.'); return; }
+  if(!tel.startsWith('55')) tel='55'+tel;
+  const mensagem=decodeURIComponent(b.dataset.msg||'');
+  window.open(`https://wa.me/${tel}?text=${encodeURIComponent(mensagem)}`,'_blank');
+});
+
+function formatarDuracao(minutos){
+  const total=Math.max(0, parseInt(minutos,10)||0);
+  if(total<60) return `${total} min`;
+  const horas=Math.floor(total/60);
+  const resto=total%60;
+  return resto ? `${horas}h${String(resto).padStart(2,'0')}` : `${horas}h`;
+}
+
+function aplicarTemposOperacao(dados){
+  (dados.resultados||[]).forEach(r=>{
+    const card=document.querySelector(`[data-operacao-chave="${r.chave}"]`);
+    if(!card) return;
+    const equipeTempo=card.querySelector('[data-equipe-tempo]');
+    const resumo=card.querySelector('[data-tempo-resumo]');
+    const detalhe=card.querySelector('[data-tempo-detalhe]');
+    const deslocamento=Math.max(0, parseInt(r.deslocamento_min,10)||0);
+    const chegada=Math.max(0, parseInt(r.tempo_chegada_min ?? r.intervalo_desde_anterior_min,10)||0);
+    const anterior=Math.max(0, parseInt(r.servico_anterior_min,10)||0);
+    const atual=Math.max(0, parseInt(r.servico_atual_min ?? r.servico_min,10)||0);
+    const labelAnterior=(r.servico_anterior_label||'').trim();
+    const labelAtual=(r.servico_atual_label||r.servico_label||'').trim();
+
+    if(equipeTempo){
+      equipeTempo.textContent=`Deslocamento: ${formatarDuracao(deslocamento)}`;
+      equipeTempo.hidden=false;
+    }
+    if(resumo){
+      resumo.textContent=`Chegada: ${formatarDuracao(chegada)}`;
+      resumo.hidden=false;
+    }
+    if(detalhe){
+      const distancia=(r.distancia_km!==null && r.distancia_km!==undefined)
+        ? ` · ${Number(r.distancia_km).toLocaleString('pt-BR',{maximumFractionDigits:1})} km` : '';
+      let calculo=`${r.origem} → ${r.destino}: ${formatarDuracao(deslocamento)} de trajeto${distancia}`;
+      if(anterior>0 && labelAnterior){
+        calculo += ` + ${formatarDuracao(anterior)} de ${labelAnterior.toLowerCase()} = ${formatarDuracao(chegada)}`;
+      } else {
+        calculo += ` = ${formatarDuracao(chegada)}`;
+      }
+      if(atual>0 && labelAtual){
+        calculo += `. Nesta etapa: ${labelAtual} ${formatarDuracao(atual)}.`;
+      } else {
+        calculo += '.';
+      }
+      if(r.fonte_tempo === 'estimativa_sem_coordenadas'){
+        calculo += ' Atenção: estimativa sem localização confirmada.';
+      }
+      detalhe.textContent=calculo;
+      detalhe.hidden=false;
+    }
+    const caminho=card.querySelector('.botao-a-caminho');
+    if(caminho) caminho.dataset.deslocamentoMin=String(deslocamento);
+  });
+}
+
+async function buscarTemposOperacao(inicio,fim,equipe,{botao=null,silencioso=false}={}){
+  if(!equipe){
+    if(!silencioso) alert('Selecione uma equipe para calcular os tempos.');
+    return false;
+  }
+  let textoOriginal='';
+  if(botao){
+    botao.disabled=true;
+    textoOriginal=botao.innerHTML;
+    botao.innerHTML='<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Calculando...';
+  }
+  try{
+    const corpo=new URLSearchParams({data_inicial:inicio,data_final:fim,equipe_id:equipe});
+    const resposta=await fetch('/painel/reservas/calcular-tempos',{
+      method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
+      body:corpo.toString()
+    });
+    const dados=await resposta.json();
+    if(!resposta.ok || !dados.ok) throw new Error(dados.detail || 'Não foi possível calcular os tempos.');
+    aplicarTemposOperacao(dados);
+    return true;
+  }catch(err){
+    if(!silencioso) alert(err.message || 'Erro ao calcular tempos.');
+    console.warn('Falha ao recalcular tempos da operação', err);
+    return false;
+  }finally{
+    if(botao){
+      botao.disabled=false;
+      botao.innerHTML=textoOriginal;
+    }
+  }
+}
+
+async function recalcularTemposDaEtapa(elemento,silencioso=false){
+  const card=elemento?.closest?.('[data-operacao-data][data-operacao-equipe-id]');
+  const data=(card?.dataset.operacaoData||'').trim();
+  const equipe=(card?.dataset.operacaoEquipeId||'').trim();
+  if(!data || !equipe) return false;
+  // Início = fim garante que nenhum outro dia será tocado.
+  return await buscarTemposOperacao(data,data,equipe,{silencioso});
+}
+
+async function calcularTemposOperacao(){
+  const botao=document.getElementById('calcularTemposOperacao');
+  const filtro=document.getElementById('filtroOperacao');
+  if(!botao || !filtro) return;
+  const equipe=filtro.querySelector('[name="equipe_id"]')?.value || '';
+  const inicio=filtro.querySelector('[name="data_inicial"]')?.value || '';
+  const fim=filtro.querySelector('[name="data_final"]')?.value || '';
+  await buscarTemposOperacao(inicio,fim,equipe,{botao,silencioso:false});
+}
+
+document.getElementById('calcularTemposOperacao')?.addEventListener('click', calcularTemposOperacao);
+</script>
+
+<style>
+    .operacao-parceria [hidden]{display:none!important}
+    .operacao-parceria .saldo-parceria-resumo{font-weight:800!important}
+    .operacao-parceria .saldo-pendente.saldo-parceria-resumo,.operacao-parceria .saldo-pendente.saldo-parceria-detalhe b{color:#b91c1c!important}
+    .operacao-parceria .saldo-quitado.saldo-parceria-resumo,.operacao-parceria .saldo-quitado.saldo-parceria-detalhe b{color:#15803d!important}
+    .operacao-parceria .saldo-parceria-detalhe{margin:8px 0 4px}
+    #filtroOperacao .filtros-operacao-compactos{flex-wrap:wrap;overflow-x:visible}
+    #filtroOperacao .filtros-operacao-compactos label{flex:1 0 auto}
+    .lista-opcionais-operacao{margin:0 0 14px}.lista-opcionais-operacao>summary{list-style:none;cursor:pointer;width:fit-content}.lista-opcionais-operacao>summary::-webkit-details-marker{display:none}.opcionais-operacao-conteudo{margin-top:10px}.opcionais-operacao-conteudo h2{font-size:1rem;margin:0 0 6px}.opcionais-operacao-grupo{border:1px solid #dbe3ee;border-radius:10px;overflow:hidden;margin:10px 0}.opcionais-operacao-titulo{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:#eef2ff;color:#1e3a8a}.opcionais-operacao-check{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-top:1px solid #dbe3ee;cursor:pointer}.opcionais-operacao-check input[type=checkbox]{width:18px;min-width:18px;height:18px;margin:2px 0 0;accent-color:#15803d}.opcionais-operacao-check span{min-width:0;overflow-wrap:anywhere}.opcionais-operacao-etapas{display:block;margin-top:4px;color:#475569}.opcionais-operacao-check input:checked+span{opacity:.65;text-decoration:line-through}
+    .form-editar-hora-pausa{margin:10px 0 14px}.form-editar-hora-pausa label{display:block;margin-bottom:5px;font-weight:700}.editar-hora-pausa-campos{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.editar-hora-pausa-campos input{width:auto;min-width:125px}.editar-hora-pausa-campos button{white-space:nowrap}
+    .google-sync-status{margin:10px 0!important}.google-sync-form{margin:0!important}.operacao-ferramentas{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 14px}.operacao-ferramentas form{margin:0}.adicionar-pausa-loja{position:relative}.adicionar-pausa-loja>summary{list-style:none;cursor:pointer}.adicionar-pausa-loja>summary::-webkit-details-marker{display:none}.adicionar-pausa-loja[open] .form-pausa-loja{display:block}.form-pausa-loja{position:absolute;z-index:20;right:0;top:42px;width:min(620px,92vw);background:#fff;border:1px solid #dbe3ee;border-radius:14px;padding:14px;box-shadow:0 18px 48px rgba(15,23,42,.16)}.pausa-loja{border-left:4px solid #8b5cf6!important}.pausa-loja .bolinha-pausa{background:#8b5cf6!important}.pausa-loja .operacao-info-card em{background:#ede9fe;color:#5b21b6}.tempo-equipe-resumo,.tempo-operacao-resumo{font-weight:800;color:#1d4ed8!important}.tempo-operacao-calculado{margin:8px 0;padding:10px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-weight:800;font-size:13px}.solicitar-pagamento-saldo{width:100%;justify-content:center;margin:8px 0;background:#16a34a!important;color:#fff!important}.acoes-rota form{margin:0}
+    .observacoes-contrato-operacao{background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:10px 12px;margin:8px 0}
+    .observacoes-contrato-operacao b{display:block;margin-bottom:4px}
+    .observacoes-contrato-operacao p{margin:0;white-space:pre-wrap}
+    .alerta-operacao-pagamento{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:12px;padding:10px 12px;margin:10px 0;font-weight:800;font-size:13px}
+    .lista-roteirizacao .linha-operacao{
+      background:#fff !important;
+      transition: background .2s ease, border-color .2s ease, transform .15s ease;
+    }
+    .lista-roteirizacao .linha-operacao.roteiro-salvo{
+      background:#F2F4F7 !important;
+      border-color:#d9e0ea;
+    }
+    .lista-roteirizacao .linha-operacao.roteiro-outra-data{
+      background:#FFF8DB !important;
+      border-color:#F3D675;
+    }
+    .lista-roteirizacao .linha-operacao.roteiro-retirada{
+      background:#FFECEC !important;
+      border-color:#F6B8B8;
+    }
+    .lista-roteirizacao .linha-operacao.roteiro-retirada-obrigatoria{
+      background:#FFF8DB !important;
+      border-color:#F3D675;
+    }
+    .lista-roteirizacao .linha-operacao.concluido{
+      background:#ECFDF3 !important;
+      border-color:#ABEFC6;
+      opacity:1;
+    }
+    /* Identificação de parceria independente do estado da entrega/retirada.
+       Mantém os indicadores originais de tipo e de encerramento. */
+    .lista-roteirizacao .linha-operacao.operacao-parceria,
+    body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao.operacao-parceria{
+      background:#cffafe!important;
+      border:2px solid #0891b2!important;
+      border-left:6px solid #0891b2!important;
+      opacity:1!important;
+    }
+    .lista-roteirizacao .linha-operacao.operacao-parceria .operacao-data-card{display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:3px}
+    .lista-roteirizacao .linha-operacao.operacao-parceria .operacao-info-card>em,
+    body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao.operacao-parceria .operacao-info-card>em{
+      background:#155e75!important;
+      color:#fff!important;
+      font-weight:800!important;
+    }
+    .lista-roteirizacao .linha-operacao summary{
+      display:grid;
+      grid-template-columns:14px 72px minmax(0,1fr) auto 18px;
+      grid-template-rows:auto;
+      gap:10px;
+      align-items:center;
+      min-height:88px;
+      padding:11px 12px;
+    }
+    .lista-roteirizacao .linha-operacao .bolinha-operacao{grid-column:1;grid-row:1}
+    .lista-roteirizacao .linha-operacao .operacao-data-card{grid-column:2;grid-row:1}
+    .lista-roteirizacao .linha-operacao .operacao-info-card{grid-column:3;grid-row:1}
+    .lista-roteirizacao .linha-operacao .status-rota-card{grid-column:4;grid-row:1}
+    .lista-roteirizacao .linha-operacao .seta-expandir{grid-column:5;grid-row:1}
+    .lista-roteirizacao .info-agenda{
+      min-width:0;
+      overflow:hidden;
+    }
+    .lista-roteirizacao .info-agenda b,
+    .lista-roteirizacao .info-agenda small,
+    .lista-roteirizacao .info-agenda em{
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
+    }
+    .alca-arrastar{
+      color:#7a8797;
+      font-weight:900;
+      letter-spacing:-2px;
+      padding:8px 2px;
+      cursor:grab;
+      user-select:none;
+      touch-action:none;
+    }
+    .descricao-roteiro{
+      display:grid;
+      grid-template-columns:1fr 1fr;
+      gap:8px;
+      margin:10px 0;
+      font-size:13px;
+    }
+    .descricao-roteiro span{
+      background:rgba(255,255,255,.62);
+      border:1px solid #d8e1ef;
+      border-radius:12px;
+      padding:8px 10px;
+    }
+
+
+    .link-contrato-operacao{
+      display:inline-block;
+      font-size:12px;
+      margin:0 0 8px;
+    }
+
+    .falta-receber-operacao{
+      margin:0 12px 10px;
+      border:1px solid #d8e1ef;
+      background:#fff;
+      border-radius:12px;
+      padding:9px 12px;
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      font-size:13px;
+    }
+    .falta-receber-operacao span{
+      color:#475467;
+      font-weight:700;
+    }
+    .falta-receber-operacao b{
+      color:#101828;
+      font-size:15px;
+    }
+    .operacao-acoes-novas .botao-mini{
+      width:100%;
+      min-height:38px;
+      height:38px;
+      padding:8px 12px;
+      font-size:14px;
+      font-weight:700;
+      border-radius:11px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      text-decoration:none;
+      box-sizing:border-box;
+    }
+    .operacao-acoes-novas{
+      display:grid;
+      gap:8px;
+    }
+
+    .botao-whats-btn.desabilitado,
+    .botao-rota.desabilitado{
+      opacity:.45;
+      pointer-events:none;
+      filter:grayscale(1);
+      cursor:not-allowed;
+      background:#e5e7eb !important;
+      color:#6b7280 !important;
+      border-color:#d1d5db !important;
+    }
+    .status-operacao-final{
+      margin:0 12px 10px;
+    }
+    .botao-salvar-operacao{
+      width:calc(100% - 24px);
+      margin:0 12px 14px;
+      justify-content:center;
+      padding:12px;
+    }
+
+    .registrar-pagamento-operacao{
+      margin:0 12px 14px;
+      border:1px solid #d8e1ef;
+      border-radius:14px;
+      background:#f8fafc;
+      overflow:hidden;
+    }
+    .registrar-pagamento-operacao > summary{
+      list-style:none;
+      cursor:pointer;
+      background:#1f6feb;
+      color:#fff;
+      text-align:center;
+      font-weight:700;
+      font-size:14px;
+      padding:8px 12px;
+      min-height:38px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      border-radius:12px;
+      box-sizing:border-box;
+    }
+    .registrar-pagamento-operacao > summary::-webkit-details-marker{display:none;}
+
+    .lista-roteirizacao .linha-operacao .registrar-pagamento-operacao > summary{
+      display:flex !important;
+      grid-template-columns:initial !important;
+      width:100%;
+      min-height:38px;
+      height:38px;
+      white-space:nowrap;
+      line-height:1;
+    }
+    .lista-roteirizacao .linha-operacao .botao-rota{
+      justify-content:center;
+    }
+    .form-pagamento-operacao{
+      padding:12px;
+      display:grid;
+      gap:10px;
+    }
+    .botao-registrar-pagamento{
+      width:100%;
+      justify-content:center;
+      padding:12px;
+    }
+
+    @media (max-width:700px){
+      .operacao-ferramentas{display:grid;grid-template-columns:1fr}.operacao-ferramentas>button,.adicionar-pausa-loja>summary{width:100%;justify-content:center}.form-pausa-loja{position:fixed;left:12px;right:12px;top:18%;width:auto;max-height:70vh;overflow:auto}.form-pausa-loja .linha{grid-template-columns:1fr}
+      .lista-roteirizacao .linha-operacao summary{
+        grid-template-columns:12px 56px minmax(0,1fr) 16px;
+        grid-template-rows:auto auto;
+        column-gap:8px;
+        row-gap:4px;
+        min-height:92px;
+        padding:10px;
+      }
+      .lista-roteirizacao .linha-operacao .bolinha-operacao{
+        grid-column:1;grid-row:1 / span 2;align-self:center;
+      }
+      .lista-roteirizacao .linha-operacao .operacao-data-card{
+        grid-column:2;grid-row:1 / span 2;align-self:center;
+      }
+      .lista-roteirizacao .linha-operacao .operacao-info-card{
+        grid-column:3;grid-row:1;align-self:end;
+      }
+      .lista-roteirizacao .linha-operacao .status-rota-card{
+        grid-column:3;grid-row:2;justify-self:start;align-self:start;
+        max-width:100%;margin:0;padding:4px 8px;border-radius:999px;
+        font-size:9px;line-height:1.1;
+      }
+      .lista-roteirizacao .linha-operacao .status-rota-card small{
+        display:inline;margin-left:3px;font-size:9px;
+      }
+      .lista-roteirizacao .linha-operacao .seta-expandir{
+        grid-column:4;grid-row:1 / span 2;align-self:center;
+      }
+      .lista-roteirizacao .data-agenda{
+        font-size:18px;
+      }
+      .lista-roteirizacao .info-agenda b{
+        font-size:13px;
+      }
+      .lista-roteirizacao .info-agenda small{
+        font-size:11px;
+      }
+      .descricao-roteiro{
+        grid-template-columns:1fr;
+      }
+    }
+</style>
+
+<script>
+    (function(){
+      const formFiltro = document.getElementById('filtroOperacao');
+      const storageKey = 'conect_operacao_filtros';
+
+      function salvarFiltros(){
+        if(!formFiltro) return;
+        const dados = {
+          data_inicial: formFiltro.querySelector('[name="data_inicial"]')?.value || '',
+          data_final: formFiltro.querySelector('[name="data_final"]')?.value || '',
+          mostrar_entregas: formFiltro.querySelector('[name="mostrar_entregas"]')?.checked ? '1' : '',
+          mostrar_retiradas: formFiltro.querySelector('[name="mostrar_retiradas"]')?.checked ? '1' : '',
+          mostrar_concluidas: formFiltro.querySelector('[name="mostrar_concluidas"]')?.checked ? '1' : ''
+        };
+        localStorage.setItem(storageKey, JSON.stringify(dados));
+      }
+
+      if(formFiltro){
+        const salvo = localStorage.getItem(storageKey);
+        if(!window.location.search && salvo){
+          try{
+            const dados = JSON.parse(salvo);
+            const params = new URLSearchParams();
+            if(dados.data_inicial) params.set('data_inicial', dados.data_inicial);
+            if(dados.data_final) params.set('data_final', dados.data_final);
+            if(dados.mostrar_entregas) params.set('mostrar_entregas', '1');
+            if(dados.mostrar_retiradas) params.set('mostrar_retiradas', '1');
+            if(dados.mostrar_concluidas) params.set('mostrar_concluidas', '1');
+            if(params.toString()) window.location.replace(window.location.pathname + '?' + params.toString());
+          }catch(e){}
+        }
+        formFiltro.addEventListener('submit', salvarFiltros);
+        formFiltro.querySelectorAll('input').forEach(campo => campo.addEventListener('change', salvarFiltros));
+      }
+    })();
+
+    
+
+    function atualizarLimiteRoteiroParceria(form){
+      if(!form || form.dataset.tipo !== 'entrega') return;
+      const data = form.querySelector('[name="data_operacao"]');
+      const hora = form.querySelector('[name="previsao_entrega"]');
+      if(data.value === form.dataset.limiteData) hora.max = form.dataset.limiteHora;
+      else hora.removeAttribute('max');
+    }
+    function confirmarAjusteRetiradaObrigatoria(form){
+      const confirmacao = form.querySelector('[name="confirmar_retirada_obrigatoria"]');
+      if(!confirmacao) return true;
+      confirmacao.value = '0';
+      const hora = form.querySelector('[name="previsao_entrega"]');
+      if(!hora || hora.value === form.dataset.horaRetiradaOriginal) return true;
+      if(!confirm('Esta é uma retirada obrigatória. Certeza que deseja alterar o horário da retirada?')) return false;
+      confirmacao.value = '1';
+      return true;
+    }
+    function validarRoteiroParceria(form){
+      atualizarLimiteRoteiroParceria(form);
+      if(form.dataset.tipo === 'entrega'){
+        const data = form.querySelector('[name="data_operacao"]').value;
+        const hora = form.querySelector('[name="previsao_entrega"]').value;
+        if(data > form.dataset.limiteData || (data === form.dataset.limiteData && hora > form.dataset.limiteHora)){
+          alert('O horário da entrega não pode ser posterior ao início do evento.');
+          return false;
+        }
+        if(data < form.dataset.limiteData) return confirm('Entrega antes do dia do evento. Confirma a antecipação?');
+      }
+      return confirmarAjusteRetiradaObrigatoria(form);
+    }
+
+    function validarDataOperacao(form){
+      const dataContrato = form.dataset.dataEvento;
+      const tipo = form.dataset.tipo || 'entrega';
+      const campo = form.querySelector('[name="data_operacao"]') || form.querySelector('[name="data_evento"]');
+      if(!dataContrato || !campo || !campo.value) return confirmarAjusteRetiradaObrigatoria(form);
+
+      if(tipo === 'retirada'){
+        if(campo.value < dataContrato){
+          alert('A data da busca não pode ser anterior à data do contrato.');
+          return false;
+        }
+        return confirmarAjusteRetiradaObrigatoria(form);
+      }
+
+      if(campo.value > dataContrato){
+        alert('A data da entrega não pode ser posterior à data do contrato.');
+        return false;
+      }
+      if(campo.value < dataContrato){
+        return confirm('A entrega está marcada para um dia anterior ao contrato. Deseja fazer isso mesmo?');
+      }
+      return true;
+    }
+</script>
+
+<style>
+.itens-operacao-card{display:flex;flex-direction:column;gap:2px;min-width:0}
+.item-operacao-linha{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.18}
+.item-operacao-linha + .item-operacao-linha:before{content:"+ ";font-weight:900}
+</style>
+{% endblock %}

@@ -1,0 +1,337 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<div id="popupTarefasHoje" class="tarefas-hoje-overlay" data-dia="{{ tarefas_hoje_data }}" hidden>
+  <section class="tarefas-hoje-card" role="dialog" aria-modal="true" aria-labelledby="tituloTarefasHoje">
+    <button type="button" class="tarefas-hoje-fechar" id="fecharTarefasHoje" aria-label="Fechar">×</button>
+    <div class="tarefas-hoje-icone"><i class="bi bi-calendar-check"></i></div>
+    <div>
+      <small class="tarefas-hoje-kicker">Resumo do dia</small>
+      <h2 id="tituloTarefasHoje">Tarefas de hoje</h2>
+    </div>
+    <div class="tarefas-hoje-resumo">
+      <div><strong>{{ tarefas_hoje_entregas }}</strong><span>equip. a entregar</span></div>
+      <div><strong>{{ tarefas_hoje_retiradas }}</strong><span>equip. a retirar</span></div>
+    </div>
+    <div class="tarefas-hoje-mais">
+      <b>Mais informações</b>
+      <p>Você tem <strong>{{ tarefas_hoje_contratos_pendentes }}</strong> contrato{% if tarefas_hoje_contratos_pendentes != 1 %}s{% endif %} pendente{% if tarefas_hoje_contratos_pendentes != 1 %}s{% endif %}.</p>
+    </div>
+  </section>
+</div>
+<style>
+.tarefas-hoje-overlay{position:fixed;inset:0;z-index:2200;background:rgba(15,23,42,.48);display:grid;place-items:center;padding:18px}.tarefas-hoje-overlay[hidden]{display:none}.tarefas-hoje-card{position:relative;width:min(430px,100%);background:#fff;border-radius:22px;padding:22px;box-shadow:0 24px 70px rgba(15,23,42,.25);border:1px solid #e2e8f0}.tarefas-hoje-fechar{position:absolute;right:12px;top:10px;width:38px;height:38px;border:0;background:#f1f5f9;color:#334155;border-radius:50%;font-size:26px;line-height:1;cursor:pointer}.tarefas-hoje-icone{width:48px;height:48px;border-radius:14px;background:#eef2ff;display:grid;place-items:center;font-size:22px;margin-bottom:12px}.tarefas-hoje-kicker{font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.06em}.tarefas-hoje-card h2{margin:3px 0 14px}.tarefas-hoje-resumo{display:grid;grid-template-columns:1fr 1fr;gap:10px}.tarefas-hoje-resumo>div{padding:14px;border-radius:15px;background:#f8fafc;border:1px solid #e2e8f0}.tarefas-hoje-resumo strong{display:block;font-size:1.7rem}.tarefas-hoje-resumo span{color:#475569;font-weight:700}.tarefas-hoje-mais{margin-top:12px;padding:14px;border-radius:15px;background:#fff7ed;border:1px solid #fed7aa}.tarefas-hoje-mais p{margin:5px 0 0;color:#7c2d12}
+</style>
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  const popup=document.getElementById('popupTarefasHoje');
+  if(!popup) return;
+  const chave='conect_tarefas_hoje_'+(popup.dataset.dia||'');
+  if(sessionStorage.getItem(chave)!=='fechado') popup.hidden=false;
+  document.getElementById('fecharTarefasHoje')?.addEventListener('click', function(){
+    popup.hidden=true;
+    sessionStorage.setItem(chave,'fechado');
+  });
+});
+</script>
+<section class="humiat-wallet-card humiat-wallet-compact" aria-label="Carteira Humiat">
+    <header class="humiat-wallet-header">
+        <div class="humiat-wallet-title">
+            <span class="humiat-wallet-icon" aria-hidden="true"><i class="bi bi-wallet2"></i></span>
+            <div>
+                <span class="humiat-wallet-kicker">HUMIAT</span>
+                <h2>Carteira Humiat</h2>
+                <p>Créditos disponíveis para equipamentos alugados.</p>
+            </div>
+        </div>
+        <div class="humiat-wallet-actions">
+            <a href="/painel/humiats/comprar" class="humiat-btn-buy"><i class="bi bi-plus-lg" aria-hidden="true"></i> Comprar Humiats</a>
+            <a href="/painel/humiats/extrato" class="humiat-btn-statement"><i class="bi bi-receipt" aria-hidden="true"></i> Extrato</a>
+        </div>
+    </header>
+
+    <div class="humiat-wallet-metrics">
+        <div class="humiat-wallet-metric">
+            <span>Grátis restantes</span>
+            <strong>{{ humiats_gratis_restantes }} H</strong>
+            <small>{{ humiat_gratis_usados }} de {{ humiat_gratis_limite }} utilizados no mês</small>
+            <div class="humiat-wallet-progress" aria-hidden="true"><i style="width: {{ ((humiat_gratis_usados / humiat_gratis_limite * 100) if humiat_gratis_limite else 100)|round(0) }}%"></i></div>
+        </div>
+        <div class="humiat-wallet-metric">
+            <span>Humiats comprados</span>
+            <strong>{{ empresa.humiat_saldo or 0 }} H</strong>
+            <small>Saldo disponível na carteira</small>
+        </div>
+        <div class="humiat-wallet-metric">
+            <span>Equipamentos cobrados</span>
+            <strong>{{ humiat_contratos_cobrados_mes }}</strong>
+            <small>No mês atual</small>
+        </div>
+        <div class="humiat-wallet-metric">
+            <span>Total consumido</span>
+            <strong>{{ humiats_consumidos_mes }} H</strong>
+            <small>No mês atual</small>
+        </div>
+    </div>
+
+    <p class="humiat-wallet-foot">
+        <i class="bi bi-info-circle" aria-hidden="true"></i>
+        <span><b>{{ humiat_gratis_limite }} Humiats grátis por mês.</b> Cada equipamento de um novo contrato aceito consome 1 Humiat; depois dos gratuitos, o consumo passa para os Humiats comprados.</span>
+    </p>
+</section>
+<div class="atalhos-home">
+    <a class="cartao-acao" href="/painel/agenda">
+        <span><i class="bi bi-file-earmark-text"></i></span>
+        <div>
+            <b>Contratos</b>
+            <small>{{ inicio_semana.strftime('%d/%m') }} até {{ fim_semana.strftime('%d/%m') }} · <b>{{ agenda_equipamentos }} equipamentos</b> · {{ agenda_periodo_qtd }} contratos</small>
+        </div>
+    </a>
+    <a class="cartao-acao" href="/painel/reservas">
+        <span><i class="bi bi-truck"></i></span>
+        <div>
+            <b>Operação</b>
+            <small>{{ inicio_semana.strftime('%d/%m') }} até {{ fim_semana.strftime('%d/%m') }} · {{ operacao_entregar_qtd }} equip. a entregar · {{ operacao_buscar_qtd }} equip. a buscar</small>
+        </div>
+    </a>
+    <a class="cartao-acao" href="/painel/disponibilidade">
+        <span><i class="bi bi-calendar3"></i></span>
+        <div><b>Disponibilidade</b><small>Consultar por data</small></div>
+    </a>
+    {% if request.session.get('acesso_total') or request.session.get('acessos', {}).get('agenda') or request.session.get('acessos', {}).get('cadastros') %}
+    <a class="cartao-acao" href="/painel/bloqueios">
+        <span><i class="bi bi-calendar-x"></i></span>
+        <div><b>Bloqueios</b><small>Datas gerais ou equipamento específico</small></div>
+    </a>
+    {% endif %}
+    <a class="cartao-acao" href="/painel/clientes">
+        <span><i class="bi bi-person"></i></span>
+        <div><b>Buscar cliente</b><small>CPF ou telefone</small></div>
+    </a>
+    <a class="cartao-acao" href="/painel/contrato-novo">
+        <span><i class="bi bi-file-earmark-plus"></i></span>
+        <div><b>Contrato manual</b><small>Criar contrato completo diretamente</small></div>
+    </a>
+    <a class="cartao-acao" href="/painel/marketing">
+        <span><i class="bi bi-megaphone"></i></span>
+        <div><b>Origem e campanhas</b><small>KARAOKE10 e como os clientes conheceram a empresa</small></div>
+    </a>
+</div>
+
+<section class="accordion">
+    <h2 class="titulo-secao">Ação rápida</h2>
+    <div class="acoes empilhadas">
+        <a class="botao-whats" target="_blank"
+           href="https://wa.me/?text={{ mensagem_pre_contrato|urlencode }}">
+            <i class="bi bi-whatsapp" aria-hidden="true"></i> Compartilhar Pré-Contrato
+        </a>
+        {% if not responsavel_pre_contrato_telefone %}
+          <small class="texto-discreto" style="color:#a15b00">Cadastre seu WhatsApp em <a href="/painel/perfil"><b>Meu perfil</b></a> para receber diretamente o retorno do cliente. Até lá, o sistema usa o WhatsApp geral da empresa como fallback.</small>
+        {% endif %}
+    </div>
+</section>
+<h2 class="titulo-secao atencao-titulo">O que precisa de atenção</h2>
+{% set qtd_contratos = (pendencias_agenda|length) + (pendencias_envio_contrato|length) + ((pendencias_sinal|length) if empresa.exige_sinal else 0) %}
+{% set qtd_operacao = pendencias_operacao|length %}
+{% set qtd_financeiro = (pendencias_a_receber|length) + (pendencias_financeiras|length) %}
+{% set qtd_estoque = pendencias_estoque|length %}
+
+<div class="pendencias-home pendencias-agrupadas">
+    {% if qtd_contratos > 0 %}
+    <details class="accordion pendencia-grupo">
+        <summary>
+            <span class="pendencia-grupo-icone"><i class="bi bi-file-earmark-text"></i></span>
+            <span class="pendencia-grupo-texto">
+                <b>Contratos</b>
+                <small>
+                    {% if empresa.exige_sinal and pendencias_sinal|length %}{{ pendencias_sinal|length }} sinal{% if pendencias_sinal|length != 1 %}is{% endif %}{% endif %}
+                    {% if pendencias_agenda|length %}{% if empresa.exige_sinal and pendencias_sinal|length %} · {% endif %}{{ pendencias_agenda|length }} pendência{% if pendencias_agenda|length != 1 %}s{% endif %}{% endif %}
+                    {% if pendencias_envio_contrato|length %}{% if (empresa.exige_sinal and pendencias_sinal|length) or pendencias_agenda|length %} · {% endif %}{{ pendencias_envio_contrato|length }} aguardando envio{% endif %}
+                </small>
+            </span>
+            <b class="pendencia-grupo-contador">{{ qtd_contratos }}</b>
+        </summary>
+
+        <div class="pendencia-grupo-conteudo">
+            {% if empresa.exige_sinal and pendencias_sinal|length %}
+            <h3>Sinal pendente</h3>
+            <div class="lista-mobile">
+                {% for i in pendencias_sinal %}
+                <a class="card-lista card-sinal" href="/painel/solicitacao/{{ i.id }}">
+                    <div>
+                        <b>{{ i.cliente.nome }}</b>
+                        <small>Aceito · {{ i.data_evento.strftime('%d/%m/%Y') }} · sem pagamento recebido</small>
+                    </div>
+                    <strong>R$ {{ i.valor|moeda_br }}</strong>
+                </a>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if pendencias_agenda|length %}
+            <h3>Pendências do contrato</h3>
+            <div class="lista-mobile">
+                {% for i in pendencias_agenda %}
+                <a class="card-lista {{ classe_alerta_contrato(i.status) }}" href="/painel/solicitacao/{{ i.id }}">
+                    <div>
+                        <b>{{ i.cliente.nome }}</b>
+                        <small>{{ i.data_evento.strftime('%d/%m/%Y') }} · {{ i.bairro or '-' }}</small>
+                        {% if i.responsavel_contrato_exibicao %}<small class="responsavel-card-mini">Resp.: {{ i.responsavel_contrato_exibicao }}</small>{% endif %}
+                        {% if i.whatsapp_pre_contrato_delegado_em and not i.whatsapp_pre_contrato_clique_em %}<small class="responsavel-card-mini">Cliente deixou o aviso do pré-contrato para o responsável.</small>{% endif %}
+                        {% if i.whatsapp_aceite_delegado_em and not i.whatsapp_aceite_clique_em %}<small class="responsavel-card-mini">Cliente deixou o aviso do aceite para o responsável.</small>{% endif %}
+                    </div>
+                    <strong>R$ {{ i.valor|moeda_br }}</strong>
+                </a>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if pendencias_envio_contrato|length %}
+            <h3>Aguardando envio</h3>
+            <div class="lista-mobile">
+                {% for i in pendencias_envio_contrato %}
+                <div class="card-lista card-contrato-envio">
+                    <a class="card-contrato-info" href="/painel/solicitacao/{{ i.id }}">
+                        <b>{{ i.cliente.nome }}</b>
+                        <small>{{ i.data_evento.strftime('%d/%m/%Y') }} · {{ i.bairro or '-' }}</small>
+                        {% if i.whatsapp_contrato_delegado_em and not i.whatsapp_contrato_clique_em %}<small>Cliente deixou o envio para o responsável.</small>{% endif %}
+                    </a>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                      <a class="botao-enviar-contrato" rel="noopener noreferrer"
+                         href="/painel/solicitacao/{{ i.id }}/whatsapp-contrato"
+>
+                          {% if i.opcionais_reenvio_pendente %}Enviar contrato atualizado{% else %}Enviar contrato{% endif %}
+                      </a>
+                      <form method="post" action="/painel/solicitacao/{{ i.id }}/contrato-enviado" style="margin:0"
+                            onsubmit="return confirm('Confirmar que o cliente já enviou o contrato pelo WhatsApp?')">
+                        <button class="botao-enviar-contrato" type="submit" style="background:#067647;border-color:#067647;color:#fff">Contrato enviado</button>
+                      </form>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+        </div>
+    </details>
+    {% endif %}
+
+    {% if qtd_estoque > 0 %}
+    <details class="accordion pendencia-grupo" open>
+        <summary>
+            <span class="pendencia-grupo-icone"><i class="bi bi-exclamation-triangle"></i></span>
+            <span class="pendencia-grupo-texto">
+                <b>Item / Produto / Serviço</b>
+                <small>{{ qtd_estoque }} contrato{% if qtd_estoque != 1 %}s{% endif %} com conflito de estoque</small>
+            </span>
+            <b class="pendencia-grupo-contador">{{ qtd_estoque }}</b>
+        </summary>
+        <div class="pendencia-grupo-conteudo">
+            <div class="lista-mobile">
+            {% for i in pendencias_estoque %}
+                {% set ae = i.analise_estoque_view %}
+                <a class="card-lista status-conflito" href="/painel/solicitacao/{{ i.id }}">
+                    <div>
+                        <b>Contrato #{{ i.id }} · {{ i.cliente.nome }}</b>
+                        <small>{{ i.data_evento.strftime('%d/%m/%Y') }} · {{ i.bairro or '-' }}</small>
+                        {% for p in ae.conflitos_produtos %}
+                          <small><b>PRODUTO EXCEDIDO:</b> {{ p.nome }} · falta {{ p.falta }}</small>
+                        {% endfor %}
+                        {% for r in ae.conflitos_recursos %}
+                          <small><b>RECURSO EXCEDIDO:</b> {{ r.nome }} · falta {{ r.falta }}</small>
+                        {% endfor %}
+                    </div>
+                    <strong>Ver contrato ›</strong>
+                </a>
+            {% endfor %}
+            </div>
+        </div>
+    </details>
+    {% endif %}
+
+    {% if qtd_operacao > 0 %}
+    <details class="accordion pendencia-grupo">
+        <summary>
+            <span class="pendencia-grupo-icone"><i class="bi bi-truck"></i></span>
+            <span class="pendencia-grupo-texto">
+                <b>Operação</b>
+                <small>{{ qtd_operacao }} ação{% if qtd_operacao != 1 %}ões{% endif %} pendente{% if qtd_operacao != 1 %}s{% endif %}</small>
+            </span>
+            <b class="pendencia-grupo-contador">{{ qtd_operacao }}</b>
+        </summary>
+
+        <div class="pendencia-grupo-conteudo">
+            <div class="lista-mobile">
+                {% for a in pendencias_operacao %}
+                <a class="card-lista card-operacao" href="/painel/reservas?data_inicial={{ a.data.isoformat() }}&amp;data_final={{ a.data.isoformat() }}&amp;{{ 'mostrar_entregas' if a.tipo_evento == 'entrega' else 'mostrar_retiradas' }}=1&amp;situacao_rota=todos{% if a.empresa_parceira_id %}&amp;parceria_foco=enviada{% endif %}{% if a.equipe_id and not a.empresa_parceira_id %}&amp;equipe_id={{ a.equipe_id }}{% endif %}#operacao-{{ a.id }}">
+                    <div>
+                        <b>{{ a.titulo }}</b>
+                        <small>{{ 'Entrega' if a.tipo_evento == 'entrega' else 'Busca' }} atrasada · {{ a.data.strftime('%d/%m/%Y') }} · {{ a.bairro or '-' }}</small>
+                    </div>
+                    <strong>{{ a.hora_inicio.strftime('%H:%M') }}</strong>
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+    </details>
+    {% endif %}
+
+    {% if qtd_financeiro > 0 %}
+    <details class="accordion pendencia-grupo">
+        <summary>
+            <span class="pendencia-grupo-icone"><i class="bi bi-bank"></i></span>
+            <span class="pendencia-grupo-texto">
+                <b>{{ "Saldo de contratos" if empresa.financeiro_simplificado else "Financeiro" }}</b>
+                <small>
+                    {% if pendencias_a_receber|length %}{{ pendencias_a_receber|length }} a receber{% endif %}
+                    {% if pendencias_financeiras|length %}{% if pendencias_a_receber|length %} · {% endif %}{{ pendencias_financeiras|length }} vínculo{% if pendencias_financeiras|length != 1 %}s{% endif %}{% endif %}
+                </small>
+            </span>
+            <b class="pendencia-grupo-contador">{{ qtd_financeiro }}</b>
+        </summary>
+
+        <div class="pendencia-grupo-conteudo">
+            {% if pendencias_a_receber|length %}
+            <h3>A receber</h3>
+            <div class="lista-mobile">
+                {% for i in pendencias_a_receber %}
+                {% set falta_receber = (i.valor or 0) - (i.valor_pago or 0) %}
+                <a class="card-lista card-financeiro" href="/painel/solicitacao/{{ i.id }}">
+                    <div>
+                        <b>{{ i.cliente.nome }}</b>
+                        <small>{{ i.data_evento.strftime('%d/%m/%Y') }} · valor ainda não recebido</small>
+                    </div>
+                    <strong>R$ {{ falta_receber|moeda_br }}</strong>
+                </a>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if pendencias_financeiras|length %}
+            <h3>Vínculo financeiro</h3>
+            <div class="lista-mobile">
+                {% for p in pendencias_financeiras %}
+                <a class="card-lista card-financeiro" href="/painel/financeiro?status_sistema=pendente">
+                    <div>
+                        <b>{{ p.solicitacao.cliente.nome }}</b>
+                        <small>Não conciliado · {{ p.data_pagamento.strftime('%d/%m/%Y') }} · {{ p.forma_pagamento or '-' }}</small>
+                    </div>
+                    <strong>R$ {{ p.valor|moeda_br }}</strong>
+                </a>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </details>
+    {% endif %}
+
+    {% if qtd_contratos == 0 and qtd_estoque == 0 and qtd_operacao == 0 and qtd_financeiro == 0 %}
+    <div class="pendencias-tudo-certo">
+        <i class="bi bi-check-circle"></i>
+        <div>
+            <b>Tudo em dia</b>
+            <small>Nenhuma pendência no momento.</small>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

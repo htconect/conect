@@ -1,0 +1,1933 @@
+*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;background:#f6f7fb;color:#18202f}.topo{height:64px;background:#111827;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 28px}.marca{font-weight:800;color:white;text-decoration:none;font-size:20px}.marca span{color:#38bdf8}.topo nav a{color:white;text-decoration:none;margin-left:18px}.container{max-width:1100px;margin:0 auto;padding:32px 20px}.hero{background:linear-gradient(135deg,#111827,#1f6feb);color:white;padding:42px;border-radius:24px;margin-bottom:24px}.hero h1{font-size:42px;margin:0 0 10px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px}.grid.duas{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}.card,.box{background:white;border-radius:18px;padding:22px;box-shadow:0 8px 24px rgba(15,23,42,.08);margin-bottom:18px}.pequeno{max-width:480px;margin:30px auto}a{color:#1f6feb}.botao,button{background:#1f6feb;color:white;border:0;border-radius:12px;padding:12px 18px;text-decoration:none;font-weight:700;cursor:pointer;display:inline-block}.botao.secundario{background:#475569}.acoes{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}label{display:block;font-weight:700;margin:14px 0 6px}input,select,textarea{width:100%;padding:12px;border:1px solid #d6dae3;border-radius:10px;font-size:16px}textarea{min-height:100px}.linha{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end}table{width:100%;border-collapse:collapse;background:white;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(15,23,42,.08)}th,td{text-align:left;padding:14px;border-bottom:1px solid #eef2f7}th{background:#f1f5f9}.status{background:#e0f2fe;color:#075985;border-radius:999px;padding:5px 10px;font-size:13px}pre{white-space:pre-wrap;font-family:inherit;line-height:1.5}.erro{background:#fee2e2;color:#991b1b;padding:12px;border-radius:10px;margin-bottom:12px}.sucesso{border:2px solid #bbf7d0}.check{display:flex;gap:10px;align-items:center}.check input{width:auto}@media(max-width:600px){.topo{padding:0 16px}.hero h1{font-size:32px}.container{padding:20px 12px}}
+
+
+.hero-admin{
+  display:flex;
+  justify-content:space-between;
+  gap:20px;
+  align-items:center;
+  background:linear-gradient(135deg,#ffffff,#eef4ff);
+  border:1px solid #dbe5f4;
+  border-radius:22px;
+  padding:24px;
+  margin-bottom:18px;
+}
+.mini{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:#6b7280;margin:0}
+.metricas{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:18px 0}
+.metrica{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:18px}
+.metrica strong{display:block;font-size:34px;line-height:1}
+.metrica span{color:#6b7280}
+.card-link{text-decoration:none;color:inherit;transition:.15s ease}
+.card-link:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(15,23,42,.10)}
+@media(max-width:800px){
+  .hero-admin{display:block}
+  .metricas{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+
+.voltar {
+  display: inline-block;
+  margin-bottom: 16px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.slug-destaque {
+  margin: 6px 0 4px;
+  font-weight: 700;
+}
+.texto-discreto {
+  margin-top: 18px;
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
+.perigo{background:#dc2626}
+.aviso{border:1px solid #f59e0b;background:#fffbeb}
+.logo-publica{max-width:180px;max-height:90px;object-fit:contain;display:block;margin:0 auto 18px}
+.tema-azul{border-top:5px solid #1f6feb}
+.tema-escuro{border-top:5px solid #111827}
+.tema-claro{border-top:5px solid #94a3b8}
+
+.marca{display:flex;align-items:center;gap:10px}
+.marca img{width:38px;height:38px;border-radius:10px;object-fit:contain;background:white;padding:3px}
+.tema-global-azul{--cor-principal:#1f6feb;--cor-fundo:#f6f7fb}
+.tema-global-escuro{--cor-principal:#111827;--cor-fundo:#eef2f7}
+.tema-global-claro{--cor-principal:#64748b;--cor-fundo:#ffffff}
+body[class*="tema-global"]{background:var(--cor-fundo)}
+body[class*="tema-global"] .botao,
+body[class*="tema-global"] button{background:var(--cor-principal)}
+body[class*="tema-global"] .marca span{color:#fff}
+.metrica.alerta{border-color:#f59e0b;background:#fffbeb}
+.card h3{margin-top:0}
+
+
+.secao-form {
+  border: 1px solid #e5e7eb;
+  border-radius: 18px;
+  padding: 18px;
+  margin-bottom: 18px;
+  background: rgba(255,255,255,.72);
+}
+
+.secao-form h2 {
+  margin-top: 0;
+  font-size: 18px;
+}
+
+.painel-limpo {
+  align-items: center;
+}
+
+.botao-grande {
+  font-size: 18px;
+  padding: 16px 22px;
+}
+
+.atalhos-discretos {
+  display: flex;
+  gap: 16px;
+  margin-top: 24px;
+  opacity: .8;
+}
+
+.destaque-suave {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.logo-preview{display:flex;align-items:center;gap:12px;margin:10px 0 16px}
+.logo-preview img{max-width:120px;max-height:80px;border-radius:12px;background:#fff;border:1px solid #d7deea;padding:8px;object-fit:contain}
+
+.links-operacao{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.linha-link{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.timeline{display:grid;gap:8px}
+
+
+/* Operação pensada para celular e WhatsApp */
+.agenda-card h2{margin:8px 0 0}
+.agenda-topo{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.agenda-acoes .botao{flex:1;text-align:center}
+.agenda-localizacao{margin-top:12px}
+.filtro-mobile .grid{gap:10px}
+
+@media(max-width:720px){
+  .topo{height:auto;min-height:64px;display:block;padding:14px 16px}
+  .topo nav{display:flex;gap:8px;overflow:auto;margin-top:12px}
+  .topo nav a{margin-left:0;white-space:nowrap;background:rgba(255,255,255,.12);padding:8px 10px;border-radius:10px}
+  .container{padding:16px 10px}
+  .card,.box{border-radius:16px;padding:16px;margin-bottom:14px}
+  .hero-admin{padding:16px}
+  .hero-admin .acoes{display:grid;grid-template-columns:1fr 1fr}
+  .botao,button{width:auto;text-align:center}
+  .links-operacao .linha-link{display:grid;grid-template-columns:1fr auto;width:100%}
+  .links-operacao .linha-link .botao{width:100%}
+  table{display:block;overflow-x:auto}
+  .agenda-topo{display:block}
+  .agenda-topo .botao{margin-top:10px;width:100%}
+  .agenda-acoes{display:grid;grid-template-columns:1fr;gap:8px}
+  .agenda-acoes .botao{width:100%}
+  .linha{grid-template-columns:1fr}
+}
+
+
+/* ORION mobile-first 7.0 */
+:root{--azul:#1f6feb;--escuro:#0f172a;--muted:#64748b;--borda:#e5e7eb;--card:#fff;--fundo:#f6f7fb}
+body{background:var(--fundo);font-size:16px;padding-bottom:86px;color:#172033}
+.topo-app{position:sticky;top:0;z-index:20;height:58px;background:#0f172a;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 14px;box-shadow:0 4px 18px rgba(15,23,42,.14)}
+.marca-app{display:flex;align-items:center;gap:10px;color:white;text-decoration:none;font-weight:800;font-size:17px;min-width:0}
+.marca-app img{width:34px;height:34px;border-radius:10px;background:#fff;object-fit:contain;padding:3px}.marca-app-texto{display:flex;flex-direction:column;justify-content:center;min-width:0;line-height:1.05}.marca-app-nome{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.marca-app-versao{margin-top:3px;font-size:9px;font-weight:600;letter-spacing:.02em;color:rgba(255,255,255,.62);white-space:nowrap}
+.sair-app{color:white;text-decoration:none;font-size:14px;background:rgba(255,255,255,.12);padding:8px 10px;border-radius:999px}
+.container-app{max-width:720px;margin:0 auto;padding:16px 12px 24px}.cabecalho-mobile{margin:2px 0 14px}.cabecalho-mobile h1{font-size:25px;line-height:1.15;margin:4px 0 6px}.mini{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#64748b;margin:0}.titulo-secao{font-size:18px;margin:20px 0 10px}
+.card,.box,.accordion{background:#fff;border:1px solid var(--borda);border-radius:18px;box-shadow:0 8px 22px rgba(15,23,42,.06);padding:16px;margin-bottom:12px}
+.atalhos-home{display:grid;gap:12px}.cartao-acao,.card-lista{display:flex;align-items:center;gap:14px;justify-content:space-between;text-decoration:none;color:inherit;background:#fff;border:1px solid var(--borda);border-radius:18px;padding:16px;box-shadow:0 8px 22px rgba(15,23,42,.06)}.cartao-acao span:first-child{font-size:26px}.cartao-acao div,.card-lista div{display:flex;flex-direction:column;gap:4px;min-width:0}.cartao-acao b,.card-lista b{font-size:16px}.cartao-acao small,.card-lista small{color:var(--muted);font-size:13px}.card-lista strong{font-size:15px;color:#0f172a;white-space:nowrap}
+.accordion{padding:0;overflow:hidden}.accordion summary{list-style:none;cursor:pointer;font-weight:800;padding:16px;display:flex;align-items:center;justify-content:space-between}.accordion summary::-webkit-details-marker{display:none}.accordion summary:after{content:'›';font-size:26px;transform:rotate(90deg);transition:.15s;color:#64748b}.accordion[open] summary:after{transform:rotate(-90deg)}.accordion>*:not(summary){margin:0 16px 14px}.accordion.interno{box-shadow:none;border-radius:14px;background:#f8fafc;margin-top:10px}.accordion.interno summary{padding:12px 14px}
+.nav-inferior{position:fixed;left:0;right:0;bottom:0;z-index:30;background:white;border-top:1px solid #e5e7eb;display:grid;grid-template-columns:repeat(5,1fr);height:70px;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -8px 24px rgba(15,23,42,.08)}.nav-inferior a{display:flex;flex-direction:column;align-items:center;justify-content:center;text-decoration:none;color:#334155;font-size:20px;gap:3px}.nav-inferior span{font-size:11px}.nav-inferior .nav-principal{width:48px;height:48px;margin:auto;border-radius:16px;background:var(--azul);color:#fff;font-size:32px;line-height:1;box-shadow:0 8px 20px rgba(31,111,235,.28)}
+.botao,button,.botao-whats{width:auto;min-height:46px;border-radius:14px;font-size:15px;text-align:center;display:inline-flex;align-items:center;justify-content:center}.botao-whats{background:#16a34a;color:#fff;text-decoration:none;font-weight:800;padding:12px 18px}.acoes.empilhadas{display:grid;gap:10px}.acoes.empilhadas .botao,.acoes.empilhadas .botao-whats,.acoes.empilhadas button{width:100%}
+input,select,textarea{font-size:16px;border-radius:14px;padding:13px;border:1px solid #d8dee8}label{font-size:13px;margin:12px 0 5px;color:#334155}.linha{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.agenda-card h2{font-size:23px;margin:6px 0}.agenda-topo{display:flex;justify-content:space-between;gap:10px;align-items:center}.card-link-limpo{text-decoration:none;color:inherit}.seta-card{font-size:30px;color:#94a3b8}.status{font-size:12px;text-transform:capitalize}.status.grande{display:inline-flex;margin-top:8px;font-size:13px}
+.resumo-valores{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.resumo-valores small{display:block;color:#64748b;font-size:12px}.resumo-valores b{font-size:16px}.linha-historico{border-top:1px solid #eef2f7;padding:12px 0}.linha-historico:first-child{border-top:0}.linha-historico b{display:block}.linha-historico small{display:block;color:#64748b;margin-top:3px}.pagamentos-lista{margin-top:12px}.linha-acoes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 0}
+.filtros-rapidos{display:flex;gap:8px;margin-bottom:12px}.filtros-rapidos button,.filtros-rapidos .botao{flex:1}.busca-cliente{display:grid;gap:10px}
+table{display:block;overflow-x:auto;border-radius:16px}.topo,.container{display:none!important}
+@media(min-width:760px){.container-app{padding:24px 18px}.nav-inferior{left:50%;transform:translateX(-50%);max-width:720px;border-radius:22px 22px 0 0}.atalhos-home{grid-template-columns:1fr 1fr}}
+@media(max-width:520px){.grid,.grid.duas{display:block}.card,.box{padding:15px}.cabecalho-mobile h1{font-size:23px}}
+
+
+/* ORION ajuste operacional: menos campos, mais toque para detalhe */
+.nav-inferior .nav-principal{font-size:28px;gap:0}
+.nav-inferior .nav-principal span{color:#fff;font-size:10px;margin-top:-2px}
+.consulta-data{padding:12px 14px}
+.consulta-data label{margin-top:0}
+.consulta-data input{height:44px}
+.agenda-compacta{display:grid;gap:8px}
+.linha-agenda{display:grid;grid-template-columns:54px 1fr 18px;align-items:center;gap:10px;text-decoration:none;color:inherit;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:12px 14px;box-shadow:0 6px 18px rgba(15,23,42,.05)}
+.hora-agenda{font-size:17px;font-weight:900;color:#0f172a}
+.info-agenda{min-width:0}
+.info-agenda b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.info-agenda small{display:block;color:#64748b;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.disponibilidade-lista{display:grid;gap:8px}
+.disponibilidade-card{padding:13px 14px}
+.disponibilidade-card.indisponivel{opacity:.7}
+.disponibilidade-card.atencao{border-color:#f59e0b;background:#fffbeb}
+.disponibilidade-card.conflito{border-color:#dc2626;background:#fee2e2;opacity:1}
+.resumo-disponibilidade{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0;text-align:center}
+.resumo-disponibilidade div{background:#f8fafc;border:1px solid #eef2f7;border-radius:14px;padding:10px}
+.resumo-disponibilidade small{display:block;color:#64748b;font-size:12px}
+.resumo-disponibilidade b{font-size:20px}
+.alerta-conflito-disponibilidade{border:1px solid #dc2626;background:#fee2e2;color:#991b1b;border-radius:12px;padding:10px 12px;font-weight:800;margin:10px 0 4px}
+.linha-local{display:flex;justify-content:space-between;gap:8px;align-items:center;text-decoration:none;color:inherit;border-top:1px solid #eef2f7;padding:12px 0}
+.linha-local:first-of-type{border-top:0}
+.linha-local small{display:block;color:#64748b;font-size:13px;margin-top:3px}
+.largura-total{width:100%;margin-top:10px}
+@media(max-width:520px){
+  .cartao-acao{padding:13px 14px}
+  .cartao-acao span:first-child{font-size:22px}
+  .linha-agenda{grid-template-columns:50px 1fr 16px;padding:11px 12px}
+}
+
+
+/* ORION mobile refinamento: listas curtas e operação em campo */
+.filtro-periodo{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:10px;
+  margin:8px 0 14px;
+}
+.filtro-periodo label{
+  background:white;
+  border:1px solid #e2e8f0;
+  border-radius:14px;
+  padding:9px 10px;
+  margin:0;
+}
+.filtro-periodo label span{
+  display:block;
+  font-size:11px;
+  color:#64748b;
+  font-weight:800;
+  text-transform:uppercase;
+  letter-spacing:.04em;
+  margin-bottom:4px;
+}
+.filtro-periodo input{
+  border:0;
+  padding:0;
+  border-radius:0;
+  font-size:14px;
+  background:transparent;
+}
+.linha-agenda,
+.linha-preparo{
+  background:#fff;
+  border:1px solid #e2e8f0;
+  border-radius:14px;
+  margin-bottom:8px;
+  box-shadow:0 6px 18px rgba(15,23,42,.05);
+}
+.linha-agenda{
+  display:grid;
+  grid-template-columns:54px 1fr 18px;
+  align-items:center;
+  gap:8px;
+  padding:10px 12px;
+  color:inherit;
+  text-decoration:none;
+}
+.data-agenda{
+  font-size:18px;
+  font-weight:900;
+  color:#0f172a;
+  line-height:1;
+}
+.info-agenda b{
+  display:block;
+  font-size:14px;
+  line-height:1.2;
+}
+.info-agenda small{
+  display:block;
+  font-size:12px;
+  color:#334155;
+  margin-top:3px;
+  line-height:1.25;
+}
+.seta-card{
+  color:#64748b;
+  font-size:22px;
+  justify-self:end;
+}
+.linha-preparo{
+  overflow:hidden;
+}
+.linha-preparo summary{
+  list-style:none;
+  display:grid;
+  grid-template-columns:54px 1fr 18px;
+  align-items:center;
+  gap:8px;
+  padding:10px 12px;
+  cursor:pointer;
+}
+.linha-preparo summary::-webkit-details-marker{display:none}
+.preparo-acoes{
+  border-top:1px solid #e2e8f0;
+  padding:10px 12px 12px;
+}
+.preparo-acoes label{
+  margin:0 0 5px;
+  font-size:12px;
+}
+.preparo-acoes input{
+  height:38px;
+  padding:8px 10px;
+}
+.acoes-rota{
+  display:grid;
+  grid-template-columns:1fr 1fr 1fr;
+  gap:8px;
+  margin-top:8px;
+}
+.botao-mini{
+  padding:9px 8px;
+  border-radius:10px;
+  font-size:13px;
+}
+.botao-mini.principal{
+  background:#1f6feb;
+}
+.link-detalhe{
+  display:block;
+  margin-top:10px;
+  font-weight:800;
+  text-decoration:none;
+}
+@media(max-width:600px){
+  .cabecalho-mobile h1{font-size:24px;margin:8px 0 10px}
+  .container{padding-bottom:88px}
+  .linha-agenda,.linha-preparo summary{grid-template-columns:50px 1fr 16px}
+}
+
+
+/* Operação: entrega e retirada em uma fila cronológica */
+.filtros-operacao{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+.filtros-operacao label{display:flex;align-items:center;gap:6px;margin:0;background:#fff;border:1px solid #dbe3ef;border-radius:999px;padding:9px 12px;font-size:13px}
+.filtros-operacao input{width:auto}
+.linha-operacao summary{grid-template-columns:16px 54px 1fr 16px;align-items:center}
+.bolinha-operacao{width:12px;height:12px;border-radius:50%;background:#2563eb;box-shadow:0 0 0 4px rgba(37,99,235,.12)}
+.linha-operacao.retirada .bolinha-operacao{background:#dc2626;box-shadow:0 0 0 4px rgba(220,38,38,.12)}
+.linha-operacao.concluido .bolinha-operacao{background:#16a34a;box-shadow:0 0 0 4px rgba(22,163,74,.12)}
+.linha-operacao.concluido{opacity:.72}
+.info-agenda em{display:block;margin-top:2px;font-style:normal;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#64748b}
+
+
+.filtros-operacao-compactos{
+  display:flex;
+  flex-wrap:nowrap;
+  gap:8px;
+  overflow-x:auto;
+  padding-bottom:4px;
+}
+.filtros-operacao-compactos label{
+  white-space:nowrap;
+  flex:0 0 auto;
+  font-size:13px;
+  padding:8px 10px;
+}
+.acoes-operacao-lista{
+  display:flex;
+  gap:8px;
+  margin:8px 0 12px;
+}
+.obs-status{
+  display:block;
+  color:#64748b;
+  font-weight:400;
+  font-size:12px;
+  margin-top:3px;
+}
+@media(max-width:600px){
+  .cabecalho-mobile h1{margin-top:4px}
+  .atalhos-home{margin-top:8px}
+}
+
+
+/* ORION revisão visual: ícones compactos e cards sem sobreposição */
+.atalhos-home{
+  gap:14px;
+}
+.cartao-acao,
+.card-lista{
+  min-height:auto;
+  height:auto;
+  align-items:center;
+  overflow:visible;
+}
+.cartao-acao > div,
+.card-lista > div{
+  flex:1 1 auto;
+}
+.cartao-acao span:first-child{
+  width:34px;
+  min-width:34px;
+  height:34px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+}
+.cartao-acao b,
+.card-lista b{
+  line-height:1.2;
+}
+.cartao-acao small,
+.card-lista small{
+  line-height:1.25;
+}
+.barra-icones-operacao{
+  display:flex;
+  justify-content:flex-end;
+  margin:-4px 0 8px;
+}
+.botao-icone{
+  width:42px;
+  min-width:42px;
+  height:42px;
+  min-height:42px;
+  padding:0;
+  border-radius:14px;
+  font-size:24px;
+  line-height:1;
+  box-shadow:0 6px 16px rgba(31,111,235,.18);
+}
+.linha-operacao .seta-expandir{
+  transition:.15s ease;
+}
+.linha-operacao[open] .seta-expandir{
+  transform:rotate(180deg);
+}
+.acoes-operacao-lista{
+  display:none!important;
+}
+@media(max-width:520px){
+  .cartao-acao{
+    padding:14px 14px;
+    margin-bottom:0;
+  }
+  .atalhos-home{
+    gap:12px;
+  }
+}
+
+
+/* Ajustes ORION: cards sem sobreposição e ações compactas */
+.cartao-acao,.card-lista{
+  min-height:auto!important;
+  height:auto!important;
+  align-items:center;
+}
+.cartao-acao div,.card-lista div{
+  overflow:hidden;
+}
+.cartao-acao b,.card-lista b,
+.cartao-acao small,.card-lista small{
+  overflow-wrap:anywhere;
+}
+.cabecalho-com-acao .titulo-com-icone,
+.titulo-com-icone{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.titulo-com-icone h1{
+  margin-bottom:0;
+}
+.icone-cabecalho,
+.acao-icone{
+  border:0;
+  background:transparent;
+  color:#334155;
+  min-width:34px;
+  width:34px;
+  height:34px;
+  min-height:34px;
+  padding:0;
+  border-radius:12px;
+  font-size:24px;
+  box-shadow:none;
+  text-decoration:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+}
+.icone-cabecalho:active,
+.acao-icone:active{
+  background:#e2e8f0;
+}
+.barra-icones-operacao{
+  display:none!important;
+}
+.destaque-local{
+  border-color:#bfdbfe;
+  box-shadow:0 8px 22px rgba(37,99,235,.08);
+}
+.destaque-local p{
+  margin:8px 16px;
+}
+.filtros-operacao-compactos{
+  display:flex;
+  flex-wrap:nowrap;
+  gap:8px;
+  width:100%;
+}
+.filtros-operacao-compactos label{
+  flex:1;
+  white-space:nowrap;
+  padding:10px 8px;
+  font-size:13px;
+}
+@media(max-width:430px){
+  .filtros-operacao-compactos label{font-size:12px;padding:9px 6px}
+  .cartao-acao{padding:13px 14px}
+}
+
+
+/* ORION ajuste contrato: busca sem cliente, aceite e botões mobile */
+.acoes-contrato-publico{
+  display:grid;
+  gap:12px;
+}
+.acoes-contrato-publico form{
+  margin:0;
+}
+.acoes-contrato-publico button{
+  width:100%;
+}
+.largura-total{
+  width:100%;
+}
+@media(max-width:520px){
+  .acoes,
+  .linha-acoes{
+    grid-template-columns:1fr!important;
+  }
+  .acoes .botao,
+  .acoes .botao-whats,
+  .linha-acoes .botao,
+  .linha-acoes .botao-whats,
+  .acoes button{
+    width:100%;
+  }
+  .check{
+    align-items:flex-start;
+    line-height:1.35;
+  }
+}
+
+
+/* ORION fluxo simples: WhatsApp x Manual */
+.fluxo-contrato{
+  background:#f8fafc;
+}
+.opcao-fluxo{
+  display:flex;
+  gap:12px;
+  align-items:flex-start;
+  border:1px solid #dbe3ef;
+  border-radius:16px;
+  padding:14px;
+  margin:10px 0;
+  background:#fff;
+}
+.opcao-fluxo input{
+  width:auto;
+  margin-top:4px;
+}
+.opcao-fluxo span{
+  display:grid;
+  gap:4px;
+}
+.opcao-fluxo small{
+  color:#64748b;
+  line-height:1.35;
+}
+.processo-simples{
+  border-color:#bfdbfe;
+  background:#eff6ff;
+}
+.nav-inferior .nav-principal span{
+  font-size:11px;
+}
+
+.acao-card{font-size:12px;font-weight:800;color:#2563eb;background:#eff6ff;border:1px solid #bfdbfe;border-radius:999px;padding:4px 8px;margin-left:auto}
+.form-compacto{margin-top:12px;padding-top:12px;border-top:1px solid #e5e7eb}
+.form-compacto button{margin-top:8px}
+.edicao-card{border-top:1px solid #e5e7eb;padding-top:12px}
+.acoes-finais{position:sticky;bottom:78px;z-index:5;background:rgba(248,250,252,.92);backdrop-filter:blur(8px);padding:10px;border-radius:18px;border:1px solid #e5e7eb}
+
+
+
+/* Reserva mobile simplificada */
+.reserva-mobile-topo{margin-bottom:14px}
+.reserva-titulo-card{background:#111827;color:white;border-radius:22px;padding:18px;margin:10px 0}
+.reserva-titulo-card h1{margin:4px 0;font-size:26px}
+.reserva-titulo-card p{margin:4px 0;color:#d1d5db}
+.status-grid-mobile{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.status-pill{background:white;border:1px solid #e5e7eb;border-radius:16px;padding:12px;box-shadow:0 4px 14px rgba(15,23,42,.06)}
+.status-pill small{display:block;color:#64748b;font-size:12px}
+.status-pill b{display:block;margin-top:3px;font-size:14px}
+.status-pill.ok{border-color:#bbf7d0;background:#f0fdf4}
+.status-pill.alerta{border-color:#fde68a;background:#fffbeb}
+.status-pill.pendente{border-color:#bae6fd;background:#f0f9ff}
+.status-pill.neutro{background:#fff}
+.proxima-acao{background:white;border:2px solid #1f6feb;border-radius:20px;padding:16px;margin:14px 0;box-shadow:0 8px 24px rgba(15,23,42,.08)}
+.proxima-acao small{display:block;color:#64748b;text-transform:uppercase;letter-spacing:.08em;font-size:12px}
+.proxima-acao b{display:block;font-size:20px;margin:4px 0 12px}
+.proxima-acao .botao,.proxima-acao .botao-whats{width:100%;text-align:center}
+.aviso-acao{border-color:#f59e0b}.ok-acao{border-color:#16a34a}
+.cards-reserva-mobile{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.card-reserva{background:white;border-radius:20px;padding:18px;margin-bottom:14px;box-shadow:0 8px 24px rgba(15,23,42,.08)}
+.card-reserva h2{font-size:18px;margin:0 0 10px}
+.card-reserva p{margin:6px 0;color:#334155}
+.card-reserva-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.card-reserva-head a,.link-botao{font-size:14px;background:transparent;color:#1f6feb;padding:0;border:0;text-decoration:none;font-weight:700}
+.bloco-oculto{display:none}
+.linha-item-mobile{display:flex;justify-content:space-between;gap:10px;align-items:center;border-bottom:1px solid #eef2f7;padding:12px 0}
+.linha-item-mobile small{display:block;color:#64748b;margin-top:3px}
+.form-mobile-simples{margin-top:14px;border-top:1px solid #eef2f7;padding-top:14px}
+.item-reserva-mobile{position:relative;background:#f8fafc;border:1px solid #e5e7eb;border-radius:16px;padding:12px;margin-bottom:10px}
+.remover-item{position:absolute;right:8px;top:8px;width:30px;height:30px;padding:0;border-radius:999px;background:#fee2e2;color:#991b1b}
+.largura-total{width:100%;text-align:center;margin-top:10px}
+.acoes-mobile-fixas{display:grid;grid-template-columns:1fr;gap:8px;margin-top:12px}
+.botao-whats,.botao-whats-btn{background:#16a34a;color:white;border:0;border-radius:12px;padding:12px 18px;text-decoration:none;font-weight:700;cursor:pointer;display:inline-block}
+.resumo-financeiro-mobile{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.resumo-financeiro-mobile div{background:#f8fafc;border:1px solid #e5e7eb;border-radius:14px;padding:10px}
+.resumo-financeiro-mobile small{display:block;color:#64748b;font-size:12px}
+.status-linha{border-radius:14px;padding:12px;font-weight:700}
+.status-linha.ok{background:#f0fdf4;color:#166534}
+.status-linha.alerta{background:#fffbeb;color:#92400e}
+.status-linha.pendente{background:#f0f9ff;color:#075985}
+@media(max-width:600px){
+  .status-grid-mobile{grid-template-columns:1fr 1fr 1fr}
+  .status-pill{padding:10px 8px}
+  .status-pill b{font-size:13px}
+  .card-reserva{padding:16px;border-radius:18px}
+  .resumo-financeiro-mobile{grid-template-columns:1fr 1fr 1fr}
+}
+
+
+/* ORION ajuste reserva mobile - fluxo simples */
+.reserva-titulo-card{margin-bottom:10px}
+.reserva-titulo-card h1{font-size:24px;line-height:1.1}
+.reserva-titulo-card p{font-size:15px}
+.proxima-acao{padding:14px}
+.card-reserva{padding:16px;margin-bottom:12px}
+.card-reserva-head .link-botao{
+  min-width:auto;width:auto;height:auto;border-radius:999px;
+  background:#eff6ff;color:#1f6feb;padding:7px 11px;
+  font-size:13px;line-height:1;border:1px solid #bfdbfe;
+}
+.item-reserva-topo{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.remover-item,.remover-item-texto{
+  position:static;width:auto;height:auto;border:0;background:#fee2e2;
+  color:#b91c1c;border-radius:999px;padding:8px 11px;
+  font-size:13px;font-weight:800;line-height:1;
+}
+.item-reserva-mobile{padding:12px}
+.item-reserva-mobile select{padding-right:34px}
+.resumo-financeiro-mobile{margin-bottom:10px}
+.alerta-texto{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:12px;padding:10px;font-size:13px}
+button:disabled,input:disabled,select:disabled{opacity:.55;cursor:not-allowed}
+.pagamentos-lista .linha-item-mobile{align-items:center}
+.pagamentos-lista form{margin:0}
+.botao.largura-total,.botao-whats.largura-total,button.largura-total{display:block;width:100%;text-align:center}
+@media (max-width: 520px){
+  .container-app{padding:12px 10px 24px}
+  .status-grid-mobile{gap:7px}
+  .status-pill{padding:10px 8px}
+  .status-pill b{font-size:13px}
+  .card-reserva h2{font-size:18px}
+}
+
+
+/* ORION correção mobile: operação e contrato visual */
+body{overflow-x:hidden}
+.container{max-width:430px}
+.card-reserva,.reserva-titulo-card,.proxima-acao,.linha-preparo,.linha-agenda,.box,.card{max-width:100%;overflow:hidden}
+.card-reserva p,.reserva-titulo-card p,.linha-item-mobile,.info-agenda small,.info-agenda b{overflow-wrap:anywhere}
+.reserva-titulo-card h1{font-size:22px;line-height:1.12}
+.status-grid-mobile{grid-template-columns:repeat(3,minmax(0,1fr))}
+.status-pill{padding:10px 8px}
+.status-pill b{font-size:13px;overflow-wrap:anywhere}
+.form-operacao .linha{grid-template-columns:1fr 1fr}
+.form-operacao input,.form-operacao select{min-width:0}
+.operacao-ajuda{font-size:12px;line-height:1.35;margin:8px 0 10px}
+.operacao-acoes-novas{grid-template-columns:1fr 1fr 1fr}
+.operacao-acoes-novas .botao-mini{display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;min-height:40px}
+.historico-operacao{margin-top:10px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:12px;padding:10px}
+.historico-operacao summary{display:block;padding:0;cursor:pointer;font-weight:800;font-size:13px}
+.historico-operacao pre{font-size:12px;white-space:pre-wrap;margin:8px 0 0;color:#475569}
+.lista-simples{margin:8px 0 0;padding-left:18px;color:#475569}
+.lista-simples li{margin:4px 0}
+@media(max-width:430px){
+  .container{padding-left:10px;padding-right:10px}
+  .card-reserva{padding:14px}
+  .reserva-titulo-card{padding:16px;border-radius:18px}
+  .filtros-operacao-compactos{gap:6px}
+  .filtros-operacao-compactos label{font-size:11px;padding:8px 6px}
+  .linha-operacao summary{grid-template-columns:14px 46px minmax(0,1fr) 14px;padding:9px 10px}
+  .data-agenda{font-size:17px}
+  .info-agenda b{font-size:13px}
+  .info-agenda small{font-size:11px}
+  .preparo-acoes{padding:10px}
+  .operacao-acoes-novas{grid-template-columns:1fr;gap:8px}
+}
+
+.contrato-visual{display:grid;grid-template-columns:1fr;gap:12px;margin-bottom:14px}
+.contrato-visual .card p{font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+@media(max-width:520px){
+  table, thead, tbody, tr, th, td{max-width:100%}
+  .box table{display:block;overflow-x:auto;box-shadow:none;border-radius:0}
+  .contrato h2{font-size:18px}
+}
+
+.usuario-topo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.usuario-topo span {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  opacity: .9;
+}
+
+.usuario-online-card {
+  background: #fff;
+  border: 1px solid #d9e2ef;
+  border-radius: 16px;
+  padding: 12px 16px;
+  margin: 0 0 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.usuario-online-card small {
+  display: block;
+  color: #48607a;
+  font-size: 12px;
+}
+
+.usuario-online-card b {
+  font-size: 16px;
+}
+
+.usuario-online-card span {
+  color: #16a34a;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #24405f;
+}
+
+.form-grid input,
+.form-grid textarea {
+  width: 100%;
+  border: 1px solid #cfd9e6;
+  border-radius: 14px;
+  padding: 11px 12px;
+  font-size: 15px;
+  background: #fff;
+}
+
+.form-grid .campo-cheio,
+.form-grid button {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .usuario-topo span {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.botao-cliente-card{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  margin-top:12px;
+  padding:10px 14px;
+  border-radius:14px;
+  background:#ffffff;
+  color:#0f172a;
+  font-weight:800;
+  text-decoration:none;
+}
+.grid-dois{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:10px;
+}
+@media (max-width: 640px){
+  .grid-dois{grid-template-columns:1fr;}
+}
+
+.resumo-financeiro{
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:8px;
+  margin:10px 0;
+}
+.resumo-financeiro div{
+  background:#fff;
+  border:1px solid #dbe3ef;
+  border-radius:14px;
+  padding:10px;
+  box-shadow:0 6px 18px rgba(15,23,42,.05);
+}
+.resumo-financeiro small{
+  display:block;
+  color:#64748b;
+  font-size:11px;
+  font-weight:800;
+  text-transform:uppercase;
+  margin-bottom:4px;
+}
+.resumo-financeiro b{font-size:14px;white-space:nowrap}
+.resumo-mes div{background:#f8fafc}
+@media(max-width:700px){.resumo-financeiro{grid-template-columns:repeat(2,1fr)}}
+
+/* Financeiro: card abre os lançamentos para conciliação */
+.financeiro-detalhe{display:block;padding:0;overflow:hidden}
+.financeiro-detalhe summary{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px;cursor:pointer;list-style:none}
+.financeiro-detalhe summary::-webkit-details-marker{display:none}
+.financeiro-detalhe summary > div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.financeiro-lancamentos{border-top:1px solid var(--borda);padding:10px 14px 14px;display:flex;flex-direction:column;gap:10px;background:#f8fafc}
+.financeiro-lancamento{background:#fff;border:1px solid var(--borda);border-radius:14px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.botao-pequeno{border:0;border-radius:12px;background:#2563eb;color:#fff;font-weight:800;padding:9px 12px;cursor:pointer}
+.botao-secundario{display:flex;align-items:center;justify-content:center;text-decoration:none;border:1px solid var(--borda);border-radius:14px;padding:11px 12px;background:#fff;color:#0f172a;font-weight:800}
+.status.ok{background:#dcfce7;color:#166534;border:1px solid #bbf7d0;border-radius:999px;padding:6px 10px;font-weight:800;font-size:12px}
+
+/* Financeiro: edição e conciliação de lançamentos */
+.editar-pagamento{width:100%;margin-top:8px}
+.editar-pagamento>summary{list-style:none;cursor:pointer;text-align:center}
+.editar-pagamento>summary::-webkit-details-marker{display:none}
+.form-pagamento-inline{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.form-pagamento-inline label{display:flex;flex-direction:column;gap:3px;font-size:11px;font-weight:800;color:#16345f;text-transform:uppercase}
+.form-pagamento-inline input,.form-pagamento-inline select{width:100%;border:1px solid var(--borda);border-radius:10px;padding:9px;background:#fff;font-weight:700}
+.form-pagamento-inline button{grid-column:1/-1}
+.acoes-lancamento{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.botao-perigo{border:0;border-radius:10px;padding:10px 14px;background:#ef4444;color:#fff;font-weight:900;cursor:pointer}
+.botao-secundario.pequeno{display:block;padding:9px 12px;border-radius:10px;font-size:13px}
+@media (max-width:640px){
+  .financeiro-lancamento{align-items:stretch;flex-direction:column}
+  .form-pagamento-inline{grid-template-columns:1fr}
+}
+
+.acoes-card-inline{display:flex;align-items:center;gap:12px;}
+
+.dados-reserva-lista{display:grid;gap:8px}
+.dados-reserva-lista p{background:#f8fafc;border:1px solid #eef2f7;border-radius:14px;padding:10px;margin:0}
+.dados-reserva-lista small{display:block;color:#64748b;text-transform:uppercase;letter-spacing:.06em;font-size:11px;margin-bottom:3px}
+.dados-reserva-lista b{display:block;color:#0f172a;font-size:14px;line-height:1.35}
+
+
+/* ORION: filtros simples da agenda */
+.filtros-status-agenda{
+  grid-column:1 / -1;
+  display:grid;
+  grid-template-columns:1fr 1fr 1fr;
+  gap:8px;
+}
+.filtro-periodo .filtros-status-agenda label.check{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  padding:10px;
+  font-size:13px;
+  font-weight:800;
+}
+.filtros-status-agenda input{
+  width:auto;
+}
+.agenda-credito{
+  border-color:#f59e0b;
+}
+.agenda-cancelado{
+  opacity:.75;
+}
+.grid-acoes-mobile{
+  display:grid;
+  grid-template-columns:1fr 1fr 1fr;
+  gap:8px;
+}
+@media(max-width:520px){
+  .filtros-status-agenda,
+  .grid-acoes-mobile{
+    grid-template-columns:1fr;
+  }
+}
+
+
+/* Padronização dos botões pequenos em equipamentos e pagamentos */
+.link-botao,
+.remover-item-texto,
+.botao-perigo {
+  min-height: 38px;
+  border-radius: 10px;
+  padding: 9px 14px;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.remover-item-texto,
+.botao-perigo {
+  background: #dc2626;
+  color: #fff;
+}
+
+/* Alertas visuais de contrato nas listas */
+.card-lista.card-rascunho,
+.linha-agenda.card-rascunho{
+  background:#fee2e2 !important;
+  border-color:#fca5a5 !important;
+}
+.card-lista.card-nao-aceito,
+.linha-agenda.card-nao-aceito{
+  background:#fef3c7 !important;
+  border-color:#fbbf24 !important;
+}
+.form-excluir-contrato{margin-top:12px;}
+.botao-enviando{opacity:.65;cursor:wait;}
+
+.pagamento-consulta{align-items:flex-start}
+.pagamento-detalhes-consulta{margin-top:8px;display:grid;gap:3px;font-size:12px;color:#475569;line-height:1.35}
+.pagamento-detalhes-consulta span{display:block}
+.pagamento-detalhes-consulta strong{color:#0f172a}
+
+
+/* Camada global de carregamento: reduz a sensação de travamento em consultas lentas */
+.app-loading{
+  position:fixed;
+  inset:0;
+  z-index:9999;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:24px;
+  background:rgba(248,250,252,.78);
+  backdrop-filter:blur(8px);
+  opacity:0;
+  pointer-events:none;
+  transition:opacity .18s ease;
+}
+.app-loading.ativo{opacity:1;pointer-events:all}
+.app-loading-card{
+  width:min(360px,100%);
+  background:#fff;
+  border:1px solid #dbe5f4;
+  border-radius:22px;
+  box-shadow:0 24px 70px rgba(15,23,42,.16);
+  padding:24px;
+  text-align:center;
+}
+.app-loading-spinner{
+  width:44px;
+  height:44px;
+  margin:0 auto 14px;
+  border-radius:999px;
+  border:4px solid #dbeafe;
+  border-top-color:#2563eb;
+  animation:appSpin .8s linear infinite;
+}
+.app-loading-card strong{display:block;font-size:18px;color:#0f172a;margin-bottom:6px}
+.app-loading-card span{display:block;font-size:14px;line-height:1.4;color:#64748b}
+.app-loading-bar{
+  height:8px;
+  overflow:hidden;
+  background:#eaf1ff;
+  border-radius:999px;
+  margin-top:18px;
+}
+.app-loading-bar i{
+  display:block;
+  width:42%;
+  height:100%;
+  border-radius:999px;
+  background:#2563eb;
+  animation:appLoadingBar 1.15s ease-in-out infinite;
+}
+@keyframes appSpin{to{transform:rotate(360deg)}}
+@keyframes appLoadingBar{
+  0%{transform:translateX(-110%)}
+  100%{transform:translateX(250%)}
+}
+@media(max-width:700px){
+  .app-loading{align-items:flex-end}
+  .app-loading-card{border-radius:22px 22px 0 0;margin-bottom:0}
+}
+
+.voltar-painel{display:inline-flex;align-items:center;background:#0f172a;color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;font-weight:600;margin-right:14px}
+.financeiro-corpo{grid-template-columns:68% 32%!important}
+.financeiro-banco{flex:1.15!important}
+.financeiro-sistema{flex:.85!important;max-height:max-content!important}
+.importar-direita{margin-left:auto;display:flex;gap:8px;align-items:center}
+.inline-form{display:flex;align-items:center}
+.coluna-vinculo{max-width:110px!important}
+
+
+/* Correção final da barra inferior no mobile */
+@media (max-width:700px){
+  body{
+    padding-bottom:calc(78px + env(safe-area-inset-bottom));
+  }
+
+  .nav-inferior{
+    position:fixed;
+    left:0;
+    right:0;
+    bottom:0;
+    z-index:999;
+    height:74px;
+    padding:4px 8px calc(5px + env(safe-area-inset-bottom));
+    box-sizing:border-box;
+    display:grid!important;
+    grid-template-columns:repeat(5,minmax(0,1fr));
+    align-items:center;
+    gap:2px;
+    background:#fff;
+    border-top:1px solid #e2e8f0;
+    box-shadow:0 -10px 24px rgba(15,23,42,.10);
+  }
+
+  .nav-inferior a,
+  .nav-inferior .nav-item{
+    min-width:0;
+    height:56px;
+    padding:4px 2px;
+    box-sizing:border-box;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:3px;
+    border-radius:14px;
+    color:#0f172a;
+    text-decoration:none;
+    font-size:19px;
+    line-height:1;
+    overflow:hidden;
+    white-space:nowrap;
+  }
+
+  .nav-inferior span{
+    display:block;
+    width:100%;
+    max-width:64px;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    text-align:center;
+    font-size:10px;
+    line-height:1.05;
+    font-weight:600;
+  }
+
+  .nav-inferior .ativo:not(.nav-principal){
+    background:#eef4ff;
+    color:#2563eb;
+    font-weight:800;
+  }
+
+  .nav-inferior .nav-principal{
+    width:52px;
+    height:52px;
+    margin:0 auto;
+    border-radius:16px;
+    background:var(--azul);
+    color:#fff;
+    font-size:30px;
+    box-shadow:0 10px 22px rgba(31,111,235,.34);
+    transform:translateY(-4px);
+  }
+
+  .nav-inferior .nav-principal span{
+    color:#fff;
+    font-size:10px;
+    font-weight:700;
+    max-width:48px;
+  }
+
+  .nav-inferior .nav-principal.ativo{
+    background:#1d4ed8;
+  }
+}
+
+
+.observacao-destaque{
+  color:#d32f2f;
+  font-size:.85rem;
+  font-weight:700;
+  margin-top:4px;
+  display:block;
+  white-space:pre-wrap;
+}
+.observacao-destaque small,
+.observacao-destaque b{
+  color:#d32f2f;
+  font-weight:700;
+}
+
+/* ORION painel: espaçamento e pendências recolhidas */
+.atalhos-home + .accordion{
+  margin-top:16px;
+}
+.pendencias-home{
+  display:grid;
+  gap:10px;
+}
+.pendencia-accordion{
+  margin-bottom:0;
+}
+.pendencia-accordion summary{
+  gap:12px;
+}
+.pendencia-accordion summary span{
+  flex:1;
+}
+.pendencia-accordion summary b{
+  min-width:30px;
+  height:26px;
+  padding:0 9px;
+  border-radius:999px;
+  background:#eef2ff;
+  color:#1e3a8a;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  font-size:13px;
+}
+.pendencia-accordion .lista-mobile{
+  display:grid;
+  gap:8px;
+  margin:0 14px 14px;
+}
+.pendencia-accordion .card-lista{
+  box-shadow:none;
+  padding:13px 14px;
+}
+.pendencia-vazia{
+  box-shadow:none;
+  background:#f8fafc;
+  margin:0;
+  padding:12px 14px;
+}
+.pendencia-vazia p{
+  margin:0;
+  color:#64748b;
+  font-size:14px;
+}
+.card-sinal{
+  border-color:#f59e0b;
+  background:#fffbeb;
+}
+.card-operacao{
+  border-color:#fb7185;
+  background:#fff1f2;
+}
+.card-financeiro{
+  border-color:#38bdf8;
+  background:#f0f9ff;
+}
+
+/* ORION topo: menu lateral/dropdown no lugar do sair */
+.menu-topo{position:relative}
+.menu-topo summary{list-style:none;cursor:pointer;color:#fff;background:rgba(255,255,255,.12);border-radius:999px;width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900}
+.menu-topo summary::-webkit-details-marker{display:none}
+.menu-topo-card{position:absolute;right:0;top:46px;width:min(82vw,280px);background:#fff;color:#172033;border:1px solid #e5e7eb;border-radius:18px;box-shadow:0 18px 42px rgba(15,23,42,.24);padding:10px;display:grid;gap:4px;z-index:80}
+.menu-topo-card strong{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#64748b;padding:10px 10px 4px}
+.menu-topo-card a{color:#172033;text-decoration:none;padding:11px 10px;border-radius:12px;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px}
+.menu-topo-card a:hover{background:#f1f5f9}
+.menu-topo-card .menu-sair{border-top:1px solid #eef2f7;margin-top:6px;color:#b91c1c}
+.alerta{border-radius:14px;padding:12px 14px;margin:0 0 12px;font-weight:800;font-size:14px}
+.alerta.erro{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
+.alerta.ok{background:#ecfdf5;border:1px solid #bbf7d0;color:#166534}
+.formulario-mobile{display:grid;gap:4px}
+@media(max-width:420px){.usuario-topo{gap:6px}.usuario-topo span{max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.menu-topo summary{width:36px;height:36px}}
+
+/* Ajuste ORION: texto do botão principal inferior */
+.nav-inferior .nav-principal span{
+  font-size:10px;
+  line-height:1.05;
+  text-align:center;
+}
+
+.retirada-obrigatoria-box{
+  background:#fffbeb;
+  border:1px solid #fde68a;
+  border-radius:16px;
+  padding:12px;
+  margin:12px 0;
+}
+.retirada-obrigatoria-mini{
+  display:block;
+  color:#92400e;
+  font-weight:800;
+}
+.alerta-retirada-obrigatoria{
+  background:#fffbeb;
+  border:1px solid #fde68a;
+  color:#92400e;
+  border-radius:14px;
+  padding:10px 12px;
+  margin:10px 0;
+}
+.alerta-retirada-obrigatoria b,
+.alerta-retirada-obrigatoria span{
+  display:block;
+}
+
+.enderecos-encontrados{padding:12px;background:#f8fafc;border:1px solid #dbe3ee;border-radius:14px;margin-bottom:14px}.endereco-opcao{display:block;width:100%;text-align:left;margin:7px 0;background:#fff;color:#334155;border:1px solid #cbd5e1}.campo-travado{background:#f1f5f9!important;color:#475569}.contatos-whatsapp-operacao{display:none}.responsavel-retirada-box{margin-top:12px;padding:12px;background:#fff7ed;border:1px solid #fed7aa;border-radius:14px}
+
+
+/* Conect 21: seleção compacta de endereços e responsável pela retirada */
+.enderecos-encontrados{padding:12px;background:#f8fafc;border:1px solid #dbe3ee;border-radius:14px;margin-bottom:14px}
+.enderecos-encontrados label{display:block;margin:0 0 7px;font-weight:800}
+.endereco-select{width:100%;margin:0 0 9px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.botao-novo-endereco{width:100%;margin:0;background:#fff;color:#0f5fd7;border:1px solid #93c5fd;font-weight:800}
+.responsavel-retirada-box{margin-top:12px;padding:12px;background:#fff8dc;border:1px solid #f3d66d;border-radius:14px}
+.responsavel-retirada-box summary{font-weight:900;font-size:16px;line-height:1.2;cursor:default;list-style:none;margin-bottom:8px}
+.responsavel-retirada-box summary::-webkit-details-marker{display:none}
+.responsavel-retirada-box .texto-discreto{margin:0 0 10px;line-height:1.35}
+.responsavel-retirada-box .linha{align-items:end;gap:10px}
+.responsavel-retirada-box .linha>div{min-width:0}
+.botao-salvar-responsavel{width:100%;margin-top:8px;justify-content:center}
+@media(max-width:600px){.responsavel-retirada-box .linha{display:grid;grid-template-columns:1fr}.responsavel-retirada-box input{width:100%}.responsavel-retirada-box summary{white-space:normal}}
+
+/* Áreas de trabalho */
+.grade-permissoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:12px}
+.grade-permissoes .check{margin:0;padding:12px;border:1px solid #e2e8f0;border-radius:12px;background:#fff}
+.acesso-negado{max-width:560px;margin:48px auto;text-align:center;padding:36px}
+.icone-acesso-negado{font-size:48px;margin-bottom:8px}
+
+
+/* ORION refinamento visual: navegação, usuários, botões e retirada */
+.nav-inferior{
+  grid-template-columns:repeat(5,1fr);
+}
+
+/* Tela de usuários */
+.usuarios-empresa-box{padding:20px}
+.cabecalho-secao-usuarios{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.cabecalho-secao-usuarios h2{margin:3px 0 0}
+.form-usuario-organizado{display:grid;gap:2px}
+.bloco-permissoes{margin-top:10px;background:#f8fafc;border:1px solid #e2e8f0}
+.bloco-permissoes h3{margin:0 0 4px}
+.grade-permissoes{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grade-permissoes .check{min-height:46px;transition:border-color .15s ease,background .15s ease,box-shadow .15s ease}
+.grade-permissoes .check:has(input:checked){background:#eff6ff;border-color:#93c5fd;box-shadow:0 0 0 2px rgba(59,130,246,.08)}
+.acoes-usuario-form{display:flex;justify-content:flex-end;gap:10px;margin:2px 0 0}
+.acoes-usuario-form button{min-width:150px}
+.separador-usuarios{height:1px;background:#e2e8f0;margin:22px 0 16px}
+.titulo-lista-usuarios{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.titulo-lista-usuarios h3{margin:0;font-size:17px}
+.titulo-lista-usuarios span{min-width:28px;height:28px;border-radius:999px;background:#eef2ff;color:#1e3a8a;display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:900}
+.lista-usuarios-organizada{display:grid;gap:10px}
+.lista-usuarios-organizada .card-lista{padding:15px 16px;box-shadow:none;border-color:#dfe5ee}
+.lista-usuarios-organizada .card-lista>div:first-child{gap:5px}
+.lista-usuarios-organizada .card-lista small{line-height:1.45}
+.acoes-usuario{display:flex!important;flex-direction:row!important;align-items:center;gap:7px!important}
+.acao-icone{width:38px!important;height:38px!important;min-height:38px!important;padding:0!important;border-radius:12px!important;background:#fff!important;color:#166534!important;border:1px solid #86efac!important;text-decoration:none!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;font-size:16px!important}
+.acao-icone[title*="Excluir"]{color:#b91c1c!important;border-color:#fecaca!important}
+.acao-icone:hover{background:#f8fafc!important;transform:translateY(-1px)}
+
+/* Responsável pela retirada: título e formulário em uma linha quando houver espaço */
+.responsavel-retirada-box summary{white-space:nowrap}
+.linha-responsavel-retirada{display:grid;grid-template-columns:minmax(180px,1.35fr) minmax(170px,1fr) auto;gap:10px;align-items:end}
+.linha-responsavel-retirada .campo-responsavel{min-width:0}
+.linha-responsavel-retirada label{margin-top:0}
+.linha-responsavel-retirada input{width:100%}
+.linha-responsavel-retirada .botao-salvar-responsavel{width:auto;margin:0;min-height:46px}
+
+/* Botões ainda não cobertos pelo tema */
+input[type="submit"],
+input[type="button"],
+button[type="submit"],
+button[type="button"],
+.acoes-formulario button,
+.acao-icone{
+  font-family:inherit;
+}
+.botao-secundario,
+button.botao-secundario{
+  background:#fff!important;
+  color:#334155!important;
+  border-color:#cbd5e1!important;
+}
+.principal,
+button.principal{
+  background:#16a34a!important;
+  color:#fff!important;
+  border-color:#16a34a!important;
+}
+
+@media(max-width:700px){
+  .grade-permissoes{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .acoes-usuario-form{display:grid;grid-template-columns:1fr 1fr}
+  .acoes-usuario-form button{width:100%;min-width:0}
+  .linha-responsavel-retirada{grid-template-columns:1fr 1fr}
+  .linha-responsavel-retirada .botao-salvar-responsavel{grid-column:1/-1;width:100%}
+}
+@media(max-width:430px){
+  .usuarios-empresa-box{padding:15px}
+  .grade-permissoes{grid-template-columns:1fr 1fr;gap:8px}
+  .grade-permissoes .check{padding:10px;font-size:12px}
+  .acoes-usuario-form{grid-template-columns:1fr}
+  .linha-responsavel-retirada{grid-template-columns:1fr}
+  .linha-responsavel-retirada .botao-salvar-responsavel{grid-column:auto}
+  .responsavel-retirada-box summary{font-size:15px;white-space:nowrap}
+}
+
+
+/* PWA: instalação do Conect pelo menu superior */
+.menu-topo-card .menu-instalar{
+  width:100%;
+  min-height:auto;
+  margin:0;
+  padding:11px 10px!important;
+  border:0!important;
+  border-radius:12px!important;
+  background:transparent!important;
+  color:#172033!important;
+  box-shadow:none!important;
+  font-size:15px!important;
+  font-weight:800!important;
+  line-height:1.2!important;
+  display:flex!important;
+  align-items:center;
+  justify-content:flex-start!important;
+  gap:8px!important;
+  text-align:left;
+}
+.menu-topo-card .menu-instalar:hover{
+  transform:none!important;
+  background:#f1f5f9!important;
+  box-shadow:none!important;
+}
+.menu-topo-card .menu-instalar[hidden]{display:none!important;}
+
+.card-contrato-envio{
+  border-color:#22c55e;
+  background:#f0fdf4;
+}
+.card-contrato-info{
+  flex:1;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  color:inherit;
+  text-decoration:none;
+}
+.botao-enviar-contrato{
+  flex:0 0 auto;
+  border-radius:12px;
+  background:#16a34a;
+  color:#fff;
+  text-decoration:none;
+  font-weight:800;
+  font-size:13px;
+  padding:10px 12px;
+  white-space:nowrap;
+}
+@media (max-width:520px){
+  .card-contrato-envio{
+    align-items:stretch;
+    flex-direction:column;
+  }
+  .botao-enviar-contrato{
+    text-align:center;
+  }
+}
+
+
+/* ===== Carteira Humiat: componente isolado do painel ===== */
+.humiat-wallet-card{margin:0 0 10px;background:#fff;border:1px solid #e5e7eb;border-radius:22px;box-shadow:0 10px 28px rgba(15,23,42,.07);overflow:hidden}
+.humiat-wallet-top{display:grid;grid-template-columns:170px minmax(280px,1fr) 190px;align-items:center;gap:24px;padding:24px 28px;background:linear-gradient(100deg,#fffdf5 0%,#fff 58%,#f8fffb 100%)}
+.humiat-brand-block{text-align:center}.humiat-brand-name{margin-top:6px;font-weight:900;letter-spacing:1px;color:#c88900;font-size:22px}
+.humiat-coin{width:112px;height:112px;border-radius:50%;margin:auto;display:grid;place-items:center;position:relative;background:radial-gradient(circle at 35% 28%,#fff1a8 0 8%,#f6c643 30%,#d99700 68%,#ad7100 100%);border:7px solid #e4a30c;box-shadow:inset 0 0 0 5px #ffd75a,0 7px 14px rgba(180,115,0,.2)}
+.humiat-coin:before{content:'♛';position:absolute;top:-34px;font-size:34px;color:#d99a00;text-shadow:0 2px 0 #ffe076}.humiat-coin span{font-size:58px;font-weight:1000;color:#9a5f00;text-shadow:0 2px 0 #ffd86b}
+.humiat-balance-block h2{margin:0;color:#0f172a;font-size:22px}.humiat-balance-block>p{margin:4px 0 14px;color:#64748b}
+.humiat-balance-lines{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}.humiat-balance-lines>div{padding:10px 12px;border-radius:13px;background:#f8fafc;border:1px solid #eef2f7}.humiat-balance-lines span{display:block;font-size:12px;color:#64748b;font-weight:700}.humiat-balance-lines strong{display:block;margin-top:2px;font-size:25px;color:#0f9f4f}
+.humiat-wallet-actions{display:flex;gap:10px;flex-wrap:wrap}.humiat-btn-buy,.humiat-btn-statement{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 16px;border-radius:10px;text-decoration:none;font-weight:800}.humiat-btn-buy{background:#12a94f;color:#fff;box-shadow:0 5px 12px rgba(18,169,79,.22)}.humiat-btn-statement{background:#fff;color:#0f172a;border:1px solid #d8dee8;box-shadow:0 3px 8px rgba(15,23,42,.05)}
+.humiat-wallet-symbol{display:flex;justify-content:center}.wallet-shape{width:126px;height:92px;border-radius:18px 18px 24px 24px;background:linear-gradient(145deg,#11a876,#07865f);position:relative;box-shadow:inset -10px -10px 18px rgba(0,0,0,.08),0 12px 24px rgba(5,120,85,.18)}.wallet-shape:after{content:'';position:absolute;right:-12px;top:29px;width:34px;height:38px;border-radius:10px;background:#087f67;border:2px solid rgba(255,255,255,.2)}.wallet-shape i{position:absolute;top:-20px;width:43px;height:43px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(#ffd95d,#d99600);border:3px solid #efb21d;color:#9b6100;font-style:normal;font-weight:1000}.wallet-shape i:first-child{left:24px}.wallet-shape i:last-child{left:64px;top:-11px}
+.humiat-wallet-stats{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #eef2f7}.humiat-stat{display:grid;grid-template-columns:54px 1fr;gap:14px;padding:18px 22px}.humiat-stat+.humiat-stat{border-left:1px solid #e9eef5}.humiat-stat-icon{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:25px;background:#e9f9ef}.humiat-stat-paid .humiat-stat-icon{background:#eaf2ff}.humiat-stat-content{display:flex;flex-direction:column}.humiat-stat-content>b{font-size:16px;color:#0f9f4f}.humiat-stat-paid .humiat-stat-content>b{color:#135bc5}.humiat-stat-content>small{color:#64748b;margin-top:2px}.humiat-stat-content>strong{font-size:30px;color:#0f172a;margin-top:7px;line-height:1}.humiat-stat-content>span{font-size:12px;color:#475569;margin-top:5px}.humiat-stat-content>em{font-style:normal;text-align:center;margin-top:10px;padding:7px 9px;border-radius:8px;background:#e9f9ef;color:#0c9747;font-size:12px;font-weight:800}.humiat-stat-paid .humiat-stat-content>em{background:#eaf2ff;color:#145dcc}.humiat-progress{height:8px;border-radius:99px;background:#e9edf3;margin-top:12px;overflow:hidden}.humiat-progress i{display:block;height:100%;border-radius:99px;background:#11aa50}
+.humiat-rule-note{display:flex;align-items:center;gap:10px;margin:0 0 14px;padding:10px 14px;border:1px solid #cfe1ff;border-radius:13px;background:#f4f8ff;color:#1663cf}.humiat-rule-note>span{font-size:22px}.humiat-rule-note p{margin:0;font-size:12px;line-height:1.35}.humiat-rule-note b{font-weight:900}
+.humiat-page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:18px}.humiat-page-head h1{margin:5px 0 2px}.humiat-page-head p{margin:0;color:#64748b}.humiat-back{text-decoration:none;color:#2563eb;font-weight:800}.humiat-page-balance{background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:12px 18px;min-width:150px}.humiat-page-balance small{display:block;color:#64748b}.humiat-page-balance strong{display:block;font-size:26px;color:#0f9f4f}
+.humiat-extrato-list,.humiat-buy-card{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:18px;box-shadow:0 8px 24px rgba(15,23,42,.05)}.humiat-extrato-list h2{margin:0 0 10px;font-size:17px}.humiat-extrato-subtitle{margin-top:24px!important}.humiat-extrato-item{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 2px;border-bottom:1px solid #eef2f7}.humiat-extrato-item>div:first-child{display:flex;flex-direction:column}.humiat-extrato-item small{color:#64748b;margin-top:3px}.humiat-extrato-value{text-align:right;display:flex;flex-direction:column}.humiat-extrato-value.entrada strong{color:#0f9f4f}.humiat-extrato-value.saida strong{color:#dc2626}.humiat-extrato-value.gratis strong{color:#0f9f4f}.humiat-empty{padding:18px;text-align:center;color:#64748b;background:#f8fafc;border-radius:12px}
+.humiat-buy-card{text-align:center;max-width:620px;margin:auto}.humiat-buy-icon{width:86px;height:86px;border-radius:50%;margin:0 auto 12px;display:grid;place-items:center;background:linear-gradient(#ffe47b,#d99b08);border:5px solid #f2b827;color:#985e00;font-size:42px;font-weight:1000}.humiat-buy-card p{color:#475569;line-height:1.5}.humiat-buy-info{display:flex;flex-direction:column;gap:5px;text-align:left;margin:18px 0;padding:14px;border-radius:12px;background:#f8fafc;border:1px solid #e5e7eb}.humiat-buy-info span{color:#64748b}.humiat-buy-extrato{width:100%;box-sizing:border-box}
+@media(max-width:720px){
+  .humiat-wallet-card{border-radius:18px;margin-bottom:8px}
+  .humiat-wallet-top{grid-template-columns:78px 1fr;gap:12px;padding:18px 14px}.humiat-wallet-symbol{display:none}.humiat-brand-name{font-size:13px}.humiat-coin{width:67px;height:67px;border-width:4px;box-shadow:inset 0 0 0 3px #ffd75a}.humiat-coin:before{top:-23px;font-size:23px}.humiat-coin span{font-size:36px}
+  .humiat-balance-block h2{font-size:19px}.humiat-balance-block>p{font-size:12px;margin-bottom:9px}.humiat-balance-lines{gap:6px;margin-bottom:10px}.humiat-balance-lines>div{padding:7px 8px}.humiat-balance-lines span{font-size:10px}.humiat-balance-lines strong{font-size:20px}.humiat-wallet-actions{gap:7px}.humiat-btn-buy,.humiat-btn-statement{min-height:38px;padding:0 10px;font-size:12px}
+  .humiat-wallet-stats{grid-template-columns:1fr 1fr}.humiat-stat{grid-template-columns:1fr;padding:13px 10px;gap:6px}.humiat-stat-icon{width:38px;height:38px;font-size:19px}.humiat-stat-content>b{font-size:13px}.humiat-stat-content>small,.humiat-stat-content>span{font-size:10px}.humiat-stat-content>strong{font-size:25px;margin-top:4px}.humiat-stat-content>em{font-size:10px;padding:6px 5px}.humiat-progress{margin-top:8px;height:6px}
+  .humiat-rule-note{padding:9px 10px;margin-bottom:12px}.humiat-rule-note>span{font-size:18px}.humiat-rule-note p{font-size:10px}
+  .humiat-page-head{align-items:stretch;flex-direction:column}.humiat-page-balance{min-width:0}.humiat-extrato-item{align-items:flex-start}.humiat-extrato-value{min-width:78px}
+}
+@media(max-width:390px){.humiat-wallet-top{grid-template-columns:66px 1fr;padding:16px 10px}.humiat-coin{width:56px;height:56px}.humiat-coin span{font-size:30px}.humiat-brand-name{font-size:11px}.humiat-balance-block h2{font-size:17px}.humiat-wallet-actions{flex-direction:column}.humiat-btn-buy,.humiat-btn-statement{width:100%;box-sizing:border-box}.humiat-wallet-stats{grid-template-columns:1fr}.humiat-stat+.humiat-stat{border-left:0;border-top:1px solid #e9eef5}}
+
+
+/* Resumo do extrato Humiat — regra 1 H = 1 contrato */
+.humiat-extrato-resumo{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px}
+.humiat-extrato-resumo>div{background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:14px;box-shadow:0 6px 18px rgba(15,23,42,.04);display:flex;flex-direction:column;gap:5px}
+.humiat-extrato-resumo small{color:#64748b;font-size:12px}.humiat-extrato-resumo strong{font-size:20px;color:#0f172a}
+@media(max-width:700px){.humiat-extrato-resumo{grid-template-columns:1fr 1fr}.humiat-extrato-resumo>div{padding:12px}.humiat-extrato-resumo strong{font-size:17px}}
+
+/* Responsável de atendimento: informação compacta, sem aumentar o card */
+.responsavel-card-mini{font-size:11px!important;color:#475569!important;font-weight:800;line-height:1.15!important;margin-top:3px!important}
+
+/* CONECT 2026-07-24: linguagem visual unificada de ícones */
+.bi{font-style:normal;line-height:1;vertical-align:-.08em}
+.menu-topo summary .bi{font-size:24px}
+.menu-topo-card a,.menu-topo-card button{display:flex;align-items:center;gap:10px}
+.menu-topo-card .bi{width:18px;text-align:center;font-size:17px;color:#2563eb}
+.nav-inferior .nav-item>.bi{font-size:21px;line-height:1;color:#334155}
+.nav-inferior .nav-item.ativo>.bi{color:#2563eb}
+.card-atalho>span .bi,.atalho-card>span .bi{font-size:24px;color:#2563eb}
+.humiat-stat-icon .bi{font-size:22px}
+.status-disponivel{color:#16a34a}.status-atencao{color:#d97706}.status-conflito,.status-indisponivel{color:#dc2626}
+.acao-icone .bi,.botao-icone .bi{font-size:16px}
+
+/* CONECT 2026-07-24 — fluxo principal e WhatsApp responsivos */
+.nav-inferior.nav-fluxo{
+  display:grid !important;
+  grid-template-columns:repeat(6,minmax(0,1fr)) !important;
+  align-items:stretch !important;
+  gap:0 !important;
+  padding:8px max(10px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left)) !important;
+}
+.nav-inferior.nav-fluxo .nav-item{
+  min-width:0 !important;
+  min-height:58px !important;
+  padding:5px 3px !important;
+  display:flex !important;
+  flex-direction:column !important;
+  align-items:center !important;
+  justify-content:center !important;
+  gap:5px !important;
+  text-align:center !important;
+}
+.nav-inferior.nav-fluxo .nav-item>.bi{
+  font-size:21px !important;
+  line-height:1 !important;
+}
+.nav-inferior.nav-fluxo .nav-item>span{
+  display:block !important;
+  max-width:100% !important;
+  font-size:10px !important;
+  line-height:1.08 !important;
+  white-space:normal !important;
+  overflow-wrap:anywhere;
+}
+.nav-inferior.nav-fluxo .nav-principal{
+  border-radius:12px !important;
+}
+.nav-inferior.nav-fluxo .nav-principal>.bi{
+  font-size:21px !important;
+}
+
+/* WhatsApp: mantém ícone vetorial, texto alinhado e dimensão estável em PC/celular */
+a.botao-whats,.botao-whats,.botao-whats-btn,
+a.botao-enviar-contrato,.botao-enviar-contrato{
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  gap:8px !important;
+}
+a.botao-whats .bi-whatsapp,.botao-whats .bi-whatsapp,.botao-whats-btn .bi-whatsapp,
+a.botao-enviar-contrato .bi-whatsapp,.botao-enviar-contrato .bi-whatsapp{
+  flex:0 0 auto !important;
+  width:1em !important;
+  height:1em !important;
+  font-size:1.1em !important;
+  line-height:1 !important;
+}
+a.botao-whats span,.botao-whats span,.botao-whats-btn span{
+  min-width:0;
+  line-height:1.2;
+}
+.atalhos-home .cartao-acao>span .bi{
+  font-size:24px !important;
+  color:#2563eb !important;
+}
+
+/* Desktop: barra centralizada e legível sem virar botões gigantes */
+@media (min-width: 769px){
+  .nav-inferior.nav-fluxo{
+    max-width:980px !important;
+    left:50% !important;
+    right:auto !important;
+    transform:translateX(-50%) !important;
+    border-radius:20px 20px 0 0 !important;
+  }
+  .nav-inferior.nav-fluxo .nav-item>span{font-size:11px !important;}
+}
+/* Celular: seis etapas cabem na largura, sem sobreposição nem quebra do card */
+@media (max-width: 768px){
+  .container-app{padding-bottom:92px !important;}
+  .nav-inferior.nav-fluxo{
+    width:100% !important;
+    max-width:none !important;
+  }
+  .nav-inferior.nav-fluxo .nav-item{
+    min-height:60px !important;
+    padding:5px 1px !important;
+  }
+  .nav-inferior.nav-fluxo .nav-item>.bi{font-size:19px !important;}
+  .nav-inferior.nav-fluxo .nav-item>span{font-size:8.5px !important;}
+  a.botao-whats,.botao-whats,.botao-whats-btn{
+    width:100% !important;
+    max-width:100% !important;
+    white-space:normal !important;
+  }
+}
+@media (max-width: 390px){
+  .nav-inferior.nav-fluxo .nav-item>.bi{font-size:18px !important;}
+  .nav-inferior.nav-fluxo .nav-item>span{font-size:8px !important;}
+}
+
+
+/* CONECT 2026-07-24 — pendências agrupadas por etapa */
+.atencao-titulo{margin-bottom:10px}
+.pendencias-agrupadas{display:grid;gap:10px}
+.pendencia-grupo{
+  margin:0!important;
+  border:1px solid #e2e8f0!important;
+  border-radius:18px!important;
+  background:#fff!important;
+  overflow:hidden;
+  box-shadow:0 8px 22px rgba(15,23,42,.05)
+}
+.pendencia-grupo>summary{
+  display:grid!important;
+  grid-template-columns:42px minmax(0,1fr) auto auto;
+  align-items:center;
+  gap:12px;
+  min-height:72px;
+  padding:12px 16px!important;
+  cursor:pointer;
+  list-style:none
+}
+.pendencia-grupo>summary::-webkit-details-marker{display:none}
+.pendencia-grupo-icone{
+  width:42px;height:42px;border-radius:12px;
+  background:#eff6ff;display:flex;align-items:center;justify-content:center;
+  color:#2563eb;font-size:21px
+}
+.pendencia-grupo-texto{display:flex;flex-direction:column;gap:3px;min-width:0}
+.pendencia-grupo-texto>b{font-size:16px;color:#0f172a}
+.pendencia-grupo-texto>small{font-size:12px;color:#64748b;white-space:normal}
+.pendencia-grupo-contador{
+  min-width:30px;height:30px;padding:0 8px;border-radius:999px;
+  background:#eff6ff;color:#1d4ed8;
+  display:flex;align-items:center;justify-content:center;font-size:13px
+}
+.pendencia-grupo>summary:after{
+  content:"\F282";
+  font-family:"bootstrap-icons";
+  font-size:13px;color:#64748b;margin-left:2px
+}
+.pendencia-grupo[open]>summary:after{transform:rotate(180deg)}
+.pendencia-grupo-conteudo{padding:0 14px 14px;border-top:1px solid #f1f5f9}
+.pendencia-grupo-conteudo h3{
+  font-size:12px;text-transform:uppercase;letter-spacing:.04em;
+  color:#64748b;margin:14px 2px 7px
+}
+.pendencias-tudo-certo{
+  display:flex;align-items:center;gap:12px;padding:16px;
+  border:1px solid #dcfce7;border-radius:16px;background:#f0fdf4;color:#166534
+}
+.pendencias-tudo-certo>.bi{font-size:24px}
+.pendencias-tudo-certo div{display:flex;flex-direction:column}
+.pendencias-tudo-certo small{color:#4b5563;margin-top:2px}
+
+@media(min-width:769px){
+  .pendencias-agrupadas{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pendencia-grupo[open]{grid-column:1/-1}
+  .pendencias-tudo-certo{grid-column:1/-1}
+}
+@media(max-width:768px){
+  .pendencia-grupo>summary{
+    min-height:68px;padding:11px 13px!important;
+    grid-template-columns:38px minmax(0,1fr) auto auto;gap:9px
+  }
+  .pendencia-grupo-icone{width:38px;height:38px;font-size:19px}
+  .pendencia-grupo-texto>b{font-size:15px}
+  .pendencia-grupo-texto>small{font-size:11px}
+  .pendencia-grupo-conteudo{padding:0 10px 10px}
+}
+/* Central de Inteligência Logística */
+.inteligencia-wrap{max-width:1180px;margin:0 auto;padding:22px 16px 100px}.intel-hero{display:flex;justify-content:space-between;gap:20px;align-items:center;padding:26px;border-radius:24px;background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;margin-bottom:18px}.intel-hero h1{margin:4px 0 7px;font-size:clamp(24px,4vw,38px)}.intel-hero p{margin:0;color:#dbeafe}.intel-kicker{text-transform:uppercase;letter-spacing:.12em;font-size:11px;font-weight:800;color:#93c5fd}.intel-saldo{min-width:135px;text-align:center;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);padding:14px;border-radius:18px}.intel-saldo small,.intel-saldo span{display:block}.intel-saldo strong{display:block;font-size:34px}.intel-grid{display:grid;grid-template-columns:1.2fr .8fr;gap:16px}.intel-card{background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:20px;box-shadow:0 10px 30px rgba(15,23,42,.06);margin-bottom:16px}.intel-card.destaque{border-color:#bfdbfe}.intel-card-title{display:flex;gap:12px;align-items:flex-start;margin-bottom:16px}.intel-card-title>i{font-size:24px;color:#2563eb}.intel-card-title h2{margin:0 0 4px}.intel-card-title p{margin:0;color:#64748b}.intel-form{display:grid;gap:12px}.intel-form.duas-colunas{grid-template-columns:1fr 1fr}.intel-form label{display:grid;gap:6px;font-size:13px;font-weight:700;color:#334155}.intel-form input,.intel-form select{width:100%;min-height:42px;border:1px solid #cbd5e1;border-radius:11px;padding:9px 11px;background:#fff}.intel-form .span2{grid-column:1/-1}.intel-form.linha{grid-template-columns:1fr 150px auto;align-items:center}.intel-preview{display:flex;align-items:baseline;gap:8px;background:#eff6ff;padding:12px;border-radius:12px}.intel-preview strong{font-size:24px;color:#1d4ed8}.intel-card details{border-top:1px solid #e2e8f0;padding:14px 0}.intel-card details:first-child{border-top:0}.intel-card summary{cursor:pointer;font-weight:800;margin-bottom:12px}.chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.chips span{background:#f1f5f9;border-radius:999px;padding:6px 10px;font-size:12px}.alerta{padding:12px 14px;border-radius:12px;margin-bottom:14px}.alerta.erro{background:#fef2f2;color:#b91c1c}.alerta.sucesso{background:#f0fdf4;color:#15803d}.inteligencia-wrap .status-pill{display:inline-flex;padding:5px 9px;border-radius:999px;background:#f1f5f9;text-transform:capitalize;font-size:12px}.status-pill.concluida{background:#dcfce7;color:#166534}.intel-hero.compacto{padding:20px}.voltar{color:#bfdbfe;text-decoration:none}.metricas-rota{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}.metricas-rota>div{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:15px}.metricas-rota span{display:block;color:#64748b;font-size:12px}.metricas-rota strong{display:block;margin-top:5px;font-size:20px}.acoes-rota{display:flex;align-items:center;gap:14px;margin:15px 0}.acoes-rota span{color:#64748b;font-size:13px}.timeline-rota{display:grid;gap:12px}.parada-rota{display:grid;grid-template-columns:48px 1fr;gap:12px}.parada-rota .ordem{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:#dbeafe;color:#1d4ed8;font-weight:900}.parada-corpo{background:#fff;border:1px solid #e2e8f0;border-left:5px solid #22c55e;border-radius:16px;padding:15px}.parada-rota.atencao .parada-corpo{border-left-color:#f59e0b}.parada-rota.atrasado .parada-corpo{border-left-color:#ef4444}.parada-rota.concluida{opacity:.7}.parada-topo{display:flex;justify-content:space-between;gap:12px}.parada-topo h3{margin:5px 0}.tipo{font-size:11px;text-transform:uppercase;font-weight:900;padding:4px 7px;border-radius:999px;background:#e0f2fe;color:#0369a1}.tipo.retirada{background:#fef3c7;color:#92400e}.tipo.loja{background:#ede9fe;color:#6d28d9}.horario{text-align:right}.horario small{display:block;color:#64748b}.horario strong{font-size:22px}.endereco{color:#475569}.dados-parada{display:flex;gap:8px;flex-wrap:wrap}.dados-parada span{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:5px 8px;font-size:12px}.motivo{font-size:13px;color:#475569}.acoes-parada{display:flex;gap:8px;flex-wrap:wrap}.concluido-ok{color:#15803d;font-weight:800}.table-responsive{overflow:auto}.table-responsive table{width:100%;border-collapse:collapse}.table-responsive th,.table-responsive td{padding:11px;border-bottom:1px solid #e2e8f0;text-align:left;white-space:nowrap}
+@media(max-width:800px){.intel-grid{grid-template-columns:1fr}.intel-hero{align-items:flex-start}.intel-saldo{min-width:105px}.metricas-rota{grid-template-columns:1fr 1fr}.intel-form.linha{grid-template-columns:1fr}.parada-topo{align-items:flex-start}.intel-form.duas-colunas{grid-template-columns:1fr}.intel-form .span2{grid-column:auto}}
+@media(max-width:520px){.intel-hero{padding:18px;flex-direction:column}.intel-saldo{width:100%;display:flex;align-items:center;justify-content:space-between}.intel-saldo small,.intel-saldo strong,.intel-saldo span{display:inline}.metricas-rota{grid-template-columns:1fr 1fr}.parada-rota{grid-template-columns:34px 1fr}.parada-rota .ordem{width:32px;height:32px}.parada-topo{display:block}.horario{text-align:left;margin-top:8px}}
+/* Central de Inteligência Logística v2 */
+.intel-page{display:block!important;visibility:visible!important;opacity:1!important;min-height:400px}.intel-actions-grid{display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:14px;margin:16px 0}.intel-action{display:flex;align-items:center;gap:13px;background:#fff;border:1px solid #dbe3ef;border-radius:18px;padding:18px;color:#0f172a;text-decoration:none;box-shadow:0 7px 24px rgba(15,23,42,.06)}.intel-action>i:first-child{font-size:25px;color:#2563eb}.intel-action>div{flex:1;display:grid;gap:4px}.intel-action strong{font-size:16px}.intel-action span{font-size:12px;color:#64748b}.intel-action.principal{background:linear-gradient(135deg,#eff6ff,#fff);border-color:#93c5fd}.intel-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}.intel-metrics article{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:16px;display:grid;gap:5px}.intel-metrics i{font-size:21px;color:#2563eb}.intel-metrics span{font-size:12px;color:#64748b}.intel-metrics strong{font-size:25px}.intel-metrics .metric-alert{border-color:#fecaca;background:#fff7f7}.intel-metrics .metric-alert i,.intel-metrics .metric-alert strong{color:#dc2626}.intel-notice{display:flex;align-items:center;gap:14px;background:#fffbeb;border:1px solid #fde68a;border-radius:18px;padding:16px;margin:16px 0}.intel-notice>i{font-size:25px;color:#d97706}.intel-notice>div{flex:1}.intel-notice p{margin:3px 0 0;color:#78716c}.intel-section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}.intel-section-head h2{margin:0}.intel-section-head p{margin:4px 0 0;color:#64748b}.intel-section-head>a{font-weight:800;color:#2563eb;text-decoration:none}.intel-route-list{display:grid}.intel-route-row{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:14px 4px;border-bottom:1px solid #e2e8f0;text-decoration:none;color:#0f172a}.intel-route-row:last-child{border-bottom:0}.intel-route-row>div{display:grid;gap:5px}.intel-route-row>div:last-child{display:flex;align-items:center;gap:10px}.intel-route-row span{font-size:12px;color:#64748b}.intel-empty{display:grid;place-items:center;text-align:center;gap:7px;padding:35px;color:#64748b}.intel-empty i{font-size:30px}.intel-back{display:inline-flex;gap:7px;align-items:center;margin:4px 0 15px;color:#2563eb;text-decoration:none;font-weight:800}.intel-page-title{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:18px}.intel-page-title h1{margin:4px 0}.intel-page-title p{margin:0;color:#64748b}.intel-cost{background:#eff6ff;border:1px solid #bfdbfe;border-radius:17px;padding:11px 20px;text-align:center}.intel-cost small,.intel-cost span{display:block}.intel-cost strong{font-size:28px;color:#1d4ed8}.intel-filter-form{grid-template-columns:1fr 1fr auto;align-items:end}.intel-count{font-size:28px;color:#2563eb}.intel-candidate-list{display:grid;gap:8px}.intel-candidate{display:grid;grid-template-columns:38px 1fr auto;align-items:center;gap:10px;padding:11px;border:1px solid #e2e8f0;border-radius:13px}.intel-candidate>i{font-size:20px;color:#2563eb}.intel-candidate>div{display:grid;gap:3px}.intel-candidate span{font-size:12px;color:#64748b}.intel-confirm{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:14px;background:#f8fafc;border-radius:14px}.intel-confirm>div{display:grid}.intel-confirm span{font-size:12px;color:#64748b}.intel-config-grid{display:grid;grid-template-columns:1.3fr .7fr;gap:16px}.intel-vehicle-list{display:grid;gap:8px;margin-top:16px}.intel-vehicle-list>div{display:grid;grid-template-columns:30px 1fr auto;align-items:center;padding:11px;border:1px solid #e2e8f0;border-radius:12px}.intel-vehicle-list span{font-size:12px;color:#64748b}.intel-history-metrics{display:flex!important;flex-direction:row!important;align-items:center;gap:14px}.intel-history-metrics>span:not(.status-pill){font-weight:700;color:#334155}
+@media(max-width:850px){.intel-actions-grid,.intel-metrics,.intel-config-grid{grid-template-columns:1fr 1fr}.intel-actions-grid .principal{grid-column:1/-1}.intel-filter-form{grid-template-columns:1fr 1fr}.intel-filter-form button{grid-column:1/-1}.intel-history-row{align-items:flex-start}.intel-history-metrics{flex-wrap:wrap;justify-content:flex-end}}
+@media(max-width:560px){.inteligencia-wrap{padding:14px 12px 100px}.intel-hero{align-items:flex-start;padding:20px}.intel-hero .intel-saldo{min-width:96px}.intel-actions-grid,.intel-metrics,.intel-config-grid{grid-template-columns:1fr}.intel-actions-grid .principal{grid-column:auto}.intel-metrics{grid-template-columns:1fr 1fr}.intel-page-title{align-items:flex-start}.intel-filter-form,.intel-form.duas-colunas{grid-template-columns:1fr}.intel-form .span2{grid-column:auto}.intel-confirm{align-items:stretch;flex-direction:column}.intel-confirm button{width:100%}.intel-route-row,.intel-history-row{align-items:flex-start}.intel-history-metrics{display:grid!important;justify-items:end}.intel-notice{align-items:flex-start;flex-wrap:wrap}.intel-notice .botao{width:100%}}
+
+
+/* Reserva: indicadores legíveis e contrato automático pelo equipamento */
+.reserva-mobile-topo .status-grid-mobile{
+  align-items:stretch;
+}
+.reserva-mobile-topo .status-pill{
+  min-width:0;
+  min-height:60px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  text-align:center;
+  line-height:1.15;
+}
+.reserva-mobile-topo .status-pill small,
+.reserva-mobile-topo .status-pill b{
+  display:block;
+  width:100%;
+  margin:0;
+  overflow-wrap:normal;
+  word-break:normal;
+  white-space:nowrap;
+}
+.reserva-mobile-topo .status-pill small{font-size:11px;}
+.reserva-mobile-topo .status-pill b{margin-top:5px;font-size:13px;}
+.contrato-automatico-campo{margin-top:12px;}
+.contrato-automatico-campo select:disabled{
+  opacity:1;
+  cursor:default;
+  background:#f8fafc;
+  color:#0f172a;
+  border-color:#cbd5e1;
+}
+.contrato-automatico-campo .texto-discreto{display:block;margin-top:5px;}
+@media(max-width:360px){
+  .reserva-mobile-topo .status-grid-mobile{gap:5px;}
+  .reserva-mobile-topo .status-pill{padding:9px 4px;}
+  .reserva-mobile-topo .status-pill small{font-size:10px;}
+  .reserva-mobile-topo .status-pill b{font-size:12px;}
+}
+
+/* Inteligência Logística: nenhuma entrega pode chegar após o limite */
+.rota-invalida{border-left:6px solid #b42318;background:#fff1f0;color:#7a271a;padding:16px;margin:14px 0}
+.rota-valida{border-left:6px solid #067647;padding:14px;margin:14px 0}
+.parada-rota.atrasado{border:2px solid #d92d20;background:#fff7f6}
+.parada-rota.atrasado .horario strong,.folga-atraso{color:#b42318;font-weight:800}
+
+/* Humiat - compra automática via InfinitePay */
+.humiat-success{max-width:980px;margin:0 auto 16px;padding:13px 16px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:14px;color:#166534}
+.humiat-buy-summary{max-width:980px;margin:0 auto 18px;display:flex;align-items:center;gap:18px;background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:18px;box-shadow:0 8px 24px rgba(15,23,42,.05)}
+.humiat-buy-summary .humiat-buy-icon{flex:0 0 auto;margin:0;width:70px;height:70px;font-size:34px}
+.humiat-buy-summary h2{margin:0 0 5px}.humiat-buy-summary p{margin:0;color:#475569;line-height:1.5}
+.humiat-packages{max-width:980px;margin:0 auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.humiat-package-card{position:relative;background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:18px 14px 14px;text-align:center;box-shadow:0 8px 24px rgba(15,23,42,.05);min-width:0}
+.humiat-package-card.destaque{border-width:2px;border-color:#d6a91a;padding-top:22px}
+.humiat-package-badge{position:absolute;left:50%;top:0;transform:translate(-50%,-50%);white-space:nowrap;background:#fff8d8;border:1px solid #f0cf62;color:#855d00;border-radius:999px;padding:4px 9px;font-size:.72rem;font-weight:900}
+.humiat-package-qty{display:flex;justify-content:center;align-items:baseline;gap:5px}.humiat-package-qty strong{font-size:2rem;line-height:1}.humiat-package-qty span{font-size:.88rem;color:#64748b}
+.humiat-package-price{font-size:1.25rem;font-weight:900;margin:10px 0 2px}.humiat-package-card>small{display:block;color:#64748b;min-height:20px}
+.humiat-package-card form{margin-top:14px}.humiat-package-button{width:100%;min-height:44px}
+.humiat-infinitepay-note{max-width:980px;margin:16px auto 0;display:flex;flex-direction:column;gap:5px;padding:15px 17px;border-radius:14px;background:#f8fafc;border:1px solid #dbe3ee;color:#475569}.humiat-infinitepay-note b{color:#0f172a}.humiat-infinitepay-note span{line-height:1.45}
+.humiat-buy-actions{max-width:980px;margin:14px auto 0}.humiat-buy-actions .humiat-buy-extrato{display:block;text-align:center}
+.humiat-purchases-list{max-width:980px;margin:22px auto 0;background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:18px;box-shadow:0 8px 24px rgba(15,23,42,.05)}.humiat-purchases-list h2{margin:0 0 8px;font-size:18px}
+.humiat-purchase-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 2px;border-bottom:1px solid #eef2f7}.humiat-purchase-row:last-child{border-bottom:0}.humiat-purchase-row>div{min-width:0;display:flex;flex-direction:column}.humiat-purchase-row small{color:#64748b;margin-top:3px;overflow-wrap:anywhere}
+.humiat-purchase-status{flex:0 0 auto;padding:5px 9px;border-radius:999px;font-size:.76rem;font-weight:900}.humiat-purchase-status.pago{background:#ecfdf5;color:#166534}.humiat-purchase-status.pendente{background:#fff7ed;color:#9a3412}.humiat-purchase-status.erro{background:#fef2f2;color:#991b1b}
+.humiat-return-page{max-width:680px;margin:20px auto 40px}.humiat-return-card{background:#fff;border:1px solid #e5e7eb;border-radius:20px;padding:26px;text-align:center;box-shadow:0 10px 30px rgba(15,23,42,.08)}.humiat-return-icon{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;margin:0 auto 12px;background:#ecfdf5;color:#166534;font-size:36px;font-weight:1000}.humiat-return-card.pendente .humiat-return-icon{background:#fff7ed;color:#9a3412}.humiat-return-card.erro .humiat-return-icon{background:#fef2f2;color:#991b1b}.humiat-return-badge{display:inline-flex;padding:5px 9px;border-radius:999px;background:#f1f5f9;color:#334155;font-weight:900;font-size:.78rem}.humiat-return-card h1{margin:12px 0 7px}.humiat-return-card p{color:#475569;line-height:1.5}.humiat-return-details{display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:left;margin:18px 0}.humiat-return-details>div{background:#f8fafc;border:1px solid #e5e7eb;border-radius:13px;padding:11px}.humiat-return-details small,.humiat-return-details strong{display:block}.humiat-return-details small{color:#64748b;margin-bottom:3px}.humiat-return-link{display:block;margin-top:12px;font-weight:800;text-decoration:none}
+@media(max-width:900px){.humiat-packages{grid-template-columns:repeat(2,minmax(0,1fr))}.humiat-package-card:last-child{grid-column:1/-1}}
+@media(max-width:560px){.humiat-buy-summary{align-items:flex-start}.humiat-buy-summary .humiat-buy-icon{width:58px;height:58px;font-size:28px}.humiat-packages{grid-template-columns:1fr;gap:14px}.humiat-package-card:last-child{grid-column:auto}.humiat-package-card{display:grid;grid-template-columns:1fr auto;align-items:center;text-align:left;gap:4px 12px;padding:16px}.humiat-package-card.destaque{padding-top:20px}.humiat-package-qty{justify-content:flex-start}.humiat-package-price{margin:0;text-align:right}.humiat-package-card>small{grid-column:1/-1;min-height:0}.humiat-package-card form{grid-column:1/-1;margin-top:8px}.humiat-purchase-row{align-items:flex-start;flex-direction:column}.humiat-return-card{padding:20px 16px}.humiat-return-details{grid-template-columns:1fr}}
+
+
+/* Humiat v1.0.27 - checkout pre-preenchido e grade responsiva */
+.humiat-checkout-form{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+.humiat-buyer-card{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:18px;box-shadow:0 8px 24px rgba(15,23,42,.05)}
+.humiat-section-title{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+.humiat-section-title h2{margin:0 0 4px;font-size:18px}.humiat-section-title p{margin:0;color:#64748b;font-size:14px;line-height:1.4}
+.humiat-secure-pill{flex:0 0 auto;background:#ecfdf5;color:#166534;border:1px solid #bbf7d0;border-radius:999px;padding:6px 10px;font-size:12px;font-weight:900}
+.humiat-buyer-grid{display:grid;grid-template-columns:1.2fr .9fr 1.2fr;gap:12px}
+.humiat-buyer-grid label{margin:0;font-size:13px;color:#334155}.humiat-buyer-grid input{margin-top:6px;background:#f8fafc}
+.humiat-buyer-help{display:block;margin-top:10px;color:#64748b;line-height:1.4}
+.humiat-contact-error{max-width:980px;margin:0 auto 16px}
+.humiat-buy-summary{display:grid;grid-template-columns:auto 1fr auto;align-items:center}
+.humiat-buy-summary-copy{min-width:0}.humiat-free-balance{padding:10px 14px;border-radius:14px;background:#f8fafc;border:1px solid #e5e7eb;text-align:right;min-width:130px}
+.humiat-free-balance small,.humiat-free-balance strong{display:block}.humiat-free-balance small{color:#64748b;font-size:12px}.humiat-free-balance strong{margin-top:2px;font-size:20px;color:#0f172a}
+.humiat-packages{width:100%;max-width:none;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}
+.humiat-package-card{display:flex;flex-direction:column;justify-content:flex-start;min-height:220px;padding:22px 16px 16px}
+.humiat-package-card.destaque{padding-top:24px}.humiat-package-price{white-space:nowrap;font-size:1.35rem;margin:14px 0 4px}
+.humiat-package-card>small{min-height:34px}.humiat-package-button{margin-top:auto;white-space:nowrap;min-height:46px;padding-left:10px;padding-right:10px}
+.humiat-buy-actions .humiat-buy-extrato{display:flex;justify-content:center}
+@media(max-width:760px){
+  .humiat-buyer-grid{grid-template-columns:1fr 1fr}.humiat-buyer-grid label:last-child{grid-column:1/-1}
+  .humiat-buy-summary{grid-template-columns:auto 1fr}.humiat-free-balance{grid-column:1/-1;text-align:left;display:flex;align-items:center;justify-content:space-between;min-width:0}
+}
+@media(max-width:520px){
+  .humiat-section-title{flex-direction:column}.humiat-buyer-grid{grid-template-columns:1fr}.humiat-buyer-grid label:last-child{grid-column:auto}
+  .humiat-packages{grid-template-columns:1fr 1fr;gap:12px}.humiat-package-card{min-height:205px;padding:20px 12px 12px}.humiat-package-qty strong{font-size:1.7rem}.humiat-package-price{font-size:1.08rem}.humiat-package-button{font-size:13px}
+}
+@media(max-width:380px){.humiat-packages{grid-template-columns:1fr}}
+
+.ajuda-campo{display:block;margin-top:4px;font-size:11px;line-height:1.25;opacity:.7;font-weight:500}
+
+
+/* Connect 1.0.61 — correção de pagamento sem desfazer vínculo */
+.pagamento-acoes-inline{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;justify-content:flex-end}
+.pagamento-edicao-inline{position:relative}
+.botao-editar-pagamento{list-style:none;cursor:pointer;border:1px solid #2563eb;background:#fff;color:#1d4ed8;border-radius:10px;padding:8px 12px;font-weight:800;font-size:13px;white-space:nowrap}
+.botao-editar-pagamento::-webkit-details-marker{display:none}
+.pagamento-edicao-inline[open] .botao-editar-pagamento{background:#eff6ff}
+.form-editar-pagamento{position:absolute;z-index:30;right:0;top:42px;width:min(520px,calc(100vw - 36px));display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px;background:#fff;border:1px solid #dbe5f4;border-radius:14px;box-shadow:0 18px 48px rgba(15,23,42,.18)}
+.form-editar-pagamento label{display:grid;gap:5px;font-size:12px;font-weight:800;color:#334155}
+.form-editar-pagamento input,.form-editar-pagamento select{width:100%;min-height:42px;border:1px solid #cbd5e1;border-radius:10px;padding:9px 10px;background:#fff;color:#0f172a}
+.pagamento-edicao-observacao,.pagamento-vinculo-aviso,.form-editar-pagamento>button{grid-column:1/-1}
+.pagamento-vinculo-aviso{margin:0;padding:9px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0}
+@media(max-width:700px){.pagamento-acoes-inline{justify-content:flex-start;width:100%}.form-editar-pagamento{position:fixed;left:12px;right:12px;top:80px;width:auto;max-height:calc(100vh - 100px);overflow:auto;grid-template-columns:1fr}.pagamento-edicao-observacao,.pagamento-vinculo-aviso,.form-editar-pagamento>button{grid-column:auto}}
+
+/* Conect 1.0.86 — layout Adminator no desktop, mantendo experiência app no celular */
+:root{
+  --admin-bg:#f0f4f8;
+  --admin-sidebar:#0f172a;
+  --admin-sidebar-soft:#172033;
+  --admin-card:#ffffff;
+  --admin-border:#e2e8f0;
+  --admin-text:#172033;
+  --admin-muted:#64748b;
+  --admin-primary:#2563eb;
+}
+.sidebar-adminator{display:none}
+
+@media (min-width:701px){
+  body.painel-interno{
+    background:var(--admin-bg)!important;
+    color:var(--admin-text);
+    padding-bottom:0!important;
+    min-height:100vh;
+  }
+  body.painel-interno .sidebar-adminator{
+    position:fixed;
+    inset:0 auto 0 0;
+    z-index:60;
+    width:258px;
+    display:flex;
+    flex-direction:column;
+    background:var(--admin-sidebar);
+    color:#fff;
+    border-right:1px solid rgba(255,255,255,.06);
+    box-shadow:8px 0 28px rgba(15,23,42,.08);
+    overflow-y:auto;
+    overscroll-behavior:contain;
+  }
+  .sidebar-adminator-brand{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    min-height:78px;
+    padding:14px 18px;
+    color:#fff;
+    text-decoration:none;
+    border-bottom:1px solid rgba(255,255,255,.08);
+  }
+  .sidebar-adminator-logo{
+    width:42px;
+    height:42px;
+    flex:0 0 42px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    border-radius:12px;
+    background:#fff;
+    overflow:hidden;
+  }
+  .sidebar-adminator-logo img{width:100%;height:100%;object-fit:contain;padding:4px}
+  .sidebar-adminator-brand>span:last-child{display:flex;flex-direction:column;min-width:0}
+  .sidebar-adminator-brand b{font-size:17px;line-height:1.15}
+  .sidebar-adminator-brand small{margin-top:4px;color:#94a3b8;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px}
+  .sidebar-adminator-nav{padding:14px 12px 18px;display:grid;gap:3px}
+  .sidebar-adminator-titulo{
+    display:block;
+    padding:16px 10px 7px;
+    color:#718096;
+    font-size:10px;
+    line-height:1;
+    font-weight:900;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+  }
+  .sidebar-adminator-nav a,
+  .sidebar-adminator-rodape a{
+    display:flex;
+    align-items:center;
+    gap:11px;
+    min-height:42px;
+    padding:10px 12px;
+    border-radius:10px;
+    color:#cbd5e1;
+    text-decoration:none;
+    font-size:13px;
+    font-weight:750;
+    transition:background .15s ease,color .15s ease,transform .15s ease;
+  }
+  .sidebar-adminator-nav a i,
+  .sidebar-adminator-rodape a i{width:20px;text-align:center;font-size:16px;color:#94a3b8}
+  .sidebar-adminator-nav a:hover,
+  .sidebar-adminator-rodape a:hover{background:rgba(255,255,255,.06);color:#fff}
+  .sidebar-adminator-nav a.ativo{background:#1e293b;color:#fff;box-shadow:inset 3px 0 0 var(--admin-primary)}
+  .sidebar-adminator-nav a.ativo i{color:#60a5fa}
+  .sidebar-adminator-rodape{margin-top:auto;padding:12px;border-top:1px solid rgba(255,255,255,.08);display:grid;gap:3px}
+
+  body.painel-interno .topo-app{
+    position:sticky;
+    top:0;
+    z-index:50;
+    height:64px;
+    margin-left:258px;
+    padding:0 24px;
+    background:#fff;
+    color:var(--admin-text);
+    border-bottom:1px solid var(--admin-border);
+    box-shadow:0 2px 10px rgba(15,23,42,.035);
+    justify-content:flex-end;
+  }
+  body.painel-interno .topo-app>.marca-app{display:none}
+  body.painel-interno .usuario-topo>span{color:#334155;opacity:1;font-size:13px}
+  body.painel-interno .menu-topo summary{color:#334155;background:#f8fafc;border:1px solid #e2e8f0}
+  body.painel-interno .menu-topo summary:hover{background:#eef2f7}
+
+  body.painel-interno .container-app{
+    max-width:none;
+    width:auto;
+    margin:0 0 0 258px;
+    padding:24px 28px 36px;
+  }
+  body.painel-interno .nav-inferior{display:none!important}
+
+  body.painel-interno .card,
+  body.painel-interno .box,
+  body.painel-interno .accordion,
+  body.painel-interno .cartao-acao,
+  body.painel-interno .card-lista,
+  body.painel-interno .card-reserva,
+  body.painel-interno .usuario-online-card{
+    background:var(--admin-card);
+    border:1px solid var(--admin-border);
+    border-radius:12px;
+    box-shadow:0 2px 8px rgba(15,23,42,.045);
+  }
+  body.painel-interno .card,
+  body.painel-interno .box{padding:20px}
+  body.painel-interno .hero-admin{
+    background:#fff;
+    border:1px solid var(--admin-border);
+    border-radius:12px;
+    box-shadow:0 2px 8px rgba(15,23,42,.045);
+  }
+  body.painel-interno .metrica{
+    border:1px solid var(--admin-border);
+    border-radius:12px;
+    box-shadow:none;
+  }
+  body.painel-interno table{
+    border:1px solid var(--admin-border);
+    border-radius:10px;
+    box-shadow:none;
+    background:#fff;
+  }
+  body.painel-interno th{background:#f8fafc;color:#475569;font-size:12px;text-transform:uppercase;letter-spacing:.035em}
+  body.painel-interno th,
+  body.painel-interno td{border-bottom:1px solid #edf1f5}
+  body.painel-interno input,
+  body.painel-interno select,
+  body.painel-interno textarea{
+    border-color:#d8e0ea;
+    border-radius:9px;
+    background:#fff;
+    box-shadow:none;
+  }
+  body.painel-interno input:focus,
+  body.painel-interno select:focus,
+  body.painel-interno textarea:focus{outline:0;border-color:#93c5fd;box-shadow:0 0 0 3px rgba(37,99,235,.08)}
+  body.painel-interno .cabecalho-mobile{margin:0 0 18px}
+  body.painel-interno .cabecalho-mobile h1{font-size:25px;color:#172033}
+  body.painel-interno .titulo-secao{color:#172033}
+  body.painel-interno .mini{color:#8291a7}
+  body.painel-interno .acoes{gap:8px}
+  body.painel-interno .reserva-titulo-card{
+    background:#fff;
+    color:#172033;
+    border:1px solid var(--admin-border);
+    border-radius:12px;
+    box-shadow:0 2px 8px rgba(15,23,42,.045);
+  }
+  body.painel-interno .reserva-titulo-card p{color:#64748b}
+  body.painel-interno .financeiro-corpo{max-width:100%}
+}
+
+/* O celular continua sendo tratado como app: topo escuro + menu inferior fixo. */
+@media (max-width:700px){
+  body.painel-interno .sidebar-adminator{display:none!important}
+  body.painel-interno .topo-app{margin-left:0;background:#0f172a;color:#fff}
+  body.painel-interno .topo-app>.marca-app{display:flex}
+  body.painel-interno .usuario-topo>span{color:#fff}
+  body.painel-interno .menu-topo summary{color:#fff;background:rgba(255,255,255,.12);border:0}
+  body.painel-interno .container-app{margin:0 auto;max-width:720px;padding:16px 12px 24px}
+  body.painel-interno .nav-inferior{display:grid!important}
+}
+
+/* Connect 1.0.158: filtros de contratos responsivos sem largura mínima lateral. */
+.filtro-periodo-contratos{grid-template-columns:repeat(2,minmax(0,1fr));max-width:100%;min-width:0}
+.filtro-periodo-contratos > label{min-width:0;max-width:100%;box-sizing:border-box;display:block}
+.filtro-periodo-contratos .contratos-busca{grid-column:1/-1}
+.filtro-periodo-contratos > label input{width:100%;max-width:100%;min-width:0;box-sizing:border-box;display:block;font-size:16px}
+.filtro-periodo-contratos > label input[type=date]{min-width:0;padding:0 2px}
+.filtro-periodo-contratos .filtros-status-agenda{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0}
+.filtro-periodo-contratos .filtros-status-agenda label.check{min-width:0;box-sizing:border-box;justify-content:center;white-space:normal;text-align:center;font-size:12px}
+.filtro-periodo-contratos .filtros-status-agenda input{flex:0 0 auto;width:16px;height:16px}
+.filtro-periodo-contratos .contratos-acoes-filtros{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.filtro-periodo-contratos .contratos-acoes-filtros .botao,.filtro-periodo-contratos .contratos-acoes-filtros .botao-secundario{width:100%;min-width:0;min-height:44px;display:inline-flex;align-items:center;justify-content:center;text-align:center;box-sizing:border-box;white-space:normal;line-height:1.15;padding:9px 7px;font-size:13px}
+@media (max-width:390px){.filtro-periodo-contratos .filtros-status-agenda{gap:5px}.filtro-periodo-contratos .filtros-status-agenda label.check{padding:9px 5px;font-size:11px}}
+
+/* 1.0.170 — InfinitePay: impedir letras empilhadas por flex-shrink no celular. */
+.pagamentos-lista .linha-item-mobile.infinitepay-cobranca{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+.infinitepay-cobranca .infinitepay-principal{min-width:0;max-width:100%;overflow-wrap:break-word;word-break:normal}
+.infinitepay-cobranca .infinitepay-principal>b{display:block;line-height:1.5}
+.infinitepay-cobranca .infinitepay-valor{white-space:nowrap}
+.infinitepay-cobranca .pagamento-detalhes-consulta{min-width:0;overflow-wrap:anywhere}
+.infinitepay-cobranca .infinitepay-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.infinitepay-cobranca .infinitepay-acoes .botao,
+.infinitepay-cobranca .infinitepay-acoes button{width:auto;max-width:100%;white-space:normal;text-align:center}
+@media(max-width:640px){
+  .pagamentos-lista .linha-item-mobile.infinitepay-cobranca{grid-template-columns:minmax(0,1fr);width:100%;min-width:0}
+  .infinitepay-cobranca .infinitepay-acoes{display:grid;grid-template-columns:minmax(0,1fr)}
+  .infinitepay-cobranca .infinitepay-acoes .botao,
+  .infinitepay-cobranca .infinitepay-acoes form,
+  .infinitepay-cobranca .infinitepay-acoes button{width:100%;max-width:100%;min-width:0}
+}

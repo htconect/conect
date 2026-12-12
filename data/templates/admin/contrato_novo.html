@@ -1,0 +1,529 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<section class="cabecalho-mobile">
+  <a class="voltar" href="/painel">← Início</a>
+  <h1>{% if modo_edicao %}Editar contrato{% else %}Novo contrato{% endif %}</h1>
+  <p class="texto-discreto">Os três processos usam os mesmos dados iniciais. Você pode apenas cadastrar o cliente, enviar o link ou criar o contrato completo.</p>
+  {% if not modo_edicao %}
+  <div class="box fluxo-contrato">
+    <h2>Processo</h2>
+    <label class="opcao-fluxo">
+      <input type="radio" name="modo_criacao" value="cadastro" form="formContratoNovo" {% if form.modo_criacao == 'cadastro' %}checked{% endif %}>
+      <span><b>Cadastrar cliente</b><small>Preencha somente as etapas 1 e 2 para salvar o cliente e seus endereços.</small></span>
+    </label>
+    <label class="opcao-fluxo">
+      <input type="radio" name="modo_criacao" value="whatsapp" form="formContratoNovo" {% if form.modo_criacao is not defined or form.modo_criacao == 'whatsapp' %}checked{% endif %}>
+      <span><b>Cliente pelo WhatsApp</b><small>Você envia o link e o cliente preenche as etapas 1 a 4.</small></span>
+    </label>
+    <label class="opcao-fluxo">
+      <input type="radio" name="modo_criacao" value="manual" form="formContratoNovo">
+      <span><b>Contrato manual</b><small>Você preenche as etapas 1 a 6 e pode adiantar itens e pagamento.</small></span>
+    </label>
+  </div>
+  {% endif %}
+</section>
+
+{% if erro %}<div class="erro">{{ erro }}</div>{% endif %}
+
+<form id="formContratoNovo" method="post" action="{% if modo_edicao %}/painel/solicitacao/{{ item.id }}/editar-completo{% else %}/painel/contrato-novo{% endif %}" class="box" onsubmit="return bloquearEnvioContratoNovo(this)">
+  <section class="secao-form">
+    <h2>1. Quem está reservando?</h2>
+    <label class="check"><input id="whatsappBrasil" type="checkbox" name="whatsapp_brasil" value="1" {% if form.whatsapp_brasil is not defined or form.whatsapp_brasil %}checked{% endif %} onchange="alternarTipoTelefone()"> WhatsApp do Brasil</label>
+    <label id="rotuloTelefone">WhatsApp *</label>
+    <input id="telefoneCliente" name="telefone" value="{{ form.telefone or '' }}" inputmode="tel" placeholder="(21) 99999-9999" required autocomplete="tel">
+    <p id="ajudaTelefone" class="texto-discreto">Digite o número completo. O sistema localizará o cadastro e os endereços já utilizados.</p>
+    <div id="statusBuscaCliente" class="texto-discreto"></div>
+
+    <label>Nome do cliente *</label>
+    <input id="nomeCliente" name="nome" value="{{ form.nome or '' }}" required>
+
+    <div class="linha">
+      <div><label>CPF</label><input id="cpfCliente" name="cpf" value="{{ form.cpf or '' }}" inputmode="numeric"></div>
+      <div><label>CNPJ</label><input id="cnpjCliente" name="cnpj" value="{{ form.cnpj or '' }}" inputmode="numeric"></div>
+    </div>
+    <label>E-mail</label>
+    <input id="emailCliente" name="email" value="{{ form.email or '' }}" type="email">
+    <label>Como você conheceu a gente?</label>
+    <select id="comoConheceuCliente" name="como_conheceu">
+      <option value="">Selecione</option>
+      {% for origem in COMO_CONHECEU_OPCOES %}<option value="{{ origem }}" {% if form.como_conheceu == origem %}selected{% endif %}>{{ origem }}</option>{% endfor %}
+    </select>
+  </section>
+
+  <section class="secao-form">
+    <h2>2. Endereço do evento</h2>
+    <p class="texto-discreto">Este é o destino deste contrato. Ele fica salvo na reserva e não depende do endereço cadastrado no cliente.</p>
+    {% if copia_endereco %}
+    <div class="box aviso">
+      <b>Onde será realizado o novo evento?</b>
+      <p class="texto-discreto">O endereço do contrato usado como base foi copiado abaixo. Você pode mantê-lo, escolher outro endereço já utilizado por este cliente ou digitar um novo.</p>
+    </div>
+    {% endif %}
+    <div id="enderecosEncontrados" class="enderecos-encontrados" hidden></div>
+    <div id="camposNovoEndereco">
+      <div class="linha">
+        <div><label>CEP</label><input id="cep" name="cep" value="{{ form.cep or '' }}" inputmode="numeric"></div>
+        <button type="button" onclick="buscarCEP()">Buscar CEP</button>
+      </div>
+      <label>Rua / endereço *</label>
+      <input id="endereco" name="endereco" value="{{ form.endereco or '' }}" required>
+      <div class="grid duas">
+        <div><label>Número *</label><input id="numeroEvento" name="numero" value="{{ form.numero or '' }}" required></div>
+        <div><label>Complemento</label><input id="complementoEvento" name="complemento" value="{{ form.complemento or '' }}"></div>
+      </div>
+      <div class="grid duas">
+        <div><label>Bairro *</label><input id="bairro" name="bairro" value="{{ form.bairro or '' }}" required></div>
+        <div><label>Cidade</label><input id="cidade" name="cidade" value="{{ form.cidade or '' }}"></div>
+      </div>
+      <label>Estado</label><input id="estado" name="estado" value="{{ form.estado or '' }}">
+    </div>
+    <input type="hidden" name="local" value="{{ form.endereco or form.local or '' }}">
+  </section>
+
+  <section class="secao-form etapa-contrato">
+    <h2>3. Evento</h2>
+    <div class="grid duas">
+      <div><label>Data do evento *</label><input name="data_evento" type="date" value="{{ form.data_evento or '' }}" required></div>
+      <div><label>Hora de início *</label><input name="hora_inicio" type="time" step="1800" value="{{ form.hora_inicio or '' }}" required></div>
+    </div>
+    <label>Tipo de evento</label>
+    <select name="tipo_evento_comercial" id="tipoEventoContrato"><option value="residencial" {% if (form.tipo_evento_comercial or 'residencial') == 'residencial' %}selected{% endif %}>Residencial</option><option value="empresa" {% if form.tipo_evento_comercial == 'empresa' %}selected{% endif %}>Empresa</option></select>
+    <label>Nome do local</label>
+    <input name="local_nome" value="{{ form.local_nome or '' }}" placeholder="Ex.: Salão de festas, casa, sítio, condomínio">
+    <label>Acesso ao local</label>
+    <select name="acesso_local">
+      <option value="">Selecione</option>
+      {% for acesso in ['Térreo','Elevador','Escada','Elevador + escada'] %}<option {% if form.acesso_local == acesso %}selected{% endif %}>{{ acesso }}</option>{% endfor %}
+    </select>
+
+    <div class="retirada-obrigatoria-box etapa-manual" id="horarioManualBox"
+         data-base-res="{{ duracoes_tipo_evento.get('residencial', empresa.duracao_padrao_minutos or 240) }}"
+         data-base-emp="{{ duracoes_tipo_evento.get('empresa', empresa.duracao_padrao_minutos or 240) }}"
+         data-primeira="{{ empresa.hora_extra_primeira_valor or 0 }}"
+         data-demais="{{ empresa.hora_extra_demais_valor or 0 }}"
+         data-limite="{{ empresa.retirada_hora_maxima or '22:00' }}">
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px">
+        <div><small>Duração</small><b id="duracaoManualTexto">—</b></div><div><small>Término</small><b id="terminoManualTexto">—</b></div><div><small>Horas adicionais</small><b id="valorHorasManualTexto">R$ 0,00</b></div>
+      </div>
+      {% if empresa.retirada_cortesia_proximo_dia %}<div style="padding:10px 12px;border-radius:12px;background:#ecfdf3;border:1px solid #a7f3d0;color:#067647;margin-bottom:10px"><b>Cortesia:</b> retirada no próximo dia.</div><label class="check"><input id="retiradaMesmoDiaManual" type="checkbox" name="retirada_mesmo_dia" value="1" {% if form.retirada_mesmo_dia %}checked{% endif %}> Preciso que retire no mesmo dia</label>{% else %}<input type="hidden" name="retirada_mesmo_dia" value="1">{% endif %}
+      <div style="margin-top:12px">
+        <label for="retiradaDataPeriodo">Data da retirada obrigatória (opcional)</label>
+        <input id="retiradaDataPeriodo" type="date" name="retirada_data" value="{{ form.retirada_data or '' }}">
+        <small class="texto-discreto">Para vários dias, informe a data da busca. O estoque fica reservado até o dia anterior; a data da retirada volta a ficar disponível.</small>
+      </div>
+      <div id="horasExtrasManual" style="margin-top:10px" {% if empresa.retirada_cortesia_proximo_dia and not form.retirada_mesmo_dia %}hidden{% endif %}>
+        <b>Adicionar horas?</b><div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button type="button" class="botao-secundario" id="menosHoraManual">−</button><strong id="qtdHorasManual">{{ form.horas_adicionais_manual or 0 }}</strong><button type="button" class="botao-secundario" id="maisHoraManual">+ 1 hora</button></div>
+        <input type="hidden" name="horas_adicionais_manual" id="horasAdicionaisManual" value="{{ form.horas_adicionais_manual or 0 }}">
+        <small class="texto-discreto">1ª hora: R$ {{ empresa.hora_extra_primeira_valor|moeda_br }} · próximas: R$ {{ empresa.hora_extra_demais_valor|moeda_br }} · limite {{ empresa.retirada_hora_maxima or '22:00' }}.</small>
+        <div id="limiteHoraManual" class="erro" style="margin-top:7px" hidden>Limite de retirada no mesmo dia atingido.</div>
+        <div style="margin-top:12px">
+          <label for="retiradaHoraContratoManual">Horário da retirada obrigatória</label>
+          <input id="retiradaHoraContratoManual" type="time" name="retirada_hora" step="60" value="{{ form.retirada_hora or '' }}" max="{{ empresa.retirada_hora_maxima or '22:00' }}">
+          <small class="texto-discreto">Pode ajustar a retirada sem alterar o término contratado ou acrescentar horas pagas. Deixe em branco para utilizar o horário de término.</small>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="secao-form etapa-contrato">
+    <h2>4. Responsável no local</h2>
+    <p class="texto-discreto">O contato do responsável deve ser obrigatoriamente um WhatsApp brasileiro.</p>
+    <div class="grid duas">
+      <div><label>Nome do responsável *</label><input name="local_responsavel_nome" value="{{ form.local_responsavel_nome or '' }}" required></div>
+      <div><label>WhatsApp do responsável *</label><input name="local_responsavel_telefone" value="{{ form.local_responsavel_telefone or '' }}" inputmode="tel" placeholder="(21) 99999-9999" required></div>
+    </div>
+    <label>Observações</label><textarea name="observacoes">{{ form.observacoes or '' }}</textarea>
+  </section>
+
+  <section class="secao-form etapa-manual">
+    <h2>5. Itens</h2>
+    <label>Item principal</label>
+    <select name="produto_id">
+      <option value="">Selecionar depois</option>
+      {% for p in produtos %}{% set dp = duracoes_produtos_evento.get(p.id, {}) %}<option value="{{ p.id }}" data-contrato-id="{{ p.contrato_id or '' }}"  data-dur-res="{{ dp.get('residencial', empresa.duracao_padrao_minutos or 240) }}" data-dur-emp="{{ dp.get('empresa', empresa.duracao_padrao_minutos or 240) }}" {% if form.produto_id == p.id|string %}selected{% endif %}>{{ p.nome }}</option>{% endfor %}
+    </select>
+    <div id="avisoEstoqueProduto" class="box aviso" hidden></div>
+    {% if usa_opcionais %}<div id="opcionaisNovoContrato" class="box" style="margin-top:10px" hidden>
+      <h3 style="margin-top:0">Opcionais do contrato</h3>
+      <p class="texto-discreto">O valor do opcional fica separado do equipamento. Se houver item vinculado e a empresa controlar estoque, ele também aumenta a quantidade consumida.</p>
+      <div id="listaOpcionaisNovoContrato"></div>
+    </div>{% endif %}
+    <div id="recursosNovoContrato" class="box" style="margin-top:10px" hidden>
+      <h3 style="margin-top:0">Recursos desta locação</h3>
+      <p class="texto-discreto">Ajuste agora as quantidades antes de salvar o contrato.</p>
+      <div id="listaRecursosNovoContrato"></div>
+    </div>
+    <label>Modelo de contrato</label>
+    <select name="contrato_id">
+      <option value="">Selecionar depois</option>
+      {% for c in contratos %}<option value="{{ c.id }}" {% if form.contrato_id == c.id|string %}selected{% endif %}>{{ c.nome }}</option>{% endfor %}
+    </select>
+  </section>
+
+  <section class="secao-form etapa-manual">
+    <h2>6. Valores e pagamento</h2>
+    <p class="texto-discreto">Cupom e desconto manual incidem sobre equipamento + opcionais. O frete é somado depois.</p>
+    <label>Valor do equipamento</label>
+    <input id="valorEquipamentoManual" name="valor" value="{{ form.valor if form.valor is defined else '0,00' }}" inputmode="decimal">
+    <p id="avisoPrecoConsultaManual" class="texto-discreto" hidden>Preço sob consulta. Informe o valor negociado.</p>
+    <label>Cupom</label>
+    <select id="cupomManual" name="cupom_codigo">
+      <option value="" data-tipo="percentual" data-valor="0">Sem cupom</option>
+      {% set codigos_ativos = cupons_ativos|map(attribute='codigo')|list %}
+      {% if form.cupom_codigo and form.cupom_codigo not in codigos_ativos %}
+        {% set cupom_salvo_bruto = (item.cupom_percentual or 0) if item is defined and item else 0 %}
+        <option value="{{ form.cupom_codigo }}" data-tipo="{{ 'fixo' if cupom_salvo_bruto < 0 else 'percentual' }}" data-valor="{{ -cupom_salvo_bruto if cupom_salvo_bruto < 0 else cupom_salvo_bruto }}" selected>{{ form.cupom_codigo }} (salvo no contrato)</option>
+      {% endif %}
+      {% for c in cupons_ativos %}
+        <option value="{{ c.codigo }}" data-tipo="{{ cupom_tipo(c) }}" data-valor="{{ cupom_valor_configurado(c) }}" {% if form.cupom_codigo == c.codigo %}selected{% endif %}>{{ c.codigo }} — {{ rotulo_desconto_cupom(cupom_tipo(c), cupom_valor_configurado(c)) }}{% if validade_efetiva_cupom(c) %} · fechar até {{ validade_efetiva_cupom(c).strftime('%d/%m/%Y') }}{% endif %}</option>
+      {% endfor %}
+    </select>
+    <label>Desconto manual (R$)</label>
+    <input id="descontoManualContrato" name="desconto_manual" data-mascara="moeda" value="{{ form.desconto_manual or '0,00' }}" inputmode="decimal">
+    <small class="texto-discreto">Campo interno. A vitrine pública continua aceitando somente cupom.</small>
+    <label>Frete</label>
+    <input id="freteManual" name="frete" data-mascara="moeda" value="{{ form.frete or '0,00' }}" inputmode="decimal">
+    <div class="resumo-financeiro-mobile" style="margin:12px 0">
+      <div><small>Equipamento</small><b id="manualEquipResumo">R$ 0,00</b></div>
+      <div><small>Opcionais</small><b id="manualOpcResumo">R$ 0,00</b></div>
+      <div><small>Desconto</small><b id="manualDescResumo">- R$ 0,00</b></div>
+      <div><small>Frete</small><b id="manualFreteResumo">R$ 0,00</b></div>
+      <div><small>Horas adicionais</small><b id="manualHorasResumo">R$ 0,00</b></div>
+      <div><small>Total</small><b id="manualTotalResumo">R$ 0,00</b></div>
+    </div>
+    <label>Valor pago / sinal</label>
+    <input name="sinal" value="{{ form.sinal or '0,00' }}" inputmode="decimal">
+  </section>
+
+  <button id="btnContratoNovo">{% if modo_edicao %}Salvar alterações{% else %}Criar{% endif %}</button>
+</form>
+<script>
+const RECURSOS_POR_PRODUTO = {{ recursos_por_produto_view|default({})|tojson }};
+let RECURSOS_ATUAIS_CONTRATO = {{ recursos_atuais_view|default({})|tojson }};
+const OPCIONAIS_POR_PRODUTO = {{ opcionais_por_produto_view|default({})|tojson }};
+const OPCIONAIS_CONTRATO_ATUAIS = {{ opcionais_contrato_view|default([])|tojson }};
+const PRODUTO_INICIAL_CONTRATO = String({{ (form.produto_id if form.produto_id is defined else '')|tojson }});
+const SOLICITACAO_ATUAL_ID = {{ item.id if modo_edicao and item is defined and item else 0 }};
+function qtdOpcionaisNovoContrato(){
+  const mapa={};
+  document.querySelectorAll('#listaOpcionaisNovoContrato input[name="opcional_quantidade"]').forEach(inp=>mapa[String(inp.dataset.opcionalId||'')]=Math.max(0,parseInt(inp.value||'0',10)||0));
+  OPCIONAIS_CONTRATO_ATUAIS.forEach(o=>{const id=String(o.opcional_id||'');if(id && !(id in mapa)) mapa[id]=Math.max(0,parseInt(o.quantidade||0,10)||0)});
+  return mapa;
+}
+function atualizarOpcionaisNovoContrato(){
+  const produto=document.querySelector('select[name="produto_id"]'); const box=document.getElementById('opcionaisNovoContrato'); const lista=document.getElementById('listaOpcionaisNovoContrato');
+  if(!produto||!box||!lista)return; const pid=String(produto.value||''); const ops=OPCIONAIS_POR_PRODUTO[pid]||[];
+  if(!ops.length){box.hidden=true;lista.innerHTML='';recalcularValoresContratoManual();return;}
+  const atuais=qtdOpcionaisNovoContrato(); box.hidden=false;
+  lista.innerHTML=ops.map(o=>{const qtd=Math.min(Math.max(0,atuais[String(o.id)]||0),Math.max(1,parseInt(o.quantidade_maxima||1,10)||1));const estoque=o.recurso_nome?`<small class="texto-discreto" style="display:block">Estoque: +${Math.max(1,Number(o.quantidade_maxima)||1)} ${o.recurso_nome} ao marcar</small>`:'';return `<div class="linha" style="align-items:end;border-bottom:1px solid rgba(127,127,127,.18);padding:9px 0"><div>${o.foto_url?`<img src="${o.foto_url}" alt="" loading="lazy" style="width:48px;height:48px;object-fit:contain;border-radius:8px;float:left;margin-right:8px">`:``}<b>${o.nome}</b><small class="texto-discreto" style="display:block">${Math.max(1,Number(o.quantidade_maxima)||1)} unidade(s) — R$ ${formatarMoedaContrato(o.valor)} por unidade</small>${estoque}<input type="hidden" name="opcional_produto_id" value="${pid}"><input type="hidden" name="opcional_id" value="${o.id}"></div><div><label class="check" style="display:flex;align-items:center;gap:9px"><input type="checkbox" class="opcional-check-admin" ${qtd>0?'checked':''}> Adicionar</label><input name="opcional_quantidade" type="hidden" value="${qtd>0?1:0}" data-opcional-id="${o.id}" data-valor="${o.valor}" data-qtd-pacote="${Math.max(1,Number(o.quantidade_maxima)||1)}" data-recurso-id="${o.item_estoque_id||''}"><small class="opcional-sem-estoque-admin" style="color:#b42318" hidden>Sem estoque</small></div></div>`}).join('');
+  renderEstoqueOpcionaisAdmin();
+}
+function totalOpcionaisNovoContrato(){let t=0;document.querySelectorAll('#listaOpcionaisNovoContrato input[name="opcional_quantidade"]').forEach(inp=>t+=Math.max(0,parseInt(inp.value||'0',10)||0)*(parseFloat(inp.dataset.valor||'0')||0)*(Number(inp.dataset.qtdPacote||1)));return t;}
+function atualizarRecursosNovoContrato(){
+  const produto=document.querySelector('select[name="produto_id"]');
+  const box=document.getElementById('recursosNovoContrato');
+  const lista=document.getElementById('listaRecursosNovoContrato');
+  if(!produto || !box || !lista) return;
+  const produtoId=String(produto.value||'');
+  const mapa={};
+  (RECURSOS_POR_PRODUTO[produtoId]||[]).forEach(r=>{mapa[String(r.id)]={id:r.id,nome:r.nome,quantidade:Number(r.quantidade||0)}});
+  document.querySelectorAll('#listaOpcionaisNovoContrato input[name="opcional_quantidade"]').forEach(inp=>{const rid=String(inp.dataset.recursoId||'');const qtd=Math.max(0,parseInt(inp.value||'0',10)||0);if(!rid||!qtd)return;const op=(OPCIONAIS_POR_PRODUTO[produtoId]||[]).find(x=>String(x.id)===String(inp.dataset.opcionalId||''));if(!mapa[rid])mapa[rid]={id:Number(rid),nome:op?.recurso_nome||'Recurso opcional',quantidade:0};mapa[rid].quantidade+=qtd*Number(inp.dataset.qtdPacote||1);});
+  const recursos=Object.values(mapa).filter(r=>r.quantidade>0);
+  if(!recursos.length){ box.hidden=true; lista.innerHTML=''; return; }
+  box.hidden=false;
+  lista.innerHTML=recursos.map(r=>{
+    const atual = produtoId === PRODUTO_INICIAL_CONTRATO ? RECURSOS_ATUAIS_CONTRATO[String(r.id)] : null;
+    const ativo = atual ? Boolean(atual.ativo) : true;
+    const qtd = atual ? Number(atual.quantidade || 0) : Number(r.quantidade || 0);
+    return `<div class="linha" style="align-items:end;border-bottom:1px solid rgba(127,127,127,.18);padding:9px 0">
+      <div><input type="hidden" name="recurso_preview_id" value="${r.id}"><input type="hidden" name="recurso_preview_ativo" value="${ativo?'1':'0'}" class="recurso-novo-ativo"><label class="check" style="margin:0"><input type="checkbox" ${ativo?'checked':''} onchange="this.closest('.linha').querySelector('.recurso-novo-ativo').value=this.checked?'1':'0'"> ${r.nome}</label></div>
+      <div><label>Qtd. nesta locação</label><input name="recurso_preview_quantidade" type="number" min="0" value="${qtd}"></div>
+    </div>`;
+  }).join('');
+}
+function aplicarContratoPadrao(select){
+  const contratoId = select.options[select.selectedIndex]?.dataset.contratoId || '';
+  const contrato = document.querySelector('select[name="contrato_id"]');
+  if(contratoId && contrato) contrato.value = contratoId;
+}
+function moedaNumeroContrato(v){ return parseFloat(String(v || '0').replace(/\./g,'').replace(',','.')) || 0; }
+function formatarMoedaContrato(v){ return Number(v || 0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+const PRECOS_CONTRATO_MANUAL = {{ precos_produtos_contrato | tojson }};
+function aplicarValorBaseContrato(select, preservarValor=false){
+  const tipo = document.getElementById('tipoEventoContrato')?.value || 'residencial';
+  const valor = PRECOS_CONTRATO_MANUAL[String(select?.value || '')]?.[tipo];
+  const campo = document.getElementById('valorEquipamentoManual');
+  const consulta = valor === null;
+  const aviso = document.getElementById('avisoPrecoConsultaManual');
+  if(aviso) aviso.hidden = !consulta;
+  if(campo && !preservarValor) campo.value = consulta ? '' : formatarMoedaContrato(valor || 0);
+  recalcularValoresContratoManual();
+}
+function valorHorasContratoManual(){
+  const box=document.getElementById('horarioManualBox');
+  const toggle=document.getElementById('retiradaMesmoDiaManual');
+  const mesmoDia=!toggle || toggle.checked;
+  if(!mesmoDia) return 0;
+  const qtd=Math.max(0,parseInt(document.getElementById('horasAdicionaisManual')?.value||'0',10)||0);
+  if(!qtd) return 0;
+  const primeira=parseFloat(box?.dataset.primeira||'0')||0;
+  const demais=parseFloat(box?.dataset.demais||'0')||0;
+  return primeira+Math.max(0,qtd-1)*demais;
+}
+function recalcularValoresContratoManual(){
+  const equip = moedaNumeroContrato(document.getElementById('valorEquipamentoManual')?.value || '0');
+  const opcionais = totalOpcionaisNovoContrato();
+  const base = equip + opcionais;
+  const cupom = document.getElementById('cupomManual');
+  const optCupom = cupom?.options[cupom.selectedIndex];
+  const tipoCupom = optCupom?.dataset.tipo || 'percentual';
+  const valorCupom = parseFloat(optCupom?.dataset.valor || '0') || 0;
+  const descontoCupom = tipoCupom === 'fixo' ? Math.min(base, valorCupom) : Math.min(base, base * valorCupom / 100);
+  const descontoManualBruto = moedaNumeroContrato(document.getElementById('descontoManualContrato')?.value || '0');
+  const descontoManual = Math.min(Math.max(descontoManualBruto,0), Math.max(base-descontoCupom,0));
+  const desconto = descontoCupom + descontoManual;
+  const frete = moedaNumeroContrato(document.getElementById('freteManual')?.value || '0');
+  const horas = valorHorasContratoManual();
+  const total = Math.max(base - desconto + frete + horas, 0);
+  const vals = {manualEquipResumo:equip,manualOpcResumo:opcionais,manualDescResumo:desconto,manualFreteResumo:frete,manualHorasResumo:horas,manualTotalResumo:total};
+  Object.entries(vals).forEach(([id,v])=>{const el=document.getElementById(id);if(el)el.textContent=(id==='manualDescResumo'?'- R$ ':'R$ ')+formatarMoedaContrato(v);});
+}
+
+function atualizarHorarioContratoManual(){
+  const box=document.getElementById('horarioManualBox'); if(!box) return;
+  const inicioEl=document.querySelector('input[name="hora_inicio"]');
+  const produto=document.querySelector('select[name="produto_id"]');
+  const tipo=document.getElementById('tipoEventoContrato')?.value||'residencial';
+  const opt=produto?.options[produto.selectedIndex];
+  const basePadrao=parseInt(tipo==='empresa'?(box.dataset.baseEmp||'240'):(box.dataset.baseRes||'240'),10)||240;
+  const duracao=parseInt(opt?.dataset?.[tipo==='empresa'?'durEmp':'durRes']||String(basePadrao),10)||basePadrao;
+  const horasCampo=document.getElementById('horasAdicionaisManual');
+  const toggle=document.getElementById('retiradaMesmoDiaManual');
+  const mesmoDia=!toggle || toggle.checked;
+  let extras=Math.max(0,parseInt(horasCampo?.value||'0',10)||0);
+  if(!mesmoDia){ extras=0; if(horasCampo) horasCampo.value='0'; }
+  const inicio=(inicioEl?.value||'').split(':').map(Number);
+  const durTxt=document.getElementById('duracaoManualTexto');
+  const fimTxt=document.getElementById('terminoManualTexto');
+  const valorTxt=document.getElementById('valorHorasManualTexto');
+  const qtdTxt=document.getElementById('qtdHorasManual');
+  const extrasBox=document.getElementById('horasExtrasManual');
+  const erro=document.getElementById('limiteHoraManual');
+  const menos=document.getElementById('menosHoraManual');
+  const mais=document.getElementById('maisHoraManual');
+  if(durTxt) durTxt.textContent=(duracao/60)+(duracao===60?' hora':' horas');
+  if(qtdTxt) qtdTxt.textContent=String(extras);
+  if(extrasBox) extrasBox.hidden=!mesmoDia;
+  const valorHoras=valorHorasContratoManual(); if(valorTxt) valorTxt.textContent='R$ '+formatarMoedaContrato(valorHoras);
+  let valido=true;
+  if(inicioEl?.value){
+    const inicioMin=(inicio[0]||0)*60+(inicio[1]||0);
+    const fimMin=inicioMin+duracao+extras*60;
+    const lim=(box.dataset.limite||'22:00').split(':').map(Number);
+    const limiteMin=(lim[0]||22)*60+(lim[1]||0);
+    valido=!mesmoDia || (fimMin<1440 && fimMin<=limiteMin);
+    const h=Math.floor((fimMin%1440)/60),m=fimMin%60;
+    if(fimTxt) fimTxt.textContent=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+    if(mais) mais.disabled=mesmoDia && ((inicioMin+duracao+(extras+1)*60)>limiteMin || (inicioMin+duracao+(extras+1)*60)>=1440);
+  }else if(fimTxt){ fimTxt.textContent='—'; }
+  if(erro) erro.hidden=valido;
+  if(menos) menos.disabled=extras<=0;
+  recalcularValoresContratoManual();
+}
+function alternarTipoTelefone(){
+  const marcado = document.getElementById('whatsappBrasil').checked;
+  const campo = document.getElementById('telefoneCliente');
+  document.getElementById('rotuloTelefone').textContent = marcado ? 'WhatsApp *' : 'Telefone *';
+  document.getElementById('ajudaTelefone').textContent = marcado ? 'Informe um celular brasileiro com DDD.' : 'Informe um telefone de contato.';
+  campo.placeholder = marcado ? '(21) 99999-9999' : 'Telefone de contato';
+}
+function alternarEtapas(){
+  const modo = document.querySelector('input[name="modo_criacao"]:checked')?.value || 'whatsapp';
+  const cadastro = modo === 'cadastro';
+  const manual = modo === 'manual';
+  document.querySelectorAll('.etapa-contrato').forEach(el => el.style.display = cadastro ? 'none' : '');
+  document.querySelectorAll('.etapa-manual').forEach(el => el.style.display = manual ? '' : 'none');
+
+  const obrigatoriosContrato = ['data_evento','hora_inicio','local_responsavel_nome','local_responsavel_telefone'];
+  obrigatoriosContrato.forEach(nome => {
+    const el = document.querySelector(`[name="${nome}"]`);
+    if(el) el.required = !cadastro;
+  });
+
+  const btn = document.getElementById('btnContratoNovo');
+  if(btn && !{{ 'true' if modo_edicao else 'false' }}){
+    btn.textContent = cadastro ? 'Salvar cliente' : (manual ? 'Criar contrato manual' : 'Criar pré-contrato');
+  }
+}
+async function buscarCEP(){
+  const cep = (document.getElementById('cep').value || '').replace(/\D/g, '');
+  if(cep.length !== 8){ alert('Informe um CEP válido com 8 números.'); return; }
+  try{
+    const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`); const d = await r.json();
+    if(d.erro){ alert('CEP não encontrado.'); return; }
+    document.getElementById('endereco').value=d.logradouro||''; document.getElementById('bairro').value=d.bairro||'';
+    document.getElementById('cidade').value=d.localidade||''; document.getElementById('estado').value=d.uf||'';
+    const local=document.querySelector('input[name="local"]'); if(local) local.value=d.logradouro||'';
+  }catch(e){ alert('Não foi possível buscar o CEP agora.'); }
+}
+document.addEventListener('change', function(ev){
+  if(ev.target?.name === 'produto_id'){ aplicarContratoPadrao(ev.target); aplicarValorBaseContrato(ev.target); atualizarOpcionaisNovoContrato(); atualizarRecursosNovoContrato(); consultarEstoqueProduto(); atualizarHorarioContratoManual(); }
+  if(ev.target?.name === 'cupom_codigo') recalcularValoresContratoManual();
+  if(ev.target?.name === 'opcional_quantidade'){const rid=String(ev.target.dataset.recursoId||'');if(rid)delete RECURSOS_ATUAIS_CONTRATO[rid];atualizarRecursosNovoContrato();recalcularValoresContratoManual();}
+  if(ev.target?.name === 'tipo_evento_comercial') aplicarValorBaseContrato(document.querySelector('select[name="produto_id"]'));
+  if(ev.target?.name === 'tipo_evento_comercial' || ev.target?.name === 'hora_inicio') atualizarHorarioContratoManual();
+  if(ev.target?.id === 'retiradaMesmoDiaManual'){ if(!ev.target.checked){const h=document.getElementById('horasAdicionaisManual');if(h)h.value='0';} atualizarHorarioContratoManual(); }
+  if(ev.target?.name === 'modo_criacao') alternarEtapas();
+  if(ev.target?.name === 'data_evento'){
+    const dr=document.querySelector('input[name="retirada_data"]'); if(dr && !dr.value) dr.value=ev.target.value;
+    consultarEstoqueProduto();
+  }
+  if(ev.target?.name === 'endereco') document.querySelector('input[name="local"]').value=ev.target.value;
+});
+
+async function consultarEstoqueProduto(){
+  const produto=document.querySelector('select[name="produto_id"]');
+  const data=document.querySelector('input[name="data_evento"]');
+  const box=document.getElementById('avisoEstoqueProduto');
+  if(!produto || !data || !box || !produto.value || !data.value){ if(box) box.hidden=true; return; }
+  try{
+    const extra = SOLICITACAO_ATUAL_ID ? `&solicitacao_id=${SOLICITACAO_ATUAL_ID}` : '';
+    const r=await fetch(`/api/estoque/produto/${encodeURIComponent(produto.value)}?data=${encodeURIComponent(data.value)}${extra}`);
+    if(!r.ok){ box.hidden=true; return; }
+    const d=await r.json();
+    const problemas=[];
+    const disponivel = Number(d.disponiveis || 0) > 0;
+    problemas.push(disponivel
+      ? `<b style="color:#16803a">Equipamento disponível · ${d.disponiveis} unidade(s) livre(s)</b>`
+      : `<b style="color:#c62828">Equipamento indisponível para esta data</b>`);
+    if(disponivel && d.limitado_recursos) problemas.push(`<b>Atenção: o estoque de itens de apoio limita ${d.produto} a ${d.disponiveis} unidade(s).</b>`);
+    (d.recursos||[]).forEach(x=>{
+      if(x.capacidade_produto < d.disponivel_fisico){
+        problemas.push(`${x.nome}: estoque ${x.estoque_total}, comprometido ${x.comprometido}, livre ${x.disponivel}, usa ${x.por_unidade} por produto.`);
+      }
+    });
+    box.innerHTML=problemas.map(x=>`<div>${x}</div>`).join(''); box.hidden=false;
+  }catch(e){ box.hidden=true; }
+}
+
+let timerBuscaCliente=null;
+function somenteDigitos(v){return (v||'').replace(/\D/g,'');}
+function travarDadosCliente(travar){['nomeCliente','cpfCliente','cnpjCliente','emailCliente'].forEach(id=>{const el=document.getElementById(id);if(el){el.readOnly=travar;el.classList.toggle('campo-travado',travar);}});}
+function preencherEndereco(e){
+  const mapa={cep:'cep',endereco:'endereco',numero:'numeroEvento',complemento:'complementoEvento',bairro:'bairro',cidade:'cidade',estado:'estado'};
+  Object.entries(mapa).forEach(([k,id])=>{const el=document.getElementById(id);if(el) el.value=e[k]||'';});
+  const local=document.querySelector('input[name="local"]');
+  if(local) local.value=(e.endereco||'');
+  const nomeLocal=document.querySelector('input[name="local_nome"]');
+  if(nomeLocal) nomeLocal.value=(e.apelido||'');
+}
+function alternarCamposEndereco(mostrar){
+  const area=document.getElementById('camposNovoEndereco'); if(area) area.hidden=!mostrar;
+}
+function mostrarEnderecos(lista){
+  const box=document.getElementById('enderecosEncontrados'); if(!box)return; box.innerHTML='';
+  alternarCamposEndereco(true);
+  if(!lista||!lista.length){box.hidden=true;return;}
+  box.hidden=false;
+  const label=document.createElement('label');label.textContent='Endereços já utilizados por este cliente';box.appendChild(label);
+  const select=document.createElement('select');select.className='endereco-select';
+  const atual=(document.getElementById('endereco')?.value||'').trim();
+  const placeholder=document.createElement('option');placeholder.value='';placeholder.selected=true;
+  placeholder.textContent=atual?'Manter o endereço atual deste contrato':'Escolha um endereço já utilizado';
+  select.appendChild(placeholder);
+  lista.forEach((e,i)=>{const o=document.createElement('option');o.value=String(i);const nome=(e.apelido||'').trim()||`Endereço ${i+1}`;o.textContent=`${nome} — ${e.endereco}${e.numero?', '+e.numero:''}${e.bairro?' — '+e.bairro:''}`;select.appendChild(o);});
+  select.onchange=()=>{if(select.value==='')return;const e=lista[Number(select.value)];preencherEndereco(e);};
+  box.appendChild(select);
+  const novo=document.createElement('button');novo.type='button';novo.className='botao-novo-endereco';novo.textContent='+ Digitar novo endereço';novo.onclick=()=>{select.value='';preencherEndereco({});document.getElementById('cep')?.focus();};box.appendChild(novo);
+}
+async function consultarClientePorTelefone(){
+  if(!document.getElementById('whatsappBrasil').checked) return;
+  let tel=somenteDigitos(document.getElementById('telefoneCliente').value); if(tel.startsWith('55')&&tel.length===13)tel=tel.slice(2);
+  if(tel.length!==11||tel[2]!=='9')return;
+  const st=document.getElementById('statusBuscaCliente'); st.textContent='Consultando cadastro...';
+  if(window.mostrarCarregando) mostrarCarregando('Consultando cadastro','Localizando cliente e endereços já utilizados.');
+  try{const r=await fetch(`/api/clientes/por-telefone?telefone=${encodeURIComponent(tel)}`);const d=await r.json();
+    if(d.encontrado){document.getElementById('nomeCliente').value=d.cliente.nome||'';document.getElementById('cpfCliente').value=d.cliente.cpf||'';document.getElementById('cnpjCliente').value=d.cliente.cnpj||'';document.getElementById('emailCliente').value=d.cliente.email||'';const origem=document.getElementById('comoConheceuCliente');if(origem&&d.cliente.como_conheceu)origem.value=d.cliente.como_conheceu;travarDadosCliente(true);mostrarEnderecos(d.enderecos);st.textContent='Cadastro encontrado. Mantenha o endereço atual, escolha um já utilizado ou digite um novo.';}
+    else{travarDadosCliente(false);mostrarEnderecos([]);st.textContent='Novo cliente. Complete os dados abaixo.';}
+  }catch(e){st.textContent='Não foi possível consultar agora. Você pode continuar preenchendo.';}finally{if(window.fecharCarregando)fecharCarregando();}
+}
+
+document.getElementById('menosHoraManual')?.addEventListener('click',()=>{const h=document.getElementById('horasAdicionaisManual');if(h)h.value=String(Math.max(0,(parseInt(h.value||'0',10)||0)-1));atualizarHorarioContratoManual();});
+document.getElementById('maisHoraManual')?.addEventListener('click',()=>{const h=document.getElementById('horasAdicionaisManual');if(h)h.value=String((parseInt(h.value||'0',10)||0)+1);atualizarHorarioContratoManual();});
+document.addEventListener('input', function(ev){
+  if(ev.target?.id === 'valorEquipamentoManual' || ev.target?.id === 'freteManual' || ev.target?.id === 'descontoManualContrato' || ev.target?.name === 'opcional_quantidade') recalcularValoresContratoManual();
+  if(ev.target?.name === 'hora_inicio') atualizarHorarioContratoManual();
+});
+
+document.addEventListener('DOMContentLoaded', function(){
+  const produto=document.querySelector('select[name="produto_id"]'); if(produto){ aplicarContratoPadrao(produto); aplicarValorBaseContrato(produto, {{ 'true' if form.valor is defined else 'false' }}); atualizarOpcionaisNovoContrato(); atualizarRecursosNovoContrato(); consultarEstoqueProduto(); }
+  alternarTipoTelefone(); alternarEtapas(); consultarEstoqueProduto(); atualizarHorarioContratoManual(); recalcularValoresContratoManual();
+  const tel=document.getElementById('telefoneCliente');
+  if(tel){
+    tel.addEventListener('input',()=>{clearTimeout(timerBuscaCliente);timerBuscaCliente=setTimeout(consultarClientePorTelefone,500);});
+    if(somenteDigitos(tel.value).length>=11) setTimeout(consultarClientePorTelefone,100);
+  }
+});
+function bloquearEnvioContratoNovo(form){
+  if(form.dataset.enviando === '1') return false;
+  const manual = document.querySelector('input[name="modo_criacao"]:checked')?.value === 'manual' || {{ 'true' if modo_edicao else 'false' }};
+  const campo = document.getElementById('valorEquipamentoManual');
+  if(manual && campo && !campo.value.trim()){ alert('Informe o valor do equipamento.'); campo.focus(); return false; }
+  form.dataset.enviando='1'; const btn=document.getElementById('btnContratoNovo');
+  if(btn){btn.disabled=true;btn.textContent='Salvando...';} return true;
+}
+
+// Opcionais: checkbox (0/1) e controle por data e recurso compartilhado.
+let SALDOS_OPCIONAIS_ADMIN = null, SEQUENCIA_ESTOQUE_OPCIONAIS = 0;
+function usoRecursosOpcionaisAdmin(){
+  const uso={};
+  const itens=[[document.querySelector('select[name="produto_id"]')?.value||'',1]];
+  itens.forEach(([pid,qtd])=>(RECURSOS_POR_PRODUTO[String(pid)]||[]).forEach(r=>{const id=String(r.id);uso[id]=(uso[id]||0)+Math.max(1,Number(qtd)||1)*Number(r.quantidade||0);}));
+  document.querySelectorAll('#listaOpcionaisNovoContrato input[name="opcional_quantidade"]').forEach(inp=>{if(inp.value==='1'&&inp.dataset.recursoId){const id=inp.dataset.recursoId;uso[id]=(uso[id]||0)+Number(inp.dataset.qtdPacote||1);}});
+  return uso;
+}
+function renderEstoqueOpcionaisAdmin(){
+  const controles=document.querySelectorAll('#listaOpcionaisNovoContrato input[name="opcional_quantidade"]');
+  if(!controles.length)return;
+  const uso=usoRecursosOpcionaisAdmin();
+  controles.forEach(inp=>{
+    const linha=inp.closest('.linha'),check=linha?.querySelector('.opcional-check-admin'),aviso=linha?.querySelector('.opcional-sem-estoque-admin'),rid=inp.dataset.recursoId;
+    if(!check)return;
+    let liberado=true;
+    if(rid){if(SALDOS_OPCIONAIS_ADMIN===null)liberado=false;
+      else if(SALDOS_OPCIONAIS_ADMIN.controle_estoque)liberado=Number(SALDOS_OPCIONAIS_ADMIN.livres[rid]??0)-Number(uso[rid]||0)+(check.checked?Number(inp.dataset.qtdPacote||1):0)>=Number(inp.dataset.qtdPacote||1);}
+    if(!liberado&&check.checked&&SALDOS_OPCIONAIS_ADMIN!==null){check.checked=false;inp.value='0';if(rid)uso[rid]=Math.max(0,(uso[rid]||0)-Number(inp.dataset.qtdPacote||1));atualizarRecursosNovoContrato();recalcularValoresContratoManual();}
+    check.disabled=!liberado;
+    if(aviso)aviso.hidden=liberado||(!rid&&SALDOS_OPCIONAIS_ADMIN!==null);
+    if(aviso&&!liberado)aviso.textContent=SALDOS_OPCIONAIS_ADMIN?'Sem estoque nesta data':'Consultando estoque...';
+  });
+}
+async function consultarEstoqueOpcionaisAdmin(){
+  const data=document.querySelector('input[name="data_evento"]')?.value||'';
+  const seq=++SEQUENCIA_ESTOQUE_OPCIONAIS;
+  SALDOS_OPCIONAIS_ADMIN=null;renderEstoqueOpcionaisAdmin();
+  if(!data)return;
+  try{
+    const url=`/api/estoque/opcionais-disponiveis?data=${encodeURIComponent(data)}&solicitacao_id=${SOLICITACAO_ATUAL_ID}`;
+    const resp=await fetch(url);
+    if(!resp.ok)throw new Error('Estoque indisponível');
+    const resultado=await resp.json();
+    if(seq!==SEQUENCIA_ESTOQUE_OPCIONAIS)return;
+    SALDOS_OPCIONAIS_ADMIN=resultado;renderEstoqueOpcionaisAdmin();
+  }catch(_){if(seq===SEQUENCIA_ESTOQUE_OPCIONAIS){SALDOS_OPCIONAIS_ADMIN=null;renderEstoqueOpcionaisAdmin();}}
+}
+document.addEventListener('change',ev=>{
+  if(ev.target?.classList?.contains('opcional-check-admin')){
+    const linha=ev.target.closest('.linha'),inp=linha?.querySelector('input[name="opcional_quantidade"]');
+    if(!inp)return;
+    inp.value=ev.target.checked?'1':'0';
+    inp.dispatchEvent(new Event('change',{bubbles:true}));
+    renderEstoqueOpcionaisAdmin();
+    atualizarRecursosNovoContrato();
+  }
+  if(ev.target?.name==='data_evento')consultarEstoqueOpcionaisAdmin();
+  if(ev.target?.name==='produto_id'||ev.target?.name==='quantidade')queueMicrotask(()=>renderEstoqueOpcionaisAdmin());
+});
+document.addEventListener('DOMContentLoaded',()=>consultarEstoqueOpcionaisAdmin());
+</script>
+{% endblock %}

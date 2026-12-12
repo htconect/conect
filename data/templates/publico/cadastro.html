@@ -1,0 +1,360 @@
+{% extends "publico/base_cliente.html" %}
+{% block conteudo %}<style>.cab-secao{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}.cab-secao h2{margin:0}.cab-secao a{display:inline-flex;align-items:center;min-height:36px;padding:2px 10px;border:1px solid currentColor;border-radius:8px;color:var(--cliente-cor);font-weight:700;text-decoration:none}.secao-form[id]{scroll-margin-top:18px}</style>
+<style>
+.aviso-horario-contrato{margin-top:10px;border:2px solid currentColor;padding:14px 16px;border-radius:12px}
+.aviso-horario-contrato strong{display:block;font-size:1.08rem;margin-bottom:6px}
+.aviso-horario-contrato p{margin:0;line-height:1.45}
+.pedido-vitrine-resumo{background:#fff;border:1px solid var(--cliente-borda);border-radius:18px;padding:14px;margin:12px 0 18px}.pedido-vitrine-resumo h2{margin:0 0 10px;font-size:1rem}.pedido-vitrine-item{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #eef2f7}.pedido-vitrine-item:last-child{border-bottom:0}.pedido-vitrine-item img{width:54px;height:46px;object-fit:contain;background:#f8fafc;border-radius:9px}.pedido-vitrine-item>div{min-width:0;flex:1}.pedido-vitrine-item strong{display:block}.pedido-vitrine-total{display:flex;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb;font-weight:900}
+.vitrine-horario-box{margin-top:12px;border:1px solid #dbe3ee;border-radius:16px;padding:14px;background:#f8fafc}.vitrine-horario-box h3{margin:0 0 6px;font-size:1rem}.vitrine-horario-linha{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:10px}.vitrine-horas-acoes{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.vitrine-horas-acoes button{width:auto;margin:0;padding:8px 12px}.cortesia-box{padding:11px 12px;border-radius:12px;background:#ecfdf3;border:1px solid #a7f3d0;color:#067647;margin-top:10px}.retirada-alerta{font-size:12px;color:#b42318;margin-top:8px;font-weight:700}
+</style>
+
+<h1>{% if modo_edicao_contrato is defined and modo_edicao_contrato %}Editar dados do contrato{% elif vitrine_pedido is defined and vitrine_pedido %}Complete sua reserva{% else %}Pré-contrato{% endif %}</h1>
+<p class="texto-discreto">{% if modo_edicao_contrato is defined and modo_edicao_contrato %}Corrija seus dados e salve. Depois confira novamente o contrato para aceitar.{% else %}{% if vitrine_pedido is defined and vitrine_pedido %}Seu pedido já está montado. Agora complete os dados do contrato.{% else %}Preencha os dados abaixo para a empresa montar seu pré-contrato. Seus dados ficam protegidos.{% endif %}{% endif %}</p>
+{% if vitrine_pedido is defined and vitrine_pedido %}
+<div class="pedido-vitrine-resumo">
+  <h2>Seu pedido · {{ vitrine_pedido.data_evento.strftime('%d/%m/%Y') }} · {{ vitrine_pedido.tipo_evento_nome or 'Residencial' }}</h2>
+  {% if vitrine_pedido.oferta_periodo %}<p class="box"><b>{{ vitrine_pedido.oferta_periodo.nome or 'Reserva por período' }}</b> · Entrega {{ vitrine_pedido.data_evento.strftime('%d/%m/%Y') }} · Retirada {{ vitrine_pedido.oferta_periodo.retirada_data[8:10] }}/{{ vitrine_pedido.oferta_periodo.retirada_data[5:7] }}/{{ vitrine_pedido.oferta_periodo.retirada_data[:4] }}. Valor fechado do período.</p>{% endif %}
+  {% for reg in vitrine_pedido.itens %}<div class="pedido-vitrine-item">{% if reg.foto %}<img src="{{ reg.foto }}" alt="">{% endif %}<div><strong>{{ reg.quantidade }}x {{ reg.nome }}</strong><small class="texto-discreto">{% if reg.sob_consulta %}Sob consulta{% else %}R$ {{ reg.valor_base_total|moeda_br }}{% endif %}</small>{% if reg.opcionais %}{% for opc in reg.opcionais %}<small class="texto-discreto" style="display:block">+ {{ opc.quantidade }}x {{ opc.nome }} · R$ {{ opc.valor_total|moeda_br }}</small>{% endfor %}{% endif %}</div></div>{% endfor %}
+  <div class="pedido-vitrine-total"><span>Itens + opcionais</span><span>{% if vitrine_pedido.possui_sob_consulta %}R$ {{ vitrine_pedido.subtotal|moeda_br }} + sob consulta{% else %}R$ {{ vitrine_pedido.subtotal|moeda_br }}{% endif %}</span></div>
+  {% if vitrine_pedido.desconto %}<div class="pedido-vitrine-total" style="color:#067647"><span>Desconto{% if vitrine_pedido.cupom_codigo %} · {{ vitrine_pedido.cupom_codigo }}{% endif %}</span><span>− R$ {{ vitrine_pedido.desconto|moeda_br }}</span></div>{% endif %}
+  {% if vitrine_pedido.frete is defined and vitrine_pedido.frete %}<div class="pedido-vitrine-total"><span>Deslocamento único do pedido{% if vitrine_pedido.frete.cep %} · CEP {{ vitrine_pedido.frete.cep[:5] }}-{{ vitrine_pedido.frete.cep[5:] }}{% if vitrine_pedido.frete.numero %}, nº {{ vitrine_pedido.frete.numero }}{% endif %}{% endif %}</span><span>{% if vitrine_pedido.frete.consultar %}Sob consulta{% else %}R$ {{ vitrine_pedido.frete.valor|moeda_br }}{% endif %}</span></div>{% endif %}
+  <div class="pedido-vitrine-total"><strong>Total</strong><strong id="pedidoVitrineTotal" data-total-base="{{ vitrine_pedido.total or 0 }}" data-consulta="{{ 1 if vitrine_pedido.total_sob_consulta else 0 }}">{% if vitrine_pedido.total_sob_consulta %}Sob consulta{% else %}R$ {{ vitrine_pedido.total|moeda_br }}{% endif %}</strong></div>
+</div>
+{% endif %}
+
+{% if erro %}
+<div class="box aviso">
+  {% if erro == 'cpf_cnpj' %}Informe CPF ou CNPJ, nunca os dois.{% endif %}
+  {% if erro == 'cpf_invalido' %}CPF inválido. Confira os números informados.{% endif %}
+  {% if erro == 'cnpj_invalido' %}CNPJ inválido. Confira os números informados.{% endif %}
+  {% if erro == 'hora_invalida' %}Horário inválido. Escolha um horário entre 08:00 e 22:00, em intervalos de 30 minutos.{% endif %}
+  {% if erro == 'whatsapp_invalido' %}Informe um WhatsApp brasileiro válido no formato (DD) 9XXXX-XXXX.{% endif %}
+  {% if erro == 'responsavel_whatsapp_invalido' %}Informe um WhatsApp brasileiro válido para o responsável no local.{% endif %}
+  {% if erro == 'rascunho_duplicado' %}Já existe uma reserva para este CPF nesta data. Para alterar o horário, os equipamentos ou os opcionais, fale com a locadora pelo WhatsApp.{% endif %}
+  {% if erro == 'email_obrigatorio' %}Informe seu e-mail para continuar.{% endif %}
+  {% if erro == 'email_invalido' %}Informe um e-mail válido.{% endif %}
+  {% if erro == 'vitrine_indisponivel' %}Uma das opções escolhidas não está mais disponível nesta data. Volte à vitrine e escolha novamente.{% endif %}
+  {% if erro == 'retirada_limite' %}A retirada no mesmo dia não pode ultrapassar {{ empresa.retirada_hora_maxima or '22:00' }}. Reduza as horas adicionais ou mantenha a retirada no próximo dia.{% endif %}
+  {% if erro == 'cadastro_confirmacao' %}Já existe um cadastro com este WhatsApp. Informe o mesmo CPF ou CNPJ cadastrado para proteger seus dados.{% endif %}
+</div>
+{% endif %}
+
+{% if cliente_encontrado and not cliente %}
+<div class="box aviso">
+  <b>Encontramos um cadastro com esse telefone.</b>
+  <p>Para proteger seus dados, confirme o CPF para carregar as informações já cadastradas.</p>
+  <form method="get" action="/e/{{ empresa.slug }}/cadastro">
+    <input type="hidden" name="identificador" value="{{ identificador or 'novo' }}">
+    <input type="hidden" name="responsavel_token" value="{{ responsavel_token or '' }}">
+    <label>CPF para confirmação</label>
+    <input name="cpf_confirmacao" inputmode="numeric" required>
+    <button>Carregar meus dados</button>
+  </form>
+</div>
+{% endif %}
+
+<form id="formCadastroOrientado" method="post" action="{% if modo_edicao_contrato is defined and modo_edicao_contrato %}/e/{{ empresa.slug }}/contrato/{{ item.public_token }}/editar{% else %}/e/{{ empresa.slug }}/reserva{% endif %}" class="box tema-{{ empresa.tema or 'azul' }}"{% if not (modo_edicao_contrato is defined and modo_edicao_contrato) %} data-loading-title="{% if vitrine_pedido is defined and vitrine_pedido %}Preparando contrato{% else %}Salvando pré-contrato{% endif %}" data-loading-text="{% if vitrine_pedido is defined and vitrine_pedido %}Estamos montando o contrato com os itens escolhidos.{% else %}Estamos salvando seus dados. Na próxima tela, você poderá escolher se deseja avisar o responsável pelo WhatsApp.{% endif %}"{% endif %}>
+  <input type="hidden" name="identificador" value="{{ identificador or 'novo' }}">
+  {% if pre_reserva_token is defined and pre_reserva_token %}<input type="hidden" name="pre_reserva_token" value="{{ pre_reserva_token }}">{% endif %}
+  {% if not (modo_edicao_contrato is defined and modo_edicao_contrato) %}<input type="hidden" name="responsavel_token" value="{{ responsavel_token or '' }}">{% endif %}
+
+{% if not modo_edicao_contrato %}<label><input type="checkbox" name="lembrar_cliente" value="sim" {% if lembrar_marcado|default(true) %}checked{% endif %}> Lembrar meu cadastro e meu último pedido neste aparelho</label>{% endif %}
+<div class="connect-orientador" id="cadastroGuia" aria-live="polite">
+ <div class="connect-orientador-cab"><span><i class="bi bi-lightning-charge-fill" aria-hidden="true"></i> Preencha seu contrato</span><span id="cadastroEtapa" class="connect-orientador-numero">Passo 1 de 4</span><button class="connect-orientador-x" id="cadastroFechar" type="button" aria-label="Fechar orientações" title="Fechar orientações"><span aria-hidden="true" style="font-size:1.45rem;line-height:1">×</span></button></div>
+ <h2 id="cadastroTitulo"></h2><p id="cadastroTexto"></p>
+ <div class="connect-orientador-barras" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+ <div class="connect-orientador-acoes"><button type="button" id="cadastroAcao"></button><button type="button" class="orientador-secundario" id="cadastroProximo" hidden></button></div>
+</div><button type="button" class="connect-orientador-reabrir" id="cadastroReabrir" hidden><i class="bi bi-lightbulb"></i> Mostrar orientações</button>
+  <section class="secao-form" id="secaoCadastro1" tabindex="-1"><header class="cab-secao"><h2>1. Quem está reservando?</h2><a href="#secaoCadastro2">Próxima seção →</a></header>
+    <label>WhatsApp *</label><input id="telefoneClientePublico" name="telefone" autocomplete="tel" inputmode="tel" placeholder="(21) 99999-9999" value="{{ form.telefone if form is defined else cliente.telefone if cliente else '' }}" required>
+    <div class="aviso-whatsapp-proprio" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff7df;border:1px solid #f0d27a;font-weight:600;line-height:1.4;">
+      <strong>Importante:</strong> utilize o seu próprio WhatsApp. Este número será usado para identificar sua reserva e receber as confirmações do contrato. <strong>Não informe o WhatsApp de outra pessoa.</strong>
+    </div>
+    {% if lembrado %}<p>Cadastro carregado. Confira os dados abaixo.</p>{% else %}<div class="carregar-cadastro" style="margin:10px 0;padding:12px;border:1px solid #dbe3ee;border-radius:12px;background:#f8fafc">
+      {% if cpf_reconhecido %}<strong>CPF reconhecido na vitrine</strong><p>Confirme seu WhatsApp acima para preencher os dados do contrato.</p>{% else %}<strong>Já é cliente?</strong><p class="texto-discreto" style="margin:5px 0 9px">Digite o seu WhatsApp e confirme seu CPF ou CNPJ para aproveitar os dados cadastrados.</p>
+      <label for="documentoConfirmacaoPublico">CPF ou CNPJ já cadastrado</label>
+      <input id="documentoConfirmacaoPublico" inputmode="numeric" autocomplete="off" placeholder="Somente para confirmar seu cadastro" maxlength="18" type="text">{% endif %}
+      <button id="btnCarregarCadastroPublico" type="button" class="botao-secundario" style="margin-top:8px">Carregar cadastro</button>
+      <div id="statusBuscaClientePublico" role="status" aria-live="polite" class="texto-discreto" style="margin-top:7px">{% if not cpf_reconhecido %}Se for seu primeiro aluguel, continue preenchendo normalmente.{% endif %}</div>
+    </div>{% endif %}<p class="texto-discreto">Escolha uma opção. CPF e CNPJ nunca são preenchidos juntos.</p>
+    <div class="linha">
+      <label class="check"><input type="radio" name="tipo_pessoa" value="fisica" {% if not (lembrado and cliente.cnpj) %}checked{% endif %} onchange="alternarPessoa()"> Pessoa física</label>
+      <label class="check"><input type="radio" name="tipo_pessoa" value="juridica" {% if lembrado and cliente.cnpj %}checked{% endif %} onchange="alternarPessoa()"> Pessoa jurídica</label>
+    </div>
+
+    <div id="area-fisica">
+      <label>Nome completo{% if campos_cfg.get('nome') and campos_cfg.get('nome').obrigatorio %} *{% endif %}</label><input id="nomeClientePublico" name="nome" value="{{ cliente.nome if cliente else '' }}" {% if campos_cfg.get('nome') and campos_cfg.get('nome').obrigatorio %}required{% endif %}>
+      {% if not campos_cfg.get('cpf') or campos_cfg.get('cpf').visivel %}<label>CPF{% if campos_cfg.get('cpf') and campos_cfg.get('cpf').obrigatorio %} *{% endif %}</label><input id="cpfClientePublico" name="cpf" inputmode="numeric" value="{{ form.cpf if form is defined else cliente.cpf if cliente else '' }}" {% if campos_cfg.get('cpf') and campos_cfg.get('cpf').obrigatorio %}required{% endif %}>{% else %}<input type="hidden" name="cpf" value="">{% endif %}
+      {% if not campos_cfg.get('data_nascimento') or campos_cfg.get('data_nascimento').visivel %}<label>Data de nascimento{% if campos_cfg.get('data_nascimento') and campos_cfg.get('data_nascimento').obrigatorio %} *{% endif %}</label><input id="dataNascimentoPublico" name="data_nascimento" type="date" value="{{ cliente.data_nascimento if cliente and cliente.data_nascimento else '' }}" {% if campos_cfg.get('data_nascimento') and campos_cfg.get('data_nascimento').obrigatorio %}required{% endif %}>{% else %}<input type="hidden" name="data_nascimento" value="">{% endif %}
+    </div>
+
+    <div id="area-juridica" style="display:none">
+      <label>Razão social / nome da empresa *</label><input name="nome_empresa" value="{{ cliente.nome if lembrado and cliente.cnpj else "" }}" oninput="document.querySelector('input[name=nome]').value=this.value">
+      <label>CNPJ *</label><input id="cnpjClientePublico" name="cnpj" inputmode="numeric" value="{{ form.cnpj if form is defined else cliente.cnpj if cliente else '' }}">
+    </div>
+
+    
+    {% if not campos_cfg.get('email') or campos_cfg.get('email').visivel %}<label>E-mail{% if campos_cfg.get('email') and campos_cfg.get('email').obrigatorio %} *{% endif %}</label><input id="emailClientePublico" name="email" type="email" value="{{ form.email if form is defined else cliente.email if cliente else '' }}" autocomplete="email" {% if campos_cfg.get('email') and campos_cfg.get('email').obrigatorio %}required{% endif %}>{% endif %}
+    <label>Como você conheceu a gente?</label>
+    <select id="comoConheceuPublico" name="como_conheceu">
+      <option value="">Selecione</option>
+      {% set origem_atual = form.como_conheceu if form is defined else cliente.como_conheceu if cliente else '' %}
+      {% for origem in COMO_CONHECEU_OPCOES %}<option value="{{ origem }}" {% if origem_atual == origem %}selected{% endif %}>{{ origem }}</option>{% endfor %}
+    </select>
+  </section>
+
+  <section class="secao-form" id="secaoCadastro2" tabindex="-1"><header class="cab-secao"><h2>2. Endereço do evento</h2><a href="#secaoCadastro3">Próxima seção →</a></header>
+    <p class="texto-discreto">Escolha onde este evento será realizado. O endereço fica vinculado somente a esta reserva.</p>
+    <div id="enderecosEncontradosPublico" class="enderecos-encontrados" hidden></div>
+    <div id="camposNovoEnderecoPublico">
+      <div class="linha">
+        <div>
+          <label>CEP</label><input id="cep" name="cep" value="{{ form.cep if form is defined else '' }}">
+        </div>
+        <button type="button" onclick="buscarCEP()">Buscar CEP</button>
+      </div>
+      <label>Rua / endereço{% if campos_cfg.get('endereco') and campos_cfg.get('endereco').obrigatorio %} *{% endif %}</label><input id="endereco" name="endereco" value="{{ form.endereco if form is defined else '' }}" {% if campos_cfg.get('endereco') and campos_cfg.get('endereco').obrigatorio %}required{% endif %}>
+      <div class="grid duas">
+        <div><label>Número{% if campos_cfg.get('numero') and campos_cfg.get('numero').obrigatorio %} *{% endif %}</label><input id="numeroEventoPublico" name="numero" value="{{ form.numero if form is defined else '' }}" {% if campos_cfg.get('numero') and campos_cfg.get('numero').obrigatorio %}required{% endif %}></div>
+        <div><label>Complemento</label><input id="complementoEventoPublico" name="complemento" value="{{ form.complemento if form is defined else '' }}"></div>
+      </div>
+      <div class="grid duas">
+        <div><label>Bairro{% if campos_cfg.get('bairro') and campos_cfg.get('bairro').obrigatorio %} *{% endif %}</label><input id="bairro" name="bairro" value="{{ form.bairro if form is defined else '' }}" {% if campos_cfg.get('bairro') and campos_cfg.get('bairro').obrigatorio %}required{% endif %}></div>
+        <div><label>Cidade{% if campos_cfg.get('cidade') and campos_cfg.get('cidade').obrigatorio %} *{% endif %}</label><input id="cidade" name="cidade" value="{{ form.cidade if form is defined else '' }}" {% if campos_cfg.get('cidade') and campos_cfg.get('cidade').obrigatorio %}required{% endif %}></div>
+      </div>
+      <label>Estado</label><input id="estado" name="estado" value="{{ form.estado if form is defined else '' }}">
+    </div>
+  </section>
+
+  <section class="secao-form" id="secaoCadastro3" tabindex="-1"><header class="cab-secao"><h2>3. Evento</h2><a href="#secaoCadastro4">Próxima seção →</a></header>
+    <div class="grid duas">
+      <div><label>Data do evento *</label>{% if vitrine_pedido is defined and vitrine_pedido %}<div class="box" style="padding:12px;margin:0"><b>{{ vitrine_pedido.data_evento.strftime('%d/%m/%Y') }}</b></div><input name="data_evento" type="hidden" value="{{ vitrine_pedido.data_evento.isoformat() }}">{% else %}<input name="data_evento" type="date" value="{{ form.data_evento if form is defined else '' }}" required>{% endif %}</div>
+      <div><label>Hora de início *</label><select id="horaInicioPreContrato" name="hora_inicio" required>{% with horario_selecionado=form.hora_inicio if form is defined else "" %}{% include "publico/horarios_inicio.html" %}{% endwith %}</select></div>
+    </div>
+    <p class="texto-discreto">Use horários de 30 em 30 minutos, por exemplo 14:00 ou 14:30.</p>
+    {% if vitrine_pedido is defined and vitrine_pedido and vitrine_pedido.oferta_periodo %}
+      <div class="box"><b>Retirada em {{ vitrine_pedido.oferta_periodo.retirada_data[8:10] }}/{{ vitrine_pedido.oferta_periodo.retirada_data[5:7] }}/{{ vitrine_pedido.oferta_periodo.retirada_data[:4] }}</b><p class="texto-discreto">Data fixa do período reservado. Não há cobrança de horas adicionais.</p></div>
+      <input type="hidden" name="retirada_mesmo_dia" value="1"><input type="hidden" name="horas_adicionais_vitrine" value="0">
+    {% elif vitrine_pedido is defined and vitrine_pedido %}
+      <div id="horarioVitrineBox" class="vitrine-horario-box">
+        <h3><i class="bi bi-clock"></i> Contrato: {{ vitrine_pedido.duracao_rotulo or duracao_padrao_publica_rotulo }}</h3>
+        <div class="vitrine-horario-linha"><span>Término do período contratado</span><strong id="horaFimCalculada">--:--</strong></div>
+        {% if empresa.retirada_cortesia_proximo_dia %}
+          <div class="cortesia-box"><b><i class="bi bi-gift"></i> Cortesia:</b> buscamos no próximo dia para você aproveitar o equipamento por mais tempo, sem cobrança de permanência.</div>
+          <label class="check" style="margin-top:12px"><input id="retiradaMesmoDiaVitrine" type="checkbox" name="retirada_mesmo_dia" value="1" {% if form is defined and form.retirada_mesmo_dia %}checked{% endif %}> Preciso que retire no mesmo dia</label>
+          <p class="texto-discreto" style="margin:6px 0 0">Ao escolher retirada no mesmo dia, a cortesia deixa de valer. Se precisar ficar além do período contratado, adicione horas abaixo.</p>
+        {% else %}
+          <input id="retiradaMesmoDiaVitrine" type="hidden" name="retirada_mesmo_dia" value="1">
+          <p class="texto-discreto" style="margin:8px 0 0">A retirada segue o horário contratado. Horas além do período incluído são cobradas.</p>
+        {% endif %}
+        <div id="horasExtrasVitrine" {% if empresa.retirada_cortesia_proximo_dia and not (form is defined and form.retirada_mesmo_dia) %}hidden{% endif %}>
+          <div class="vitrine-horario-linha"><span>Horário da retirada</span><strong id="horaRetiradaVitrine">--:--</strong></div>
+          <div class="vitrine-horas-acoes">
+            <span><b>Adicionar hora?</b></span>
+            <button type="button" class="botao-secundario" id="horaExtraMenos">−</button>
+            <strong id="horasExtrasQtd">{{ form.horas_adicionais_vitrine if form is defined and form.horas_adicionais_vitrine is defined else 0 }}</strong>
+            <button type="button" class="botao-secundario" id="horaExtraMais">+ 1 hora</button>
+            <span id="horasExtrasValor"></span>
+          </div>
+          <input id="horasAdicionaisVitrine" type="hidden" name="horas_adicionais_vitrine" value="{{ form.horas_adicionais_vitrine if form is defined and form.horas_adicionais_vitrine is defined else 0 }}">
+          <p class="texto-discreto" style="margin:8px 0 0">1ª hora adicional: R$ {{ empresa.hora_extra_primeira_valor|moeda_br }} · próximas: R$ {{ empresa.hora_extra_demais_valor|moeda_br }} cada · retirada no mesmo dia até {{ empresa.retirada_hora_maxima or '22:00' }}.</p>
+          <div id="retiradaLimiteAviso" class="retirada-alerta" hidden>Limite de retirada no mesmo dia atingido.</div>
+        </div>
+      </div>
+    {% else %}
+      <div id="avisoHorarioContrato" class="box aviso aviso-horario-contrato" hidden>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px">
+          <div><small>Duração padrão da empresa</small><strong style="display:block;margin-top:3px">{{ duracao_padrao_publica_rotulo }}</strong></div>
+          <div><small>Término previsto</small><strong style="display:block;margin-top:3px" id="horaFimCalculada">--:--</strong></div>
+        </div>
+        <p style="margin-bottom:0">Os itens do contrato podem acrescentar tempo ao período padrão. A retirada no mesmo dia e eventuais horas adicionais são definidas no aceite, quando os itens já estiverem definidos.</p>
+      </div>
+    {% endif %}
+    <label>Nome do local</label><input name="local_nome" value="{{ form.local_nome if form is defined else '' }}" placeholder="Ex.: Salão de festas, casa, sítio, condomínio">
+    <input type="hidden" name="local" value="{{ form.endereco if form is defined else '' }}">
+    <label>Acesso ao local</label>
+    <select name="acesso_local">
+      <option value="">Selecione</option>
+      <option {% if form is defined and form.acesso_local == 'Térreo' %}selected{% endif %}>Térreo</option>
+      <option {% if form is defined and form.acesso_local == 'Elevador' %}selected{% endif %}>Elevador</option>
+      <option {% if form is defined and form.acesso_local == 'Escada' %}selected{% endif %}>Escada</option>
+      <option {% if form is defined and form.acesso_local == 'Elevador + escada' %}selected{% endif %}>Elevador + escada</option>
+    </select>
+  </section>
+
+  <section class="secao-form" id="secaoCadastro4" tabindex="-1"><header class="cab-secao"><h2>4. Responsável no local</h2></header>
+    <label class="check" style="display:flex;gap:9px;align-items:center;margin:10px 0"><input id="contratanteResponsavelPublico" type="checkbox" checked> Sou o responsável no local (usar meus dados)</label>
+    <p class="texto-discreto">Nome e WhatsApp são obrigatórios. Se outra pessoa receber o equipamento, desmarque a opção e informe o contato dela.</p>
+    <div class="grid duas">
+      <div><label>Nome do responsável *</label><input id="nomeResponsavelLocalPublico" name="local_responsavel_nome" value="{{ form.local_responsavel_nome if form is defined else '' }}" placeholder="Quem estará no local?" required></div>
+      <div><label>WhatsApp do responsável *</label><input id="telefoneResponsavelLocalPublico" name="local_responsavel_telefone" inputmode="tel" value="{{ form.local_responsavel_telefone if form is defined else '' }}" placeholder="(21) 99999-9999" required></div>
+    </div>
+    <label>Observações</label><textarea name="observacoes">{{ cliente.observacoes if cliente else '' }}</textarea>
+  </section>
+
+  <button id="botaoContinuarContrato">{% if modo_edicao_contrato is defined and modo_edicao_contrato %}Salvar correções{% elif vitrine_pedido is defined and vitrine_pedido %}Continuar para o contrato{% else %}Enviar reserva{% endif %}</button>
+</form>
+<script>
+(function(){
+ const orientacao=window.conectOrientacaoUI('cadastro',{{ empresa.slug|tojson }});
+ const form=document.getElementById('formCadastroOrientado');if(!form)return;
+ const secoes=[...form.querySelectorAll('section.secao-form')],botaoFinal=document.getElementById('botaoContinuarContrato');
+ const titulos=['Quem está reservando?','Endereço do evento','Informações do evento','Responsável no local'];
+ const textos=['Informe seu WhatsApp e dados pessoais. Se já é cliente, você pode carregar seu cadastro.','Revise o CEP, número e complemento do endereço de entrega.','Confirme o horário de início, retirada e as informações do evento.','Confira quem receberá o equipamento no local e depois continue para o contrato.'];
+ const titulo=document.getElementById('cadastroTitulo'),texto=document.getElementById('cadastroTexto'),etapa=document.getElementById('cadastroEtapa'),acao=document.getElementById('cadastroAcao'),proximo=document.getElementById('cadastroProximo');
+ let atual=0,animado=false;
+ function mostrar(){if(!secoes.length)return;const idx=Math.min(atual,secoes.length-1),alvo=secoes[idx];
+   if(etapa)etapa.textContent='Seção '+(idx+1)+' de '+secoes.length;
+   if(titulo)titulo.textContent=titulos[idx]||'Confira seus dados';if(texto)texto.textContent=textos[idx]||'';
+   if(acao)acao.textContent=idx===secoes.length-1?'Ver responsável no local':'Ir para esta seção';
+   if(proximo){proximo.hidden=false;proximo.textContent=idx===secoes.length-1?'Continuar para o contrato':'Próxima seção';}
+   document.querySelectorAll('#cadastroGuia .connect-orientador-barras span').forEach((el,i)=>{el.classList.toggle('concluido',i<idx);el.classList.toggle('atual',i===idx)});
+   orientacao.marcar(orientacao.visivel()?alvo:null);
+ }
+ acao?.addEventListener('click',()=>orientacao.ir(secoes[atual]));
+ proximo?.addEventListener('click',()=>{if(atual<secoes.length-1){atual++;mostrar();orientacao.ir(secoes[atual]);}else orientacao.ir(botaoFinal)});
+ // A orientação acompanha a seção que estiver sendo preenchida quando o cliente rola.
+ let tick=false;window.addEventListener('scroll',()=>{if(tick)return;tick=true;requestAnimationFrame(()=>{tick=false;if(!orientacao.visivel())return;
+   const topo=(orientacao.card?.getBoundingClientRect().height||0)+60;
+   let pos=0;secoes.forEach((e,i)=>{if(e.getBoundingClientRect().top<topo+45)pos=i});
+   if(pos!==atual){atual=pos;mostrar()}
+ })},{passive:true});
+ window.addEventListener('connect-orientacao-reaberta',mostrar);
+ mostrar();
+})();
+</script>
+
+<script>
+function preencherEnderecoPublico(e){const m={cep:'cep',endereco:'endereco',numero:'numeroEventoPublico',complemento:'complementoEventoPublico',bairro:'bairro',cidade:'cidade',estado:'estado'};Object.entries(m).forEach(([k,id])=>{const el=document.getElementById(id);if(el)el.value=e[k]||'';});const local=document.querySelector('input[name="local"]');if(local)local.value=e.endereco||'';const nomeLocal=document.querySelector('input[name="local_nome"]');if(nomeLocal)nomeLocal.value=e.apelido||'';}
+function alternarCamposEnderecoPublico(mostrar){const area=document.getElementById('camposNovoEnderecoPublico');if(area)area.hidden=!mostrar;}
+function mostrarEnderecosPublico(lista){const box=document.getElementById('enderecosEncontradosPublico');if(!box)return;box.innerHTML='';alternarCamposEnderecoPublico(true);if(!lista||!lista.length){box.hidden=true;return;}box.hidden=false;const label=document.createElement('label');label.textContent='Endereços já utilizados';box.appendChild(label);const select=document.createElement('select');select.className='endereco-select';const atual=(document.getElementById('endereco')?.value||'').trim();const p=document.createElement('option');p.value='';p.selected=true;p.textContent=atual?'Manter o endereço atual desta reserva':'Escolha um endereço';select.appendChild(p);lista.forEach((e,i)=>{const o=document.createElement('option');o.value=String(i);const nome=(e.apelido||'').trim()||`Endereço ${i+1}`;o.textContent=`${nome} — ${e.endereco}${e.numero?', '+e.numero:''}${e.bairro?' — '+e.bairro:''}`;select.appendChild(o);});select.onchange=()=>{if(select.value==='')return;preencherEnderecoPublico(lista[Number(select.value)]);};box.appendChild(select);const n=document.createElement('button');n.type='button';n.className='botao-novo-endereco';n.textContent='+ Digitar novo endereço';n.onclick=()=>{select.value='';preencherEnderecoPublico({});document.getElementById('cep')?.focus();};box.appendChild(n);}
+function documentoClientePublico(){return (document.getElementById('documentoConfirmacaoPublico')?.value||'').replace(/\D/g,'');}
+function atualizarResponsavelLocalPublico(){
+ const mesmo=document.getElementById('contratanteResponsavelPublico');if(!mesmo?.checked)return;
+ const nome=document.getElementById('nomeResponsavelLocalPublico'),telefone=document.getElementById('telefoneResponsavelLocalPublico');
+ const juridica=document.querySelector('input[name="tipo_pessoa"]:checked')?.value==='juridica';
+ const nomeCliente=(juridica?document.querySelector('input[name="nome_empresa"]')?.value:document.getElementById('nomeClientePublico')?.value)||'';
+ if(nome)nome.value=nomeCliente;if(telefone)telefone.value=document.getElementById('telefoneClientePublico')?.value||'';
+}
+const CPF_DA_VITRINE={{ "true" if cpf_reconhecido else "false" }};
+async function consultarClientePublico(){
+ let tel=(document.getElementById('telefoneClientePublico')?.value||'').replace(/\D/g,'');
+ if(tel.startsWith('55')&&tel.length===13)tel=tel.slice(2);
+ const st=document.getElementById('statusBuscaClientePublico');
+ if(tel.length!==11||tel[2]!=='9'){if(st)st.textContent='Informe um WhatsApp válido antes de carregar o cadastro.';return;}
+ const documento=documentoClientePublico();
+ if(!CPF_DA_VITRINE&&documento.length!==11&&documento.length!==14){if(st)st.textContent='Informe o CPF completo (11 dígitos) ou CNPJ (14 dígitos) para confirmar com segurança.';document.getElementById('documentoConfirmacaoPublico')?.focus();return;}
+ const btn=document.getElementById('btnCarregarCadastroPublico');if(btn)btn.disabled=true;
+ if(st)st.textContent='Consultando seu cadastro...';
+ try{
+   const dados=new URLSearchParams({telefone:tel,documento});
+   const r=await fetch('/e/{{ empresa.slug }}/api/clientes/carregar-cadastro',{method:'POST',headers:{'Accept':'application/json','Content-Type':'application/x-www-form-urlencoded'},body:dados,cache:'no-store'});
+   if(!r.ok)throw Error('consulta indisponível');const d=await r.json();
+   if(!d.confirmado){if(st)st.textContent='Cadastro não localizado ou documento diferente do cadastrado. Confira os números ou continue preenchendo.';return;}
+   if((document.getElementById('telefoneClientePublico')?.value||'').replace(/\D/g,'').slice(-11)!==tel)return;
+   const numeroEvento=document.getElementById('numeroEventoPublico');
+   if(numeroEvento?.value==='Mesmo endereço' && d.destino?.numero)numeroEvento.value=d.destino.numero;
+   const c=d.cliente||{};
+   if(c.cnpj){const radio=document.querySelector('input[name="tipo_pessoa"][value="juridica"]');if(radio){radio.checked=true;typeof alternarPessoa==='function'&&alternarPessoa();}}
+   [['nomeClientePublico',c.nome],['cpfClientePublico',c.cpf],['cnpjClientePublico',c.cnpj],['dataNascimentoPublico',c.data_nascimento]].forEach(([id,v])=>{const el=document.getElementById(id);if(el&&v){el.value=v;if(id!=='dataNascimentoPublico'){el.readOnly=true;el.classList.add('campo-travado');}}});
+   const nomeEmpresa=document.querySelector('input[name="nome_empresa"]');if(nomeEmpresa&&c.cnpj&&c.nome)nomeEmpresa.value=c.nome;
+   const email=document.getElementById('emailClientePublico');if(email&&c.email){email.value=c.email;email.readOnly=true;email.classList.add('campo-travado');}
+   const origem=document.getElementById('comoConheceuPublico');if(origem&&c.como_conheceu)origem.value=c.como_conheceu;
+   mostrarEnderecosPublico(d.enderecos||[]);atualizarResponsavelLocalPublico();
+   if(st)st.textContent='Cadastro carregado! Confirme o endereço e continue com sua reserva.';
+ }catch(e){if(st)st.textContent='Não foi possível consultar agora. Continue preenchendo.';}
+ finally{if(btn)btn.disabled=false;}
+}
+document.addEventListener('DOMContentLoaded',()=>{
+ document.getElementById('btnCarregarCadastroPublico')?.addEventListener('click',consultarClientePublico);
+ if(CPF_DA_VITRINE){
+   const campo=document.getElementById('telefoneClientePublico');
+   const carregar=()=>{if((campo.value||'').replace(/\D/g,'').length>=11)consultarClientePublico()};
+   let espera;campo.addEventListener('input',()=>{clearTimeout(espera);espera=setTimeout(carregar,350)});carregar();
+ }
+ const mesmo=document.getElementById('contratanteResponsavelPublico');
+ const nomeLocal=document.getElementById('nomeResponsavelLocalPublico'),telLocal=document.getElementById('telefoneResponsavelLocalPublico');
+ const nome=document.getElementById('nomeClientePublico'),telefone=document.getElementById('telefoneClientePublico');
+ const outraPessoa=!!(nomeLocal?.value&&telLocal?.value&&((nomeLocal.value.trim()!==nome?.value.trim())||(telLocal.value.replace(/\D/g,'')!==telefone?.value.replace(/\D/g,''))));
+ if(mesmo){mesmo.checked=!outraPessoa;mesmo.addEventListener('change',()=>{if(mesmo.checked)atualizarResponsavelLocalPublico();if(nomeLocal)nomeLocal.readOnly=mesmo.checked;if(telLocal)telLocal.readOnly=mesmo.checked;});mesmo.dispatchEvent(new Event('change'));}
+ [nome,telefone,document.querySelector('input[name="nome_empresa"]')].forEach(el=>el?.addEventListener('input',atualizarResponsavelLocalPublico));
+ document.querySelectorAll('input[name="tipo_pessoa"]').forEach(el=>el.addEventListener('change',()=>setTimeout(atualizarResponsavelLocalPublico,0)));
+ const h=document.getElementById('horaInicioPreContrato');if(h){h.addEventListener('input',atualizarHoraFimPreContrato);h.addEventListener('change',atualizarHoraFimPreContrato);atualizarHoraFimPreContrato();}
+});
+const VITRINE_DURACAO_MINUTOS={{ vitrine_pedido.duracao_maxima_minutos if vitrine_pedido is defined and vitrine_pedido else duracao_padrao_publica_minutos }};
+const VITRINE_CORTESIA={{ 'true' if empresa.retirada_cortesia_proximo_dia else 'false' }};
+const VITRINE_HORA_EXTRA_1={{ empresa.hora_extra_primeira_valor or 0 }};
+const VITRINE_HORA_EXTRA_DEMAIS={{ empresa.hora_extra_demais_valor or 0 }};
+const VITRINE_RETIRADA_MAX='{{ empresa.retirada_hora_maxima or "22:00" }}';
+function hhmm(total){total=((total%(24*60))+(24*60))%(24*60);return String(Math.floor(total/60)).padStart(2,'0')+':'+String(total%60).padStart(2,'0')}
+function valorExtra(q){q=Math.max(0,Number(q)||0);return q<=0?0:Number(VITRINE_HORA_EXTRA_1||0)+Math.max(0,q-1)*Number(VITRINE_HORA_EXTRA_DEMAIS||0)}
+function atualizarHoraFimPreContrato(){
+  const inicio=document.getElementById('horaInicioPreContrato');
+  const aviso=document.getElementById('avisoHorarioContrato');
+  const saida=document.getElementById('horaFimCalculada');
+  if(!inicio||!saida)return;
+  const valor=inicio.value||'';
+  if(!/^\d{2}:\d{2}$/.test(valor)){if(aviso)aviso.hidden=true;saida.textContent='--:--';const r=document.getElementById('horaRetiradaVitrine');if(r)r.textContent='--:--';return;}
+  const [h,m]=valor.split(':').map(Number),base=h*60+m,totalBase=base+VITRINE_DURACAO_MINUTOS;
+  saida.textContent=hhmm(totalBase);if(aviso)aviso.hidden=false;
+  atualizarRetiradaVitrine();
+}
+function atualizarRetiradaVitrine(){
+  const inicio=document.getElementById('horaInicioPreContrato'),mesmo=document.getElementById('retiradaMesmoDiaVitrine'),box=document.getElementById('horasExtrasVitrine'),hidden=document.getElementById('horasAdicionaisVitrine'),saida=document.getElementById('horaRetiradaVitrine'),qtdEl=document.getElementById('horasExtrasQtd'),valorEl=document.getElementById('horasExtrasValor'),mais=document.getElementById('horaExtraMais'),menos=document.getElementById('horaExtraMenos'),aviso=document.getElementById('retiradaLimiteAviso');
+  if(!hidden||!inicio)return;
+  const ativo=!VITRINE_CORTESIA || (mesmo && (mesmo.type==='hidden' || mesmo.checked));
+  if(box)box.hidden=!ativo;
+  const totalEl=document.getElementById('pedidoVitrineTotal');
+  if(!ativo){hidden.value='0';if(qtdEl)qtdEl.textContent='0';if(valorEl)valorEl.textContent='';if(totalEl&&totalEl.dataset.consulta!=='1'){const b=Number(totalEl.dataset.totalBase||0);totalEl.textContent='R$ '+b.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}return;}
+  let q=Math.max(0,Number(hidden.value)||0);hidden.value=String(q);if(qtdEl)qtdEl.textContent=String(q);const extra=valorExtra(q);if(valorEl)valorEl.textContent=q?`+ R$ ${extra.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}`:'';if(totalEl&&totalEl.dataset.consulta!=='1'){const b=Number(totalEl.dataset.totalBase||0);totalEl.textContent='R$ '+(b+extra).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}
+  const v=inicio.value||'';if(!/^\d{2}:\d{2}$/.test(v))return;const [h,m]=v.split(':').map(Number),fim=h*60+m+VITRINE_DURACAO_MINUTOS+q*60;const [lh,lm]=VITRINE_RETIRADA_MAX.split(':').map(Number),limite=lh*60+lm;
+  if(saida)saida.textContent=hhmm(fim);const podeMais=(fim+60)<=limite && (fim+60)<24*60;if(mais)mais.disabled=!podeMais;if(menos)menos.disabled=q<=0;if(aviso){aviso.hidden=podeMais;aviso.textContent=fim>limite||fim>=24*60?`Este horário ultrapassa o limite de ${VITRINE_RETIRADA_MAX}.`:`Retirada no mesmo dia permitida até ${VITRINE_RETIRADA_MAX}.`;}
+}
+document.getElementById('retiradaMesmoDiaVitrine')?.addEventListener('change',()=>{const h=document.getElementById('horasAdicionaisVitrine');if(h&&!document.getElementById('retiradaMesmoDiaVitrine').checked)h.value='0';atualizarRetiradaVitrine()});
+document.getElementById('horaExtraMais')?.addEventListener('click',()=>{const h=document.getElementById('horasAdicionaisVitrine');if(!h)return;h.value=String((Number(h.value)||0)+1);atualizarRetiradaVitrine()});
+document.getElementById('horaExtraMenos')?.addEventListener('click',()=>{const h=document.getElementById('horasAdicionaisVitrine');if(!h)return;h.value=String(Math.max(0,(Number(h.value)||0)-1));atualizarRetiradaVitrine()});
+
+
+function alternarPessoa(){
+  const tipo = document.querySelector('input[name=tipo_pessoa]:checked').value;
+  const fisica = document.getElementById('area-fisica');
+  const juridica = document.getElementById('area-juridica');
+  fisica.style.display = tipo === 'fisica' ? 'block' : 'none';
+  juridica.style.display = tipo === 'juridica' ? 'block' : 'none';
+  document.querySelector('input[name=cpf]').disabled = tipo !== 'fisica';
+  document.querySelector('input[name=cnpj]').disabled = tipo !== 'juridica';
+}
+async function buscarCEP(){
+  const campo = document.getElementById('cep');
+  const cep = (campo.value || '').replace(/\D/g, '');
+  if (cep.length !== 8) { alert('Informe um CEP válido com 8 números.'); return; }
+  try {
+    const resposta = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+    const dados = await resposta.json();
+    if (dados.erro) { alert('CEP não encontrado.'); return; }
+    document.getElementById('endereco').value = dados.logradouro || '';
+    document.getElementById('bairro').value = dados.bairro || '';
+    document.getElementById('cidade').value = dados.localidade || '';
+    document.getElementById('estado').value = dados.uf || '';
+    const local = document.querySelector('input[name=local]'); if (local) local.value = dados.logradouro || '';
+  } catch (e) { alert('Não foi possível buscar o CEP agora.'); }
+}
+
+{% if form %}
+const formAnterior = {{ form|tojson }};
+for (const [nome, valor] of Object.entries(formAnterior)) {
+  const campos = document.querySelectorAll(`[name="${nome}"]`);
+  campos.forEach(campo => {
+    if (campo.type === 'radio') {
+      campo.checked = campo.value === valor;
+    } else if (campo.type !== 'hidden' || valor) {
+      campo.value = valor || '';
+    }
+  });
+}
+{% endif %}
+
+document.getElementById('endereco')?.addEventListener('input', e => { const local = document.querySelector('input[name=local]'); if(local) local.value = e.target.value; });
+alternarPessoa();
+</script>
+{% endblock %}

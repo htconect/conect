@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<style>
+.vitrine-admin{max-width:1160px;margin:0 auto}.vitrine-hero{position:relative;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:24px 26px;border-radius:24px;background:linear-gradient(135deg,#0f3d91,#2475c9);color:#fff;margin-bottom:18px;overflow:hidden}.vitrine-hero:after{content:"";position:absolute;right:-45px;top:-55px;width:180px;height:180px;border-radius:50%;background:rgba(255,255,255,.08)}.vitrine-hero h1{margin:0 0 5px;color:#fff}.vitrine-hero p{margin:0;color:#dbeafe}.vitrine-hero-acoes{display:flex;gap:8px;position:relative;z-index:2}.vitrine-logo{width:88px;height:88px;border-radius:50%;border:5px solid rgba(255,255,255,.55);background:#fff;padding:4px;overflow:hidden;box-shadow:0 12px 26px rgba(15,23,42,.18)}.vitrine-logo img{width:100%;height:100%;object-fit:cover;border-radius:50%}.vitrine-logo span{width:100%;height:100%;display:grid;place-items:center;color:#0f3d91;font-size:28px;font-weight:900}.vitrine-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}.vitrine-kpi{background:#fff;border:1px solid #dbe3ee;border-radius:18px;padding:16px}.vitrine-kpi small{color:#64748b}.vitrine-kpi strong{display:block;font-size:1.35rem;margin-top:4px}.vitrine-grade{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(340px,.75fr);gap:16px;align-items:start}.painel-card{background:#fff;border:1px solid #dbe3ee;border-radius:22px;overflow:hidden}.painel-card>header{padding:17px 18px;border-bottom:1px solid #edf1f5;display:flex;justify-content:space-between;gap:12px;align-items:center}.painel-card>header h2{margin:0;font-size:18px}.painel-card>header p{margin:3px 0 0;color:#64748b;font-size:13px}.painel-corpo{padding:18px}.preview-pub{border:1px solid #dbe3ee;border-radius:20px;background:#fff;padding:12px}.preview-capa{border-radius:14px;background:linear-gradient(135deg,{{ empresa.vitrine_cor_primaria or '#6D4AFF' }},{{ empresa.vitrine_cor_secundaria or '#EEF0FF' }});overflow:hidden;aspect-ratio:1400/617;display:grid;place-items:center}.preview-capa img{width:100%;height:100%;object-fit:contain;display:block}.preview-capa span{color:#64748b;font-size:12px}.preview-cab{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 3px 1px}.preview-cab h3{margin:0;font-size:15px}.preview-cab p{margin:3px 0 0;color:#64748b;font-size:12px}.preview-logo-mini{width:40px;height:40px;border-radius:50%;overflow:hidden;background:#f8fafc;border:1px solid #dbe3ee;flex:0 0 auto}.preview-logo-mini img{width:100%;height:100%;object-fit:cover}.preview-logo-mini span{width:100%;height:100%;display:grid;place-items:center;color:#64748b}.preview-musicas{display:inline-flex;gap:5px;align-items:center;color:{{ empresa.vitrine_cor_primaria or '#6D4AFF' }};font-weight:800;font-size:12px;margin-top:7px}.produto-lista{display:grid;gap:10px}.produto-linha-admin{display:grid;grid-template-columns:74px minmax(0,1fr) auto;gap:12px;align-items:center;border:1px solid #e5e7eb;border-radius:16px;padding:10px}.produto-linha-admin img,.produto-img-vazia{width:74px;height:62px;border-radius:12px;object-fit:cover;background:#f1f5f9;display:grid;place-items:center;color:#94a3b8}.produto-linha-admin h3{margin:0;font-size:15px}.produto-linha-admin p{margin:3px 0 0;color:#64748b;font-size:12px}.tag-status{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border-radius:999px;font-size:11px;font-weight:800;background:#ecfdf3;color:#067647}.tag-status.inativo{background:#f1f5f9;color:#64748b}.saude-box{border:1px dashed #cbd5e1;border-radius:18px;padding:20px;text-align:center}.saude-ok{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:#d1fae5;color:#059669;margin:0 auto 10px;font-size:22px}.vitrine-compartilhar{display:inline-flex;align-items:center;justify-content:center;width:44px;min-width:44px;height:44px;min-height:44px;border-radius:12px;background:#25d366;color:#fff;text-decoration:none;font-size:22px}.vitrine-compartilhar:hover{background:#128c7e;color:#fff}.vitrine-compartilhar.inativo{pointer-events:none;opacity:.5;background:#d1d5db;color:#374151}
+@media(max-width:900px){.vitrine-cards{grid-template-columns:1fr}.vitrine-grade{grid-template-columns:1fr}.vitrine-hero{align-items:flex-start}.vitrine-logo{width:70px;height:70px}.vitrine-hero{flex-wrap:wrap}.vitrine-hero-acoes{width:100%;flex-direction:row;flex-wrap:wrap;justify-content:flex-end;align-items:center}.produto-linha-admin{grid-template-columns:62px minmax(0,1fr)}.produto-linha-admin img,.produto-img-vazia{width:62px;height:56px}.produto-linha-admin>a{grid-column:1/-1;width:100%}}
+</style>
+{% endblock %}
+{% block conteudo %}
+<div class="vitrine-admin">
+  <section class="vitrine-hero">
+    <div style="display:flex;align-items:center;gap:16px;position:relative;z-index:2">
+      <div class="vitrine-logo">{% if empresa.logo_url or empresa.logo_idb_url %}<img src="{{ empresa.logo_url or empresa.logo_idb_url }}" alt="{{ empresa.nome }}">{% else %}<span>{{ (empresa.nome or 'C')[:1]|upper }}</span>{% endif %}</div>
+      <div><small>VITRINE PÚBLICA</small><h1>{{ empresa.nome }}</h1><p>Data, produtos e serviços, CEP, deslocamento e reserva.</p></div>
+    </div>
+    <div class="vitrine-hero-acoes"><a class="botao btn-krj-ghost" href="/painel/categorias-vitrine"><i class="bi bi-tags"></i> Categorias</a><a class="botao btn-krj-ghost" href="/painel/empresa#vitrine"><i class="bi bi-palette"></i> Personalizar</a>{% if vitrine_url %}<a class="botao" href="{{ vitrine_url }}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right"></i> Ver vitrine</a><a class="vitrine-compartilhar" href="{{ vitrine_compartilhar_whatsapp }}" target="_blank" rel="noopener" aria-label="Compartilhar minha vitrine pelo WhatsApp" title="Compartilhar minha vitrine pelo WhatsApp"><i class="bi bi-whatsapp"></i></a>{% else %}<a class="botao btn-krj-ghost" href="/painel/perfil" title="Cadastre seu WhatsApp para ativar a vitrine individual"><i class="bi bi-person-gear"></i> Cadastrar WhatsApp</a>{% endif %}</div>
+  </section>
+
+  {% if erro %}<div class="box aviso" style="margin-bottom:16px">{{ erro }}</div>{% endif %}
+
+  <p style="margin:0 0 16px"><a href="/painel/bloqueios" class="botao btn-krj-ghost"><i class="bi bi-calendar-x"></i> Gerenciar bloqueios de datas e equipamentos</a></p>
+
+  <p class="box"><b>Combos automáticos de Natal e Ano Novo:</b> configure datas, participação e valor individual em <a href="/painel/produtos">Produtos e serviços → Editar → Combos por período</a>. O link personalizado abaixo continua disponível.</p>
+  <section class="painel-card" style="margin:0 0 18px"><header><div><h2>Reserva por período · link personalizado</h2><p>Mesmo equipamento, valor fechado e retirada em outra data. Para incluir o frete, informe CEP e número. O cupom também é opcional.</p></div></header><div class="painel-corpo">
+{% if request.query_params.get('link_periodo') %}<div style="padding:12px;background:#e9fff4;border-radius:12px;margin-bottom:12px;overflow-wrap:anywhere"><b>Link criado:</b> <a href="{{ request.query_params.get('link_periodo') }}" target="_blank" rel="noopener">Abrir vitrine personalizada</a><input style="width:100%;margin-top:8px" readonly onclick="this.select()" value="{{ request.query_params.get('link_periodo') }}"></div>{% endif %}
+<form id="ofertaPeriodo" action="/painel/vitrine/periodo" method="post" target="_blank" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+<label style="flex:2;min-width:190px">Equipamento<br><select name="produto_id" required style="width:100%;min-height:42px">{% for p in produtos if p.ativo and p.vitrine_ativo %}<option value="{{ p.id }}">{{ p.nome }}</option>{% endfor %}</select></label>
+<label>Entrega<br><input type="date" name="data_evento" min="{{ request.query_params.get('hoje', '') }}" required style="min-height:42px"></label>
+<label>Retirada<br><input type="date" name="retirada_data" required style="min-height:42px"></label>
+<label>Valor fechado R$<br><input type="text" name="valor" inputmode="decimal" autocomplete="off" required placeholder="750,00" pattern="[0-9., ]+" title="Informe o valor, por exemplo 750,00" style="width:150px;min-width:150px;min-height:42px;background:#fff;color:#0f172a;pointer-events:auto;user-select:text"></label>
+<label>Tipo<br><select name="tipo_evento" style="min-height:42px"><option value="residencial">Residencial</option><option value="empresa">Empresa</option></select></label>
+<label>CEP de entrega (opcional)<br><input name="cep" inputmode="numeric" placeholder="00000-000" maxlength="9" pattern="[0-9]{5}-?[0-9]{3}" style="min-height:42px;width:135px"></label>
+<label>Número<br><input name="numero" maxlength="30" placeholder="Nº" style="min-height:42px;width:90px"></label>
+{% if empresa.modulo_cupons_ativo %}<label>Cupom (opcional)<br><input name="cupom" maxlength="40" placeholder="Código do cupom" style="min-height:42px;width:155px"></label>{% endif %}
+<button class="botao" type="submit" style="min-height:42px"><i class="bi bi-whatsapp" aria-hidden="true"></i> Compartilhar pelo WhatsApp</button><p id="saldoPeriodo" role="status" style="flex-basis:100%;margin:4px 0">Selecione as datas para consultar o estoque.</p></form><script>
+(()=>{
+ const form=document.getElementById('ofertaPeriodo'), aviso=document.getElementById('saldoPeriodo');
+ const btn=form.querySelector('[type=submit]'), campos=form.elements;
+ let atual=0, controle;
+ async function consultar(){
+   const versao=++atual;
+   controle?.abort(); btn.disabled=true;
+   const entrega=campos.data_evento.value, retirada=campos.retirada_data.value;
+   if(!entrega||!retirada){aviso.textContent='Selecione as datas para consultar o estoque.';return}
+   if(retirada<=entrega){aviso.textContent='A retirada precisa ser posterior à entrega.';return}
+   controle=new AbortController();
+   aviso.textContent='Consultando disponibilidade do período…';
+   try{
+     const params=new URLSearchParams({entrega,retirada,produto_id:campos.produto_id.value,tipo:campos.tipo_evento.value});
+     const resp=await fetch('/painel/vitrine/periodo/disponibilidade?'+params,{signal:controle.signal,cache:'no-store'});
+     const info=await resp.json();
+     if(versao!==atual)return;
+     if(!resp.ok||!Number.isInteger(info.quantidade))throw Error(info.erro||'Não foi possível consultar o estoque.');
+     btn.disabled=info.quantidade<1;
+     aviso.textContent=btn.disabled ? 'Esgotado em '+info.dia+' · 0 disponíveis para o período.' :
+        'Disponíveis para todo o período: '+info.quantidade+'.';
+   }catch(erro){if(versao===atual)aviso.textContent=erro.message+' Altere as datas ou atualize a página para tentar novamente.'}
+ }
+ for(const nome of ['produto_id','data_evento','retirada_data','tipo_evento'])campos[nome].addEventListener('change',consultar);
+ consultar();
+})();
+</script></div></section>
+<div class="vitrine-cards">
+    <div class="vitrine-kpi"><small>Status</small><strong>{{ 'Publicada' if empresa.vitrine_ativa else 'Desativada' }}</strong></div>
+    <div class="vitrine-kpi"><small>Produtos e serviços ativos</small><strong>{{ produtos|selectattr('vitrine_ativo')|list|length }}</strong></div>
+    <div class="vitrine-kpi"><small>Frete / deslocamento</small><strong>{% if empresa.frete_tipo == 'fixo' %}Fixo{% elif empresa.frete_tipo == 'km' %}Por KM{% else %}Sob consulta{% endif %}</strong></div>
+    <div class="vitrine-kpi"><small>LokaFest</small><strong>{{ 'Ativo' if empresa.lokafest_ativo and empresa.lokafest_url else ('Falta link' if empresa.lokafest_ativo else 'Desativado') }}</strong><a href="/painel/empresa#integracoes" style="font-size:12px">Configurar</a></div>
+  </div>
+
+
+
+  {% if oportunidades %}
+  <section class="painel-card" style="margin-bottom:16px;border-color:#bfdbfe">
+    <header>
+      <div><h2>Pedidos antigos da vitrine</h2><p>Compatibilidade com pedidos criados na v1.0.118. Novos pedidos usam o rascunho padrão do Connect.</p></div>
+      <span class="tag-status">{{ oportunidades|length }} pendente{% if oportunidades|length != 1 %}s{% endif %}</span>
+    </header>
+    <div class="painel-corpo" style="display:grid;gap:12px">
+      {% for op in oportunidades %}
+      {% set reg = op.registro %}
+      {% set comp = op.composicao %}
+      <article style="border:1px solid #dbe3ee;border-radius:16px;padding:14px;display:grid;gap:10px">
+        <div style="display:flex;justify-content:space-between;gap:14px;align-items:flex-start;flex-wrap:wrap">
+          <div>
+            <b>{{ reg.data_evento.strftime('%d/%m/%Y') }}{% if op.hora_inicio %} · {{ op.hora_inicio }}{% endif %}</b>
+            <div style="margin-top:4px">{{ op.itens_nomes }}</div>
+            <small style="color:#64748b">WhatsApp: {{ reg.whatsapp }}{% if op.bairro %} · {{ op.bairro }}{% endif %}</small>
+          </div>
+          <div style="text-align:right"><small>Total apresentado</small><b style="display:block;font-size:18px">R$ {{ comp.total|moeda_br }}</b></div>
+        </div>
+        {% if comp.horas_adicionais > 0 %}<small>Horas adicionais: R$ {{ comp.horas_adicionais|moeda_br }}</small>{% endif %}
+        {% if op.frete_pendente %}
+        <div style="padding:12px;border:1px solid #f59e0b;border-radius:10px">
+          <b>Frete pendente de confirmação</b>
+          <p>Informe apenas o valor do frete. O endereço do cliente não será alterado.</p>
+          <form method="post" action="/painel/vitrine/oportunidade/{{ reg.id }}/aprovar-frete" style="display:flex;gap:8px;flex-wrap:wrap">
+            <input name="valor" type="text" inputmode="decimal" required placeholder="Ex.: 150,00" aria-label="Valor manual do frete">
+            <button class="botao" type="submit">Aprovar frete</button>
+          </form>
+          <form method="post" action="/painel/vitrine/oportunidade/{{ reg.id }}/descartar-frete" onsubmit="return confirm('Retirar esta pendência da lista? O contrato já feito será preservado.')">
+            <button type="submit" class="botao btn-krj-ghost">Descartar pendência</button>
+          </form>
+          <small>Link do cliente: /e/{{ empresa.slug }}/frete-pendente/{{ reg.public_token }}</small>
+        </div>
+        {% elif op.frete_aprovado %}
+        <div style="padding:12px;border:1px solid #16a34a;border-radius:10px">
+          <b>Frete aprovado — envie este link ao cliente</b>
+          <a href="/e/{{ empresa.slug }}/retomar-frete/{{ reg.public_token }}" target="_blank">Retomar vitrine com frete aprovado</a>
+        </div>
+        {% else %}
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <form method="post" action="/painel/vitrine/oportunidade/{{ reg.id }}/atender">
+            <button class="botao largura-total btn-krj-primary" type="submit"><i class="bi bi-whatsapp"></i> Atender e enviar cadastro</button>
+          </form>
+          {% if empresa.lokafest_ativo and empresa.lokafest_url and reg.autoriza_parceiros %}
+            <a class="botao largura-total btn-krj-info" href="/painel/vitrine/oportunidade/{{ reg.id }}/lokafest" target="_blank"><i class="bi bi-box-arrow-up-right"></i> Indicar no LokaFest</a>
+          {% elif empresa.lokafest_ativo and empresa.lokafest_url %}
+            <a class="botao largura-total btn-krj-warning" href="/painel/vitrine/oportunidade/{{ reg.id }}/solicitar-autorizacao"><i class="bi bi-whatsapp"></i> Solicitar autorização</a>
+          {% else %}
+            <a class="botao largura-total btn-krj-warning" href="/painel/empresa#integracoes"><i class="bi bi-gear"></i> Configurar LokaFest</a>
+          {% endif %}
+        </div>
+        {% if empresa.lokafest_ativo and empresa.lokafest_url and not reg.autoriza_parceiros %}
+        <form method="post" action="/painel/vitrine/oportunidade/{{ reg.id }}/autorizar">
+          <button class="botao btn-krj-ghost" type="submit"><i class="bi bi-check2-circle"></i> Registrar autorização recebida</button>
+        </form>
+        {% endif %}
+        {% endif %}
+        {% if reg.indicado_em %}<small style="color:#2563eb">LokaFest aberto em {{ reg.indicado_em.strftime('%d/%m/%Y %H:%M') }}. O Connect não confirma o clique final em INDICAR.</small>{% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <div class="vitrine-grade">
+    <section class="painel-card">
+      <header><div><h2>Produtos e serviços</h2><p>O que está ativo aparece para o cliente quando houver disponibilidade.</p></div><a class="botao" href="/painel/produtos"><i class="bi bi-plus-lg"></i> Gerenciar</a></header>
+      <div class="painel-corpo">
+        <div class="produto-lista">
+          {% for p in produtos %}
+          {% set capa = (p.fotos|selectattr('capa')|list|first) or (p.fotos|list|first) %}
+          <div class="produto-linha-admin">
+            {% if capa and imagem_disponivel(capa.arquivo_url) %}<img src="{{ capa.miniatura_url if capa.miniatura_url and imagem_disponivel(capa.miniatura_url) else capa.arquivo_url }}" alt="{{ p.nome }}">{% else %}<div class="produto-img-vazia" title="Imagem ausente — reenviar no cadastro do item"><i class="bi bi-image"></i></div>{% endif %}
+            <div><h3>{{ p.nome }}</h3><p>{{ p.vitrine_categoria or 'Sem categoria' }} · R$ {{ p.valor_base|moeda_br }}</p><span class="tag-status {% if not p.vitrine_ativo %}inativo{% endif %}">{{ 'Na vitrine' if p.vitrine_ativo else 'Fora da vitrine' }}</span></div>
+            <a class="botao-secundario" href="/painel/produto/{{ p.id }}">Editar</a>
+          </div>
+          {% else %}<div class="saude-box"><i class="bi bi-box-seam" style="font-size:30px;color:#94a3b8"></i><h3>Nenhum produto ou serviço</h3><p class="texto-discreto">Cadastre o primeiro item para montar a vitrine.</p><a class="botao" href="/painel/produtos">Cadastrar item</a></div>{% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <aside style="display:grid;gap:16px">
+      <section class="painel-card"><header><div><h2>Prévia</h2><p>A capa aparece no topo do catálogo, não como fundo da tela inicial.</p></div></header><div class="painel-corpo"><div class="preview-pub"><div class="preview-capa">{% if empresa.vitrine_fundo_url %}<img src="{{ empresa.vitrine_fundo_url }}" alt="Capa">{% else %}<span>Capa do catálogo</span>{% endif %}</div><div class="preview-cab"><div><h3>Escolha o que você quer</h3><p>{{ empresa.vitrine_subtitulo or empresa.vitrine_descricao or 'As opções disponíveis aparecem abaixo.' }}</p>{% if empresa.catalogo_musicas_url %}<span class="preview-musicas"><i class="bi bi-music-note-list"></i> Ver catálogo de músicas</span>{% endif %}</div><div class="preview-logo-mini">{% set logo_empresa = empresa.logo_url or empresa.logo_idb_url %}{% if logo_empresa and imagem_disponivel(logo_empresa) %}<img src="{{ logo_empresa }}">{% else %}<span><i class="bi bi-image"></i></span>{% endif %}</div></div></div></div></section>
+      <section class="painel-card"><header><div><h2>Saúde da vitrine</h2><p>O essencial para o cliente conseguir reservar.</p></div></header><div class="painel-corpo"><div class="saude-box"><div class="saude-ok"><i class="bi bi-check-lg"></i></div><b>{% if empresa.vitrine_ativa and (produtos|selectattr('vitrine_ativo')|list|length) %}Vitrine pronta{% else %}Ainda falta configurar{% endif %}</b><p class="texto-discreto">Logo, cores, produtos e deslocamento ficam em um fluxo simples.</p></div></div></section>
+    </aside>
+  </div>
+</div>
+{% endblock %}

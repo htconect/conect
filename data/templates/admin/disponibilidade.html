@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<section class="cabecalho-mobile">
+  <a class="voltar" href="/painel">← Início</a>
+  <p class="mini">Locação</p>
+  <h1>Disponibilidade</h1>
+  <p class="texto-discreto">Escolha a data e veja rapidamente o que pode ser alugado.</p>
+  <p><a href="/painel/bloqueios#equipamentos">Gerenciar bloqueios de equipamentos por data</a></p>
+</section>
+
+<form method="get" class="box consulta-data">
+  <label>Data da locação</label>
+  <input type="date" name="data" value="{{ data_consulta.isoformat() }}" onchange="this.form.submit()">
+</form>
+
+{% if produto_selecionado %}
+<section class="card detalhe-disponibilidade">
+  <a class="voltar" href="/painel/disponibilidade?data={{ data_consulta.isoformat() }}">← Todos os itens</a>
+  <h2>{{ produto_selecionado.produto.nome }}</h2>
+  {% if produto_selecionado.bloqueio_produto %}
+    <div class="box aviso"><b>Bloqueado para novos aluguéis nesta data.</b> {{ produto_selecionado.bloqueio_produto.descricao or '' }} <a href="/painel/bloqueios#equipamentos">Gerenciar bloqueios</a></div>
+  {% endif %}
+  <div class="resumo-disponibilidade">
+    <div><small>Total</small><b>{{ produto_selecionado.total }}</b></div>
+    <div><small>Alugados</small><b>{{ produto_selecionado.alugados }}</b></div>
+    <div><small>Disponíveis reais</small><b>{{ produto_selecionado.disponiveis }}</b></div>
+  </div>
+  {% if produto_selecionado.limitado_recursos %}
+    <div class="box aviso">
+      <b>Disponibilidade limitada por item de estoque</b>
+      <p class="texto-discreto">Ainda existem unidades do produto, mas um recurso necessário reduz a quantidade que pode ser fechada nesta data.</p>
+    </div>
+  {% endif %}
+
+  {% if produto_selecionado.recursos %}
+  <details class="accordion interno" open>
+    <summary>Itens de estoque necessários</summary>
+    {% for recurso in produto_selecionado.recursos %}
+      <div class="linha-local">
+        <div>
+          <b>{{ recurso.nome }} · {{ recurso.por_unidade }} por produto</b>
+          <small>Estoque {{ recurso.estoque_total }} · comprometido {{ recurso.comprometido }} · livre {{ recurso.disponivel }} · suporta mais {{ recurso.capacidade_produto }}</small>
+        </div>
+        <span>{% if recurso.capacidade_produto == 0 %}Falta{% else %}OK{% endif %}</span>
+      </div>
+    {% endfor %}
+  </details>
+  {% endif %}
+
+  <details class="accordion interno" open>
+    <summary>Onde está nessa data</summary>
+    {% if produto_selecionado.conflito %}
+      <div class="alerta-conflito-disponibilidade">
+        <i class="bi bi-exclamation-triangle"></i>
+        {% if produto_selecionado.conflito_produto %}<b>ATENÇÃO — PRODUTO EXCEDIDO.</b> {{ produto_selecionado.alugados }} unidade(s) reservada(s) para {{ produto_selecionado.total }} disponível(is).{% endif %}
+        {% if produto_selecionado.conflito_recursos %}<b> ATENÇÃO — RECURSO EXCEDIDO.</b> Um ou mais recursos compartilhados passaram do estoque disponível.{% endif %}
+      </div>
+    {% endif %}
+    {% if produto_selecionado.locais %}
+      {% for loc in produto_selecionado.locais %}
+        <a class="linha-local" href="/painel/solicitacao/{{ loc.reserva_id }}">
+          <div>
+            <b>{{ loc.hora }} · {{ loc.bairro }}</b>
+            <small>{{ loc.quantidade }}x alugado · {{ loc.cliente }}</small>
+            {% if loc.retirada_obrigatoria %}
+              <small class="retirada-obrigatoria-mini">Retirada obrigatória: {{ (loc.retirada_data or data_consulta).strftime('%d/%m/%Y') if (loc.retirada_data or data_consulta) else '-' }} às {{ loc.retirada_hora.strftime('%H:%M') if loc.retirada_hora else '-' }}</small>
+            {% endif %}
+            {% if loc.observacoes %}
+              <small class="observacao-destaque">{{ loc.observacoes }}</small>
+            {% endif %}
+          </div>
+          <span>›</span>
+        </a>
+      {% endfor %}
+    {% else %}
+      <p class="texto-discreto">Nenhuma locação deste item nesta data.</p>
+    {% endif %}
+  </details>
+
+  <details class="accordion interno">
+    <summary>Análise rápida de rota</summary>
+    <p class="texto-discreto">Use os bairros acima para decidir se a locação é viável. A previsão automática de rota fica para a próxima etapa.</p>
+  </details>
+
+  {% if produto_selecionado.disponiveis > 0 %}
+    <a class="botao largura-total" href="/painel/clientes">Iniciar contrato rápido</a>
+  {% endif %}
+</section>
+{% else %}
+<div class="lista-mobile disponibilidade-lista">
+{% for item in itens %}
+  <a class="card-lista disponibilidade-card {{ item.status }}" href="/painel/disponibilidade?data={{ data_consulta.isoformat() }}&produto_id={{ item.produto.id }}">
+    <div>
+      <b>{{ item.produto.nome }}</b>
+      <small>{{ item.disponiveis }} disponível(is) · {{ item.alugados }} alugado(s)</small>
+      {% if item.quantidade_bloqueada %}<small><b>{{ item.quantidade_bloqueada }} un. indisponível(is) por bloqueio físico</b></small>{% endif %}
+      {% if item.bloqueio_produto %}<small><b>Aluguel bloqueado nesta data</b>{% if item.bloqueio_produto.descricao %} · {{ item.bloqueio_produto.descricao }}{% endif %}</small>{% endif %}
+      {% if item.conflito_produto %}<small><b>ATENÇÃO — PRODUTO EXCEDIDO</b></small>{% endif %}{% if item.conflito_recursos %}<small><b>ATENÇÃO — RECURSO EXCEDIDO</b></small>{% elif item.limitado_recursos %}<small>Limitado por recurso de estoque</small>{% endif %}
+    </div>
+    <strong>{% if item.status == 'disponivel' %}<i class="bi bi-check-circle status-disponivel"></i>{% elif item.status == 'atencao' %}<i class="bi bi-exclamation-circle status-atencao"></i>{% elif item.status == 'conflito' %}<i class="bi bi-exclamation-triangle status-conflito"></i>{% else %}<i class="bi bi-x-circle status-indisponivel"></i>{% endif %}</strong>
+  </a>
+{% else %}
+  <div class="box"><p>Nenhum item cadastrado.</p></div>
+{% endfor %}
+</div>
+{% endif %}
+{% endblock %}

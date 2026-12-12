@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<p><a class="voltar" href="/painel">← Voltar ao painel</a></p>
+<h1>Configurações</h1>
+<div class="box">
+  <form method="post" enctype="multipart/form-data">
+    <label>WhatsApp da empresa para receber confirmações</label>
+    <input name="whatsapp_retorno" inputmode="tel" placeholder="(21) 99999-9999" value="{{ empresa.whatsapp_retorno or '' }}">
+    <p class="texto-discreto">Este número também funciona como fallback quando o responsável do contrato é o acesso principal da empresa ou não possui WhatsApp próprio cadastrado.</p>
+
+    <div class="box-mini" style="margin:16px 0">
+      <h2>Pagamento online</h2>
+      {% if empresa.infinitepay_ativa %}<p><b>Ativo — InfinitePay</b></p><p class="texto-discreto">A configuração técnica é administrada no painel geral do Connect.</p>{% else %}<p><b>Inativo</b></p><p class="texto-discreto">Para ativar o pagamento online, consulte o administrador.</p>{% endif %}
+    </div>
+
+    <label>PIX copia e cola</label>
+    <textarea name="pix_copia_cola" placeholder="Chave PIX ou código copia e cola">{{ empresa.pix_copia_cola or '' }}</textarea>
+    <div class="grid duas">
+      <div>
+        <label>Nome que aparece no PIX</label>
+        <input name="pix_nome_recebedor" value="{{ empresa.pix_nome_recebedor or '' }}" placeholder="Ex.: Débora Maria dos Santos Rabello">
+      </div>
+      <div>
+        <label>Banco / instituição que aparece no PIX</label>
+        <input name="pix_banco" value="{{ empresa.pix_banco or '' }}" placeholder="Ex.: Santander">
+      </div>
+    </div>
+    <p class="texto-discreto">Esses dados serão mostrados ao cliente para conferência antes do pagamento por PIX.</p>
+    <label class="check"><input type="checkbox" name="exige_sinal" value="1" {% if empresa.exige_sinal %}checked{% endif %}> Exigir pagamento de sinal para confirmar a reserva</label>
+
+    <div class="linha">
+      <div>
+        <label>Suporte início</label>
+        <input name="suporte_inicio" type="time" step="1800" value="{{ empresa.suporte_inicio or '09:00' }}">
+      </div>
+      <div>
+        <label>Suporte fim</label>
+        <input name="suporte_fim" type="time" step="1800" value="{{ empresa.suporte_fim or '20:00' }}">
+      </div>
+    </div>
+
+    <input type="hidden" name="mostrar_suporte_contrato" value="1">
+    <p class="texto-discreto">O contrato mostra automaticamente somente o período de suporte que coincide com a duração da locação, limitado até 22:00.</p>
+
+    <h2>Logo da empresa</h2>
+    {% if empresa.logo_url or empresa.logo_idb_url %}
+      <div class="logo-preview">
+        <img src="{{ empresa.logo_url or empresa.logo_idb_url }}" alt="Logo atual">
+        <small>Logo atual</small>
+      </div>
+    {% endif %}
+
+    <label>Enviar logo do PC ou celular</label>
+    <input name="logo_arquivo" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml">
+    <p class="texto-discreto">Recomendado. O sistema salva a imagem e aplica em todas as telas.</p>
+
+    <details class="box-mini">
+      <summary>Usar link da logo em vez de arquivo</summary>
+      <label>URL direta da imagem</label>
+      <input name="logo_url" value="{{ empresa.logo_url if empresa.logo_url and empresa.logo_url.startswith('http') else '' }}" placeholder="https://.../logo.png">
+      <label>Link alternativo IDB.co / imagem hospedada</label>
+      <input name="logo_idb_url" value="{{ empresa.logo_idb_url or '' }}" placeholder="Cole o link direto da imagem, não o link da página">
+    </details>
+
+    <label>Tema padrão</label>
+    <select name="tema">
+      <option value="azul" {% if empresa.tema == 'azul' %}selected{% endif %}>Azul</option>
+      <option value="escuro" {% if empresa.tema == 'escuro' %}selected{% endif %}>Escuro</option>
+      <option value="claro" {% if empresa.tema == 'claro' %}selected{% endif %}>Claro</option>
+    </select>
+
+
+
+    <h2>Mensagens automáticas</h2>
+    <p class="texto-discreto">Já vem tudo pronto. A empresa só edita se quiser.</p>
+
+    <h3>Módulo contrato / reserva</h3>
+    <p class="texto-discreto">Variáveis disponíveis: {{ '{{link}}' }}, {{ '{{empresa}}' }}, {{ '{{cliente}}' }}, {{ '{{valor_sinal}}' }}, {{ '{{pix}}' }}.</p>
+
+    <label>Mensagem Pré-Contrato</label>
+    <p class="texto-discreto">Utilizada no botão "Compartilhar Pré-Contrato".</p>
+    <textarea name="mensagem_reserva">{{ empresa.mensagem_reserva or mensagens_padrao.reserva }}</textarea>
+
+    <label>Mensagem do aceite</label>
+    <p class="texto-discreto">Utilizada no botão "Aceite". O mesmo link acompanha o cliente no aceite, pagamento e consulta da reserva. O texto não depende de InfinitePay e informa parcelamento apenas quando disponível.</p>
+    <textarea name="mensagem_aceite">{{ empresa.mensagem_aceite or mensagens_padrao.aceite }}</textarea>
+
+    <label>Mensagem de reserva confirmada</label>
+    <p class="texto-discreto">Texto final da mensagem automática enviada no botão "WhatsApp Contrato".</p>
+    <textarea name="mensagem_confirmacao">{{ empresa.mensagem_confirmacao or mensagens_padrao.confirmacao }}</textarea>
+
+    <label>Mensagem abaixo do horário de fim</label>
+    <textarea name="mensagem_hora_fim">{{ empresa.mensagem_hora_fim or mensagens_padrao.hora_fim }}</textarea>
+    <label class="check"><input type="checkbox" name="mostrar_mensagem_hora_fim" value="1" {% if empresa.mostrar_mensagem_hora_fim %}checked{% endif %}> Mostrar esta mensagem no rascunho/cadastro</label>
+
+    <h3>Módulo operação / logística</h3>
+    <p class="texto-discreto">Estas mensagens são usadas nos botões da tela de Operação. Variáveis disponíveis: {{ '{{empresa}}' }}, {{ '{{cliente}}' }}, {{ '{{hora_entrega}}' }}, {{ '{{hora_previsao_inicio}}' }}, {{ '{{hora_previsao_fim}}' }}.</p>
+
+    <label>Mensagem: estamos nos preparando</label>
+    <textarea name="mensagem_preparacao">{{ empresa.mensagem_preparacao or mensagens_padrao.preparacao }}</textarea>
+
+    <label>Mensagem: equipe a caminho</label>
+    <textarea name="mensagem_a_caminho">{{ empresa.mensagem_a_caminho or mensagens_padrao.a_caminho }}</textarea>
+
+
+    <h2>Campos do cadastro público</h2>
+    <p class="texto-discreto">Configure uma vez. A reserva só mostra e exige o que estiver marcado aqui.</p>
+    <table>
+      <thead><tr><th>Campo</th><th>Mostrar</th><th>Obrigatório</th></tr></thead>
+      <tbody>
+      {% for ce in campos %}
+        <tr>
+          <td>{{ ce.campo.rotulo }}</td>
+          <td><input type="checkbox" name="campo_visivel_{{ ce.id }}" {% if ce.visivel %}checked{% endif %}></td>
+          <td><input type="checkbox" name="campo_obrigatorio_{{ ce.id }}" {% if ce.obrigatorio %}checked{% endif %}></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <button>Salvar configurações</button>
+  </form>
+</div>
+{% endblock %}

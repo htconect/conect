@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<div class="box">
+  <p class="mini">Contrato #{{ item.id }}</p>
+  <h1>{% if pagamento_parcial %}Pagamento do restante{% else %}Escolha como deseja pagar{% endif %}</h1>
+  {% if pagamento_parcial %}<p>Já existe pagamento registrado. Pague somente o <b>saldo restante de R$ {{ saldo_restante|moeda_br }}</b>.</p>{% else %}<p>Escolha o <b>sinal</b> ou o <b>valor do contrato</b>.</p>{% endif %}
+  <p class="texto-discreto">Na InfinitePay você escolhe PIX ou cartão.</p>
+</div>
+
+<form method="post" action="/e/{{ empresa.slug }}/pagamento/{{ item.public_token }}/infinitepay" class="box" data-loading-title="Abrindo a InfinitePay" data-loading-text="Estamos preparando o pagamento com o valor escolhido.">
+  {% for opcao in opcoes %}
+    <label class="card" style="display:block;margin-bottom:16px;cursor:pointer;padding:20px;overflow:visible">
+      <div style="display:flex;gap:14px;align-items:center;min-width:0">
+        <input type="radio" name="tipo_pagamento" value="{{ opcao.tipo }}" {% if loop.first %}checked{% endif %} required style="width:22px;height:22px;min-width:22px;padding:0;margin:0;flex:0 0 22px">
+        <div style="min-width:0;flex:1">
+          <h2 style="margin:0 0 4px;font-size:1.25rem;color:#18202f">{{ opcao.titulo }}</h2>
+          <strong style="display:block;font-size:1.35rem;color:#18202f">R$ {{ opcao.valor|moeda_br }}</strong>
+        </div>
+      </div>
+      {% if opcao.simulacoes %}
+      <details style="margin-top:14px">
+        <summary>Simular parcelas</summary>
+        <div class="tabela-responsiva" style="margin-top:10px">
+          <table>
+            <thead><tr><th>Parcelas</th><th>Parcela aproximada</th><th>Total aproximado</th></tr></thead>
+            <tbody>
+              {% for sim in opcao.simulacoes %}
+              <tr>
+                <td>{{ sim.parcelas }}x</td>
+                <td>R$ {{ sim.parcela|moeda_br }}</td>
+                <td>R$ {{ sim.total|moeda_br }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      {% endif %}
+    </label>
+  {% else %}
+    <p>Não existe saldo disponível para pagamento.</p>
+  {% endfor %}
+
+  {% if opcoes %}
+    <button class="largura-total" type="submit">Continuar para a InfinitePay</button>
+  {% endif %}
+</form>
+
+<div class="box">
+  <p class="texto-discreto"><b>Responsável pelo contrato:</b> {{ responsavel_nome or 'Responsável da empresa' }}.</p>
+  <p class="texto-discreto">Após a confirmação, o mesmo link da reserva continuará disponível para consulta e para eventuais pagamentos restantes.</p>
+</div>
+{% endblock %}

@@ -13730,8 +13730,9 @@ def _agenda_parceria_comunicacao_autorizada(db: Session, request: Request, empre
 
 
 def _dados_operacao_parceira(agenda: Agenda, nome_origem: str, nome_parceira: str) -> dict:
-    """Lista branca operacional; expõe apenas um indicador de saldo, nunca valores ou tokens."""
+    """Lista branca operacional; inclui somente o saldo a cobrar, sem totais, pagamentos ou tokens."""
     sol = agenda.solicitacao
+    saldo = max(float(sol.valor or 0) - float(sol.valor_pago or 0), 0.0)
     cliente = sol.cliente
     endereco = dados_endereco_solicitacao(sol)
     destino = endereco_rota_solicitacao(sol)
@@ -13758,7 +13759,8 @@ def _dados_operacao_parceira(agenda: Agenda, nome_origem: str, nome_parceira: st
             "roteiro_parceira_salvo": bool(getattr(agenda, "roteiro_parceira_salvo", False)),
             "data": agenda.data, "hora": agenda.hora_inicio, "tipo": agenda.tipo_evento,
             "status": agenda.status_operacional,
-            "saldo_pendente": max(float(sol.valor or 0) - float(sol.valor_pago or 0), 0) > 0.009,
+            "saldo_pendente": saldo > 0.009,
+            "saldo_restante": saldo if saldo > 0.009 else 0.0,
             "data_evento": sol.data_evento,
             "hora_inicio": sol.hora_inicio, "hora_fim": sol.hora_fim,
             "retirada_obrigatoria": sol.retirada_obrigatoria,
