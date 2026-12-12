@@ -13829,13 +13829,39 @@ def _lista_opcionais_operacao(timeline):
             "total": total, "contratos": contratos_com_opcionais}
 
 
-def _mostrar_parcerias_operacao(query, autorizado: bool) -> bool:
-    """Inclui parcerias por padrão; só um desmarque explícito do formulário as oculta."""
+def _filtros_parcerias_operacao(query, autorizado: bool, pode_gerir: bool, sessao, empresa_id):
+    """Recebidas = trabalho da equipe local; enviadas = acompanhamento externo.
+
+    Preferência por empresa na sessão. Links antigos continuam funcionando,
+    mas só uma escolha explícita no novo formulário grava a preferência.
+    """
     if not autorizado:
-        return False
-    if "mostrar_parcerias" in query:
-        return query.get("mostrar_parcerias") == "1"
-    return "filtro_parcerias_aplicado" not in query
+        return False, False
+    chave = f"operacao_parcerias_{empresa_id}"
+    salvo = sessao.get(chave) or {}
+    recebidas = bool(salvo.get("recebidas", True))
+    enviadas = bool(salvo.get("enviadas", False)) and pode_gerir
+    if "filtro_parcerias_direcao" in query:
+        recebidas = query.get("mostrar_parcerias_recebidas") == "1"
+        enviadas = pode_gerir and query.get("mostrar_parcerias_enviadas") == "1"
+        novo = {"recebidas": recebidas, "enviadas": enviadas}
+        if novo != salvo:
+            sessao[chave] = novo
+    elif "mostrar_parcerias" in query or "filtro_parcerias_aplicado" in query:
+        # URLs do formulário antigo migram para o novo padrão. Links antigos
+        # explícitos sem marcador continuam permitindo localizar ambos os tipos.
+        recebidas = query.get("mostrar_parcerias") == "1"
+        if "filtro_parcerias_aplicado" in query:
+            enviadas = recebidas and enviadas
+        else:
+            enviadas = recebidas and pode_gerir
+    # A navegação deliberada para uma operação vinculada pode exibi-la sem
+    # mudar a preferência permanente da equipe.
+    if query.get("parceria_foco") == "enviada" and pode_gerir:
+        enviadas = True
+    elif query.get("parceria_foco") == "recebida":
+        recebidas = True
+    return recebidas, enviadas
 
 
 @app.get("/painel/reservas", response_class=HTMLResponse)
@@ -13898,7 +13924,8 @@ def preparar_reservas(
     pode_ver_parcerias = bool(empresa.ativa and (pode_gerir_parcerias or (
         ids_equipes and (request.session.get("acessos") or {}).get("operacao")
     )))
-    mostrar_parcerias = _mostrar_parcerias_operacao(query, pode_ver_parcerias)
+    mostrar_parcerias_recebidas, mostrar_parcerias_enviadas = _filtros_parcerias_operacao(
+        query, pode_ver_parcerias, pode_gerir_parcerias, request.session, empresa.id)
     q = db.query(Agenda).filter_by(empresa_id=empresa.id, empresa_parceira_id=None)
     pode_ver_nao_roteirizados = usuario_pode_ver_nao_roteirizados(request, db)
     if equipe_id:
@@ -14019,9 +14046,9 @@ def preparar_reservas(
         # A etapa enviada continua pertencendo à origem e fica na sua Operação,
         # inclusive no histórico sem parceria ativa. O filtro só esconde/exibe cards.
         escopos = []
-        if pode_gerir_parcerias:
+        if mostrar_parcerias_enviadas and pode_gerir_parcerias:
             escopos.append(and_(Agenda.empresa_id == empresa.id, Agenda.empresa_parceira_id.isnot(None)))
-        if ids_ativas:
+        if mostrar_parcerias_recebidas and ids_ativas:
             recebido = and_(Agenda.empresa_parceira_id == empresa.id, Agenda.empresa_id.in_(ids_ativas))
             if equipe_id:
                 if pode_gerir_parcerias:
@@ -14036,7 +14063,7 @@ def preparar_reservas(
                 recebido = and_(recebido, Agenda.equipe_parceira_id.in_(ids_equipes),
                                 Agenda.roteiro_parceira_salvo == True)
             escopos.append(recebido)
-        if mostrar_parcerias and tipos and escopos:
+        if tipos and escopos:
             cq = db.query(Agenda).join(Solicitacao, Agenda.solicitacao_id == Solicitacao.id).join(
                 Cliente, Solicitacao.cliente_id == Cliente.id
             ).filter(Cliente.empresa_id == Agenda.empresa_id,
@@ -14150,7 +14177,10 @@ def preparar_reservas(
         "itens_timeline": itens_timeline,
         "lista_opcionais": _lista_opcionais_operacao(itens_timeline),
         "parceiros_operacionais": parceiros if pode_gerir_parcerias else [],
-        "pode_ver_parcerias": pode_ver_parcerias, "mostrar_parcerias": mostrar_parcerias,
+        "pode_ver_parcerias": pode_ver_parcerias,
+        "pode_gerir_parcerias": pode_gerir_parcerias,
+        "mostrar_parcerias_recebidas": mostrar_parcerias_recebidas,
+        "mostrar_parcerias_enviadas": mostrar_parcerias_enviadas,
         "itens_google": itens + [a for a in compartilhadas if a.empresa_id == empresa.id],
         "pausas_operacao": pausas_operacao,
         "total_itens": len(itens) + len(compartilhadas) + len(pausas_operacao),
@@ -14180,13 +14210,15 @@ def contrato_operacional_parceira(agenda_id: int, request: Request, db: Session 
     }, headers={"Cache-Control": "no-store, private"})
 
 
-def _retorno_operacao_parceria(item: Agenda, erro="", equipe_id=None):
+def _retorno_operacao_parceria(item: Agenda, erro="", equipe_id=None, foco=""):
     params = {"data_inicial": item.data.isoformat(), "data_final": item.data.isoformat(),
               "mostrar_entregas": "1", "mostrar_retiradas": "1", "mostrar_concluidas": "1"}
     if erro:
         params["op_erro"] = erro
     if equipe_id:
         params["equipe_id"] = str(equipe_id)
+    if foco in ("recebida", "enviada"):
+        params["parceria_foco"] = foco
     return RedirectResponse("/painel/reservas?" + urlencode(params), status_code=303)
 
 
@@ -14221,7 +14253,7 @@ def roteirizar_operacao_parceira(agenda_id: int, request: Request,
         confirmar_retirada_obrigatoria: bool = Form(False)):
     item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
     if item.status_operacional != "pendente":
-        return _retorno_operacao_parceria(item, "Somente operações pendentes podem ser roteirizadas.")
+        return _retorno_operacao_parceria(item, "Somente operações pendentes podem ser roteirizadas.", foco="recebida")
     equipes = {e.id: e for e in equipes_visiveis_usuario(request, db, empresa.id)}
     if _empresa_modulo_ativo(empresa, "equipes"):
         if equipe_id not in equipes:
@@ -14234,7 +14266,7 @@ def roteirizar_operacao_parceira(agenda_id: int, request: Request,
             item.retirada_hora_base = _validar_ajuste_retirada_obrigatoria(
                 item, item.solicitacao, dia, hora, confirmar_retirada_obrigatoria)
     except ValueError as exc:
-        return _retorno_operacao_parceria(item, str(exc))
+        return _retorno_operacao_parceria(item, str(exc), foco="recebida")
     antes = f"{item.data:%d/%m/%Y} {item.hora_inicio:%H:%M}"
     # Altera a agenda operacional compartilhada, nunca Solicitacao/ReservaItem/Pagamento.
     item.data = dia
@@ -14250,7 +14282,7 @@ def roteirizar_operacao_parceira(agenda_id: int, request: Request,
         registro += " Alteração confirmada do horário de retirada obrigatória."
     item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\n" + registro).strip()
     db.commit()
-    return _retorno_operacao_parceria(item, equipe_id=equipe_id)
+    return _retorno_operacao_parceria(item, equipe_id=equipe_id, foco="recebida")
 
 
 @app.post("/painel/reservas/parceria/{agenda_id}/a-caminho")
@@ -14262,7 +14294,7 @@ def iniciar_operacao_parceira(agenda_id: int, request: Request, db: Session = De
         usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
         item.observacoes_operacionais = ((item.observacoes_operacionais or "") + f"\n[{agora_utc()}] A caminho: {empresa.nome} — {usuario}.").strip()
         db.commit()
-    return _retorno_operacao_parceria(item)
+    return _retorno_operacao_parceria(item, foco="recebida")
 
 
 @app.post("/painel/reservas/parceria/{agenda_id}/voltar-pendente")
@@ -14274,7 +14306,7 @@ def voltar_pendente_operacao_parceira(agenda_id: int, request: Request, db: Sess
         usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
         item.observacoes_operacionais = ((item.observacoes_operacionais or "") + f"\n[{agora_utc()}] Retorno a pendente: {empresa.nome} — {usuario}.").strip()
         db.commit()
-    return _retorno_operacao_parceria(item)
+    return _retorno_operacao_parceria(item, foco="recebida")
 
 
 @app.post("/painel/reservas/parceria/{agenda_id}/concluir")
@@ -14282,13 +14314,13 @@ def concluir_operacao_parceira(agenda_id: int, request: Request, db: Session = D
                                empresa: Empresa = Depends(empresa_logada)):
     item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
     if item.status_operacional == "concluido":
-        return _retorno_operacao_parceria(item)
+        return _retorno_operacao_parceria(item, foco="recebida")
     if item.tipo_evento == "retirada":
         if valor_falta(item.solicitacao) > 0.009:
-            return _retorno_operacao_parceria(item, "Não foi possível encerrar. Solicite liberação à empresa de origem.")
+            return _retorno_operacao_parceria(item, "Não foi possível encerrar. Solicite liberação à empresa de origem.", foco="recebida")
         entrega = db.query(Agenda).filter_by(empresa_id=item.empresa_id, solicitacao_id=item.solicitacao_id, tipo_evento="entrega").first()
         if entrega and entrega.status_operacional != "concluido":
-            return _retorno_operacao_parceria(item, "A entrega ainda não foi concluída.")
+            return _retorno_operacao_parceria(item, "A entrega ainda não foi concluída.", foco="recebida")
     item.status_operacional = "concluido"
     usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
     registro = f"[{agora_utc()}] Operação concluída pela parceira {empresa.nome}: {usuario}."
@@ -14297,7 +14329,7 @@ def concluir_operacao_parceira(agenda_id: int, request: Request, db: Session = D
         # Cria apenas a retirada normal na origem. Nunca replica a empresa executora.
         criar_retirada_apos_entrega(db, item)
     db.commit()
-    return _retorno_operacao_parceria(item)
+    return _retorno_operacao_parceria(item, foco="recebida")
 
 
 @app.post("/painel/reservas/parceria/{agenda_id}/recolher")
@@ -14309,7 +14341,7 @@ def recolher_operacao_parceira(agenda_id: int, request: Request, db: Session = D
     if not item or not item.empresa_parceira_id:
         raise HTTPException(404)
     if item.status_operacional != "pendente":
-        return _retorno_operacao_parceria(item, "Somente operações pendentes podem voltar à equipe própria.")
+        return _retorno_operacao_parceria(item, "Somente operações pendentes podem voltar à equipe própria.", foco="enviada")
     item.empresa_parceira_id = None
     item.instrucoes_parceira = None
     item.equipe_parceira_id = None
@@ -14699,11 +14731,13 @@ def localizar_operacao_vinculada(
         "mostrar_concluidas": "1",
         "situacao_rota": "todos",
     }
-    if vinculada.equipe_id:
+    if vinculada.empresa_parceira_id:
+        parametros["parceria_foco"] = "enviada"
+    elif vinculada.equipe_id:
         parametros["equipe_id"] = str(vinculada.equipe_id)
 
     return RedirectResponse(
-        url=f"/painel/reservas?{urlencode(parametros)}#agenda-{vinculada.id}",
+        url=f"/painel/reservas?{urlencode(parametros)}#operacao-{vinculada.id}",
         status_code=303,
     )
 
@@ -23265,10 +23299,9 @@ def atualizar_roteiro(
         partes = urlparse(destino)
         if partes.path == "/painel/reservas" and partes.query:
             qs = dict(parse_qsl(partes.query, keep_blank_values=True))
-            # Ao enviar explicitamente, deixa o filtro de parcerias marcado para
-            # mostrar imediatamente o card na empresa que enviou.
-            qs["mostrar_parcerias"] = "1"
-            qs["filtro_parcerias_aplicado"] = "1"
+            # Respeita a escolha de visualização: enviar não reativa o filtro
+            # de operações executadas pela outra empresa.
+            qs.pop("parceria_foco", None)
             if qs.get("situacao_rota") == "nao_roteirizado":
                 qs["situacao_rota"] = "todos"
             # A operação deve permanecer visível após salvar, inclusive se a data foi movida.

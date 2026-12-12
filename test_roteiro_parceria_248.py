@@ -60,7 +60,7 @@ class RoteiroParceriaTest(unittest.TestCase):
             equipes_visiveis_usuario=lambda dbreq,db,id:[equipe],
             _empresa_modulo_ativo=lambda emp,m:True,
             _validar_horario_roteiro_parceira=self.val,
-            _retorno_operacao_parceria=lambda item,erro="",equipe_id=None:(erro,equipe_id),
+            _retorno_operacao_parceria=lambda item,erro="",equipe_id=None,foco="":(erro,equipe_id),
             agora_utc=lambda:datetime(2026,12,10,12))
         req=NS(session={"usuario_nome":"Vivi"})
         with self.assertRaises(HTTPException): f(123,req,"2026-12-11","11:00",99,db,emp)
