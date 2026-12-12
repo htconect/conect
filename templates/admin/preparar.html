@@ -170,7 +170,7 @@
           {% if not linha.enviado %}<small class="tempo-equipe-resumo" data-equipe-tempo hidden></small><small class="tempo-operacao-resumo" data-tempo-resumo hidden></small>{% endif %}
         </div>
         <div class="status-rota-card {{ 'status-encerrado' if concluido else ('status-roteirizado' if d.roteiro_parceira_salvo or d.status == 'a_caminho' else 'status-nao-roteirizado') }}">
-          {{ 'Encerrado' if concluido else ('A caminho' if d.status == 'a_caminho' else ('Roteirizado' if d.roteiro_parceira_salvo else 'Não roteirizado')) }}
+          <span data-parceria-status>{{ 'Encerrado' if concluido else ('A caminho' if d.status == 'a_caminho' else ('Roteirizado' if d.roteiro_parceira_salvo else 'Não roteirizado')) }}</span>
           {% if d.equipe_parceira_nome %}<small>{{ d.equipe_parceira_nome }}</small>{% endif %}
         </div>
         <span class="seta-card seta-expandir">⌄</span>
@@ -180,16 +180,16 @@
           <p class="texto-discreto">A empresa {{ d.parceira }} executa esta etapa. Estoque e contrato continuam em {{ d.origem }}.</p>
           <a class="link-detalhe" href="/painel/solicitacao/{{ d.contrato_id }}">Ver contrato</a>
           {% if d.status == 'pendente' %}
-          <form method="post" action="/painel/reservas/parceria/{{ d.id }}/recolher" onsubmit="return confirm('Recolher esta operação da empresa parceira? Confirme que ela foi avisada.')">
+          <form data-parceria-pendente method="post" action="/painel/reservas/parceria/{{ d.id }}/recolher" onsubmit="return confirm('Recolher esta operação da empresa parceira? Confirme que ela foi avisada.')">
             <button type="submit" class="botao-mini">Voltar à equipe própria</button>
           </form>
           {% endif %}
         {% else %}
-          <p class="texto-discreto">Serviço para {{ d.origem }}. Não efetue cobranças; o financeiro pertence à empresa de origem.</p>
+          <p class="texto-discreto">Serviço para {{ d.origem }}. O saldo pode ser solicitado pelo link da empresa de origem; recebimentos e financeiro permanecem com ela.</p>
           {% include 'admin/operacao_parceria_dados.html' %}
           {% if d.status == 'pendente' %}
           {% set bloqueada = d.tipo == 'retirada' and d.retirada_obrigatoria %}
-          <form class="box roteiro-parceria-form" method="post" action="/painel/reservas/parceria/{{ d.id }}/roteiro"
+          <form class="box roteiro-parceria-form" data-parceria-pendente method="post" action="/painel/reservas/parceria/{{ d.id }}/roteiro"
                 data-tipo="{{ d.tipo }}" data-limite-data="{{ d.data_evento.isoformat() }}" data-limite-hora="{{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '' }}"
                 {% if bloqueada %}data-hora-retirada-original="{{ d.hora.strftime('%H:%M') if d.hora else '' }}"{% endif %}
                 onsubmit="return validarRoteiroParceria(this)">
@@ -214,22 +214,42 @@
           <div class="tempo-operacao-calculado" data-tempo-detalhe hidden></div>
           <div class="acoes-rota operacao-acoes-novas">
             <a class="botao-mini principal" href="/painel/reservas/parceria/{{ d.id }}/contrato">Ver contrato operacional</a>
-            {% if d.maps %}<a class="botao-mini" href="{{ d.maps }}" target="_blank" rel="noopener noreferrer">Google Maps</a><a class="botao-mini" href="{{ d.waze }}" target="_blank" rel="noopener noreferrer">Waze</a>{% endif %}
-            {% if d.status == 'pendente' %}
-            <form method="post" action="/painel/reservas/parceria/{{ d.id }}/a-caminho">
-              <button type="submit" class="botao-mini">Marcar a caminho</button>
-            </form>
-            {% elif d.status == 'a_caminho' %}
-            <form method="post" action="/painel/reservas/parceria/{{ d.id }}/voltar-pendente" onsubmit="return confirm('Voltar a operação para pendente?')">
-              <button type="submit" class="botao-mini">Voltar a pendente</button>
-            </form>
-            {% endif %}
+            {% if d.maps %}<a class="botao-mini botao-rota btn-krj-route" href="{{ d.maps }}" target="_blank" rel="noopener noreferrer" data-waze="{{ d.waze }}" data-destino="{{ d.destino }}" data-maps="{{ d.maps }}">Iniciar rota</a>{% endif %}
             {% if not concluido %}
             <form method="post" action="/painel/reservas/parceria/{{ d.id }}/concluir" onsubmit="return confirm('Confirmar a conclusão desta operação?')">
               <button type="submit" class="botao-mini principal">Concluir {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</button>
             </form>
             {% endif %}
           </div>
+        {% endif %}
+        {# As duas empresas podem comunicar e solicitar o saldo do contrato de origem. #}
+        {% set c, loc, ret = d.contatos[0], d.contatos[1], d.contatos[2] %}
+        {% set hora_parceria = d.hora.strftime('%H:%M') if d.hora else '-' %}
+        {% set msg_prev = (mensagens.preparacao or 'Olá, {{cliente}}. Nossa previsão de chegada é entre {{hora_previsao_inicio}} e {{hora_previsao_fim}}. Equipe {{empresa}}')|replace('{{cliente}}', c.nome or 'cliente')|replace('{{empresa}}', empresa.nome)|replace('{{hora_entrega}}',hora_parceria)|replace('{{hora_previsao_inicio}}',ajustar_hora_texto(hora_parceria,-1))|replace('{{hora_previsao_fim}}',ajustar_hora_texto(hora_parceria,1)) %}
+        {% set msg_vai = (mensagens.a_caminho or 'Olá, {{cliente}}. Nossa equipe já está a caminho. Equipe {{empresa}}')|replace('{{cliente}}',c.nome or 'cliente')|replace('{{empresa}}',empresa.nome)|replace('{{hora_entrega}}',hora_parceria)|replace('{{hora_previsao_inicio}}',ajustar_hora_texto(hora_parceria,-1))|replace('{{hora_previsao_fim}}',ajustar_hora_texto(hora_parceria,1)) %}
+        {% if not concluido %}
+        <div class="acoes-rota operacao-acoes-novas">
+          {% for acao, texto, classe, mensagem in [('previsao','Previsão','',msg_prev),('a-caminho','A caminho','botao-a-caminho',msg_vai)] %}
+          <button type="button" class="botao-mini botao-whats-btn escolher-contato-whatsapp {{ classe }}"
+            data-msg="{{ mensagem|urlencode }}" data-tipo="{{ d.tipo }}" data-parceria-acao="{{ acao }}"
+            data-parceria-id="{{ d.id }}" data-parceria-enviada="{{ '1' if linha.enviado else '0' }}"
+            data-cliente-nome="{{ c.nome }}" data-cliente-contrato="{{ c.nome or 'cliente' }}" data-cliente-tel="{{ c.telefone }}"
+            data-local-nome="{{ loc.nome }}" data-local-tel="{{ loc.telefone }}"
+            data-retirada-nome="{{ ret.nome }}" data-retirada-tel="{{ ret.telefone }}"
+            {% if acao == 'a-caminho' and not linha.enviado %}data-abrir-rota="1" data-waze="{{ d.waze }}" data-maps="{{ d.maps }}" data-destino="{{ d.destino }}"{% endif %}>{{ texto }}</button>
+          {% endfor %}
+          <form data-parceria-pendente method="post" action="/painel/reservas/parceria/{{ d.id }}/a-caminho" {% if d.status != 'pendente' %}hidden{% endif %}>
+            <button type="submit" class="botao-mini" title="Atualizar o status sem abrir o WhatsApp">Marcar sem mensagem</button>
+          </form>
+          <form data-parceria-voltar method="post" action="/painel/reservas/parceria/{{ d.id }}/voltar-pendente" {% if d.status != 'a_caminho' %}hidden{% endif %} onsubmit="return confirm('Voltar a operação para pendente?')">
+            <button type="submit" class="botao-mini">Voltar a pendente</button>
+          </form>
+        </div>
+        {% endif %}
+        {% if d.saldo_pendente %}
+        <button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo" data-parceria-saldo-url="/painel/reservas/parceria/{{ d.id }}/solicitar-saldo">
+            Solicitar pagamento do saldo · {{ d.origem }}
+        </button>
         {% endif %}
       </div>
     </details>
@@ -580,6 +600,21 @@
 
 
 <script>
+async function executarAcaoParceria(url){
+  const resposta=await fetch(url,{method:'POST',headers:{Accept:'application/json'},credentials:'same-origin'});
+  let dados;
+  try{dados=await resposta.json();}catch(_){throw new Error('Não foi possível acessar a operação. Atualize a página e tente novamente.');}
+  if(!resposta.ok || !dados.ok) throw new Error(typeof dados.detail==='string'?dados.detail:'Não foi possível completar a operação.');
+  return dados;
+}
+function atualizarStatusParceria(card){
+  const status=card?.querySelector('[data-parceria-status]');
+  if(status) status.textContent='A caminho';
+  const caixa=status?.closest('.status-rota-card');
+  if(caixa){caixa.classList.remove('status-nao-roteirizado');caixa.classList.add('status-roteirizado');}
+  card?.querySelectorAll('[data-parceria-pendente]').forEach(el=>el.hidden=true);
+  card?.querySelectorAll('[data-parceria-voltar]').forEach(el=>el.hidden=false);
+}
 document.addEventListener('click', async function(e){
   const b=e.target.closest('.escolher-contato-whatsapp'); if(!b)return;
   e.preventDefault();
@@ -613,7 +648,23 @@ Digite o número da opção:`, '1');
       `Estamos a caminho da ${tipoDeslocamento} do equipamento de ${nomeContrato}.`
     );
   }
-  // O primeiro aviso operacional (Previsão ou A caminho) fixa o responsável.
+  // No card de parceria, o status é compartilhado e autorizado no servidor.
+  // Reserva a janela no clique para evitar bloqueio de popup após a espera.
+  let janelaParceria=null;
+  if(b.dataset.parceriaId){
+    janelaParceria=window.open('about:blank','_blank');
+    if(!janelaParceria){alert('Permita abrir o WhatsApp e tente novamente.');return;}
+    if(b.dataset.parceriaAcao==='a-caminho'){
+      try{
+        b.disabled=true;
+        await executarAcaoParceria('/painel/reservas/parceria/'+encodeURIComponent(b.dataset.parceriaId)+'/a-caminho');
+        atualizarStatusParceria(b.closest('[data-parceria-id].linha-operacao'));
+      }catch(err){
+        janelaParceria.close();alert(err.message);return;
+      }finally{b.disabled=false;}
+    }
+  }
+  // O aviso operacional da empresa própria fixa o responsável.
   if(b.dataset.agendaId){
     try {
       await fetch(`/painel/agenda/${b.dataset.agendaId}/assumir-comunicacao-operacao`, {method:'POST'});
@@ -632,7 +683,9 @@ Digite o número da opção:`, '1');
     const horaChegada = chegada.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
     mensagem += `\n\n*Previsão de chegada:* aproximadamente ${horaChegada} (${minutos} min de deslocamento).`;
   }
-  window.open(`https://wa.me/${tel}?text=${encodeURIComponent(mensagem)}`,'_blank');
+  const whatsappUrl=`https://wa.me/${tel}?text=${encodeURIComponent(mensagem)}`;
+  if(janelaParceria){janelaParceria.opener=null;janelaParceria.location.replace(whatsappUrl);}
+  else window.open(whatsappUrl,'_blank');
 
   // Ao avisar "A caminho", inicia a navegação sem perguntar.
   // Waze é prioritário; em celular, se o aplicativo não abrir, usa o Google Maps.
@@ -703,10 +756,22 @@ document.addEventListener('click', async function(e){
   abrirNavegacaoPreferida(botao);
 });
 
-document.addEventListener('click', function(e){
+document.addEventListener('click', async function(e){
   const b=e.target.closest('.solicitar-pagamento-saldo');
   if(!b) return;
   e.preventDefault();
+  if(b.dataset.parceriaSaldoUrl){
+    const janela=window.open('about:blank','_blank');
+    if(!janela){alert('Permita abrir o WhatsApp e tente novamente.');return;}
+    b.disabled=true;
+    try{
+      const dados=await executarAcaoParceria(b.dataset.parceriaSaldoUrl);
+      janela.opener=null;
+      janela.location.replace(`https://wa.me/${dados.telefone}?text=${encodeURIComponent(dados.mensagem)}`);
+    }catch(err){janela.close();alert(err.message);}
+    finally{b.disabled=false;}
+    return;
+  }
   let tel=(b.dataset.tel||'').replace(/\D/g,'');
   if(!tel){ alert('O contrato não possui WhatsApp válido.'); return; }
   if(!tel.startsWith('55')) tel='55'+tel;
@@ -826,6 +891,7 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
 </script>
 
 <style>
+    .operacao-parceria [hidden]{display:none!important}
     #filtroOperacao .filtros-operacao-compactos{flex-wrap:wrap;overflow-x:visible}
     #filtroOperacao .filtros-operacao-compactos label{flex:1 0 auto}
     .lista-opcionais-operacao{margin:0 0 14px}.lista-opcionais-operacao>summary{list-style:none;cursor:pointer;width:fit-content}.lista-opcionais-operacao>summary::-webkit-details-marker{display:none}.opcionais-operacao-conteudo{margin-top:10px}.opcionais-operacao-conteudo h2{font-size:1rem;margin:0 0 6px}.opcionais-operacao-grupo{border:1px solid #dbe3ee;border-radius:10px;overflow:hidden;margin:10px 0}.opcionais-operacao-titulo{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:#eef2ff;color:#1e3a8a}.opcionais-operacao-check{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-top:1px solid #dbe3ee;cursor:pointer}.opcionais-operacao-check input[type=checkbox]{width:18px;min-width:18px;height:18px;margin:2px 0 0;accent-color:#15803d}.opcionais-operacao-check span{min-width:0;overflow-wrap:anywhere}.opcionais-operacao-etapas{display:block;margin-top:4px;color:#475569}.opcionais-operacao-check input:checked+span{opacity:.65;text-decoration:line-through}

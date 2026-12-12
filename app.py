@@ -13711,8 +13711,26 @@ def _agenda_parceira_autorizada(db: Session, request: Request, empresa: Empresa,
     return item, origem
 
 
+def _agenda_parceria_comunicacao_autorizada(db: Session, request: Request, empresa: Empresa, agenda_id: int):
+    """Comunicação permitida à origem gestora e à executora autorizada.
+
+    O dono financeiro vem exclusivamente do registro de Agenda/Solicitacao,
+    nunca do formulário ou da empresa logada quando ela for a executora.
+    """
+    item = db.query(Agenda).filter_by(id=agenda_id, empresa_id=empresa.id).with_for_update().first()
+    if item:
+        if not _pode_operar_parceria(request, db):
+            raise HTTPException(403, "Sem acesso à fila de parceiros.")
+        sol = item.solicitacao
+        if (not empresa.ativa or not item.empresa_parceira_id or not contrato_aprovado_para_operacao(sol)
+                or sol.empresa_id != empresa.id or not sol.cliente or sol.cliente.empresa_id != empresa.id):
+            raise HTTPException(404)
+        return item, empresa
+    return _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
+
+
 def _dados_operacao_parceira(agenda: Agenda, nome_origem: str, nome_parceira: str) -> dict:
-    """Lista branca: não passa objeto Solicitacao, pagamentos, valores, tokens ou observações financeiras ao template."""
+    """Lista branca operacional; expõe apenas um indicador de saldo, nunca valores ou tokens."""
     sol = agenda.solicitacao
     cliente = sol.cliente
     endereco = dados_endereco_solicitacao(sol)
@@ -13739,7 +13757,9 @@ def _dados_operacao_parceira(agenda: Agenda, nome_origem: str, nome_parceira: st
             "equipe_parceira_nome": equipe_parceira.nome if equipe_parceira else "",
             "roteiro_parceira_salvo": bool(getattr(agenda, "roteiro_parceira_salvo", False)),
             "data": agenda.data, "hora": agenda.hora_inicio, "tipo": agenda.tipo_evento,
-            "status": agenda.status_operacional, "data_evento": sol.data_evento,
+            "status": agenda.status_operacional,
+            "saldo_pendente": max(float(sol.valor or 0) - float(sol.valor_pago or 0), 0) > 0.009,
+            "data_evento": sol.data_evento,
             "hora_inicio": sol.hora_inicio, "hora_fim": sol.hora_fim,
             "retirada_obrigatoria": sol.retirada_obrigatoria,
             "retirada_data": sol.retirada_data, "retirada_hora": sol.retirada_hora,
@@ -14285,28 +14305,55 @@ def roteirizar_operacao_parceira(agenda_id: int, request: Request,
     return _retorno_operacao_parceria(item, equipe_id=equipe_id, foco="recebida")
 
 
+@app.post("/painel/reservas/parceria/{agenda_id}/solicitar-saldo")
+def solicitar_saldo_operacao_parceria(agenda_id: int, request: Request, db: Session = Depends(get_db),
+                                     empresa: Empresa = Depends(empresa_logada)):
+    item, origem = _agenda_parceria_comunicacao_autorizada(db, request, empresa, agenda_id)
+    sol = item.solicitacao
+    if valor_falta(sol) <= 0.009:
+        raise HTTPException(409, "Este contrato não possui saldo pendente.")
+    # Nunca aceita valor, slug, token ou conta do navegador. O link já utilizado
+    # na operação própria seleciona o checkout/PIX pela empresa dona do contrato.
+    telefone = re.sub(r"\D", "", str(sol.cliente.telefone or ""))
+    if len(telefone) in (10, 11):
+        telefone = "55" + telefone
+    if len(telefone) not in (12, 13) or not telefone.startswith("55"):
+        raise HTTPException(400, "O contrato não possui WhatsApp válido.")
+    mensagem = montar_mensagem_whatsapp_saldo_operacao(request, origem, sol, db)
+    return JSONResponse({"ok": True, "telefone": telefone, "mensagem": mensagem},
+                        headers={"Cache-Control": "no-store, private"})
+
+
 @app.post("/painel/reservas/parceria/{agenda_id}/a-caminho")
 def iniciar_operacao_parceira(agenda_id: int, request: Request, db: Session = Depends(get_db),
                               empresa: Empresa = Depends(empresa_logada)):
-    item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
+    item, origem = _agenda_parceria_comunicacao_autorizada(db, request, empresa, agenda_id)
+    quer_json = "application/json" in (getattr(request, "headers", {}) or {}).get("accept", "")
+    foco = "enviada" if origem.id == empresa.id else "recebida"
+    if item.status_operacional == "concluido":
+        if quer_json:
+            raise HTTPException(409, "Esta operação já foi concluída.")
+        return _retorno_operacao_parceria(item, "Esta operação já foi concluída.", foco=foco)
     if item.status_operacional == "pendente":
         item.status_operacional = "a_caminho"
         usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
         item.observacoes_operacionais = ((item.observacoes_operacionais or "") + f"\n[{agora_utc()}] A caminho: {empresa.nome} — {usuario}.").strip()
         db.commit()
-    return _retorno_operacao_parceria(item, foco="recebida")
+    if quer_json:
+        return JSONResponse({"ok": True, "status": item.status_operacional}, headers={"Cache-Control": "no-store, private"})
+    return _retorno_operacao_parceria(item, foco=foco)
 
 
 @app.post("/painel/reservas/parceria/{agenda_id}/voltar-pendente")
 def voltar_pendente_operacao_parceira(agenda_id: int, request: Request, db: Session = Depends(get_db),
                                       empresa: Empresa = Depends(empresa_logada)):
-    item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
+    item, origem = _agenda_parceria_comunicacao_autorizada(db, request, empresa, agenda_id)
     if item.status_operacional == "a_caminho":
         item.status_operacional = "pendente"
         usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
         item.observacoes_operacionais = ((item.observacoes_operacionais or "") + f"\n[{agora_utc()}] Retorno a pendente: {empresa.nome} — {usuario}.").strip()
         db.commit()
-    return _retorno_operacao_parceria(item, foco="recebida")
+    return _retorno_operacao_parceria(item, foco="enviada" if origem.id == empresa.id else "recebida")
 
 
 @app.post("/painel/reservas/parceria/{agenda_id}/concluir")
@@ -14317,7 +14364,7 @@ def concluir_operacao_parceira(agenda_id: int, request: Request, db: Session = D
         return _retorno_operacao_parceria(item, foco="recebida")
     if item.tipo_evento == "retirada":
         if valor_falta(item.solicitacao) > 0.009:
-            return _retorno_operacao_parceria(item, "Não foi possível encerrar. Solicite liberação à empresa de origem.", foco="recebida")
+            return _retorno_operacao_parceria(item, "Não foi possível encerrar: existe saldo pendente. Solicite o pagamento pela empresa de origem.", foco="recebida")
         entrega = db.query(Agenda).filter_by(empresa_id=item.empresa_id, solicitacao_id=item.solicitacao_id, tipo_evento="entrega").first()
         if entrega and entrega.status_operacional != "concluido":
             return _retorno_operacao_parceria(item, "A entrega ainda não foi concluída.", foco="recebida")

@@ -9,5 +9,5 @@
 <div class="box"><b>{{ 'Retirada' if d.tipo == 'retirada' else 'Entrega' }}</b> · {{ d.data.strftime('%d/%m/%Y') }} às {{ d.hora.strftime('%H:%M') if d.hora else '-' }} · {{ 'Concluída' if d.status == 'concluido' else ('A caminho' if d.status == 'a_caminho' else 'Pendente') }}</div>
 {% include 'admin/operacao_parceria_dados.html' %}
 {% if d.maps %}<div class="acoes"><a class="botao-mini" href="{{ d.maps }}" target="_blank" rel="noopener noreferrer">Google Maps</a><a class="botao-mini" href="{{ d.waze }}" target="_blank" rel="noopener noreferrer">Waze</a></div>{% endif %}
-<p class="texto-discreto">Visualização operacional restrita. Qualquer cobrança ou alteração do contrato fica exclusivamente com a empresa de origem.</p>
+<p class="texto-discreto">Visualização operacional restrita. A solicitação de saldo pode ser enviada pela Operação; o recebimento e qualquer alteração do contrato ficam com a empresa de origem.</p>
 {% endblock %}

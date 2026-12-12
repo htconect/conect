@@ -48,12 +48,12 @@ class ParceriaVisualTest(unittest.TestCase):
         self.assertEqual(self.dados["opcionais"],[{"nome":"Pedestal","quantidade":3}])
         self.assertEqual(self.dados["recursos"],[{"nome":"Microfone","quantidade":2}])
 
-    def test_operacao_recebida_sem_cobranca(self):
+    def test_operacao_recebida_com_solicitacao_sem_financeiro(self):
         html=self.base.render("preparar", itens=[], itens_timeline=[{"tipo_linha":"parceria","dados":self.dados,"enviado":False}])
         for esperado in ("Recebida de Karaoke RJ","3x Pedestal","2x Microfone","Bloco 2","21999998888","21988887777",
-                         "21977776666","Equipamento exclusivo KRJ","/parceria/123/contrato","/parceria/123/concluir","/parceria/123/a-caminho"):
+                         "21977776666","Equipamento exclusivo KRJ","/parceria/123/contrato","/parceria/123/concluir","/parceria/123/a-caminho","/parceria/123/solicitar-saldo","Solicitar pagamento do saldo",'data-parceria-acao="a-caminho"'):
             self.assertIn(esperado,html)
-        for proibido in ("987654","555555","CPF_SECRETO","TOKEN_SECRETO","/painel/solicitacao/101","Solicitar saldo","R$"):
+        for proibido in ("987654","555555","CPF_SECRETO","TOKEN_SECRETO","/painel/solicitacao/101","Registrar pagamento","R$"):
             self.assertNotIn(proibido,html)
 
     def test_operacao_enviada(self):
@@ -61,6 +61,9 @@ class ParceriaVisualTest(unittest.TestCase):
         self.assertIn("Enviada para Viviokê",html)
         self.assertIn("/parceria/123/recolher",html)
         self.assertNotIn("/parceria/123/concluir",html)
+        self.assertIn("/parceria/123/solicitar-saldo",html)
+        self.assertIn('data-parceria-acao="a-caminho"',html)
+        self.assertIn('data-parceria-enviada="1"',html)
 
     def test_resumo_contrato_operacional(self):
         html=self.base.render("contrato_operacional_parceira",dados=self.dados)

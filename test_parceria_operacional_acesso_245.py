@@ -71,7 +71,7 @@ class ParceriaAcessoTest(unittest.TestCase):
         self.db = Session()
         source = ast.parse(Path(__file__).with_name("app.py").read_text())
         names = {"_pode_operar_parceria","_ids_parceiras_operacionais","_agenda_parceira_autorizada",
-                 "_retorno_operacao_parceria","iniciar_operacao_parceira","voltar_pendente_operacao_parceira",
+                 "_retorno_operacao_parceria","_agenda_parceria_comunicacao_autorizada","iniciar_operacao_parceira","voltar_pendente_operacao_parceira",
                  "concluir_operacao_parceira","recolher_operacao_parceira"}
         nodes = [n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in names]
         for node in nodes:
