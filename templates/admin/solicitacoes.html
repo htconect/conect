@@ -2,14 +2,14 @@
 {% block conteudo %}
 <p><a class="voltar" href="/painel">← Voltar ao painel</a></p>
 {% if modo_agenda %}
-<h1>Agenda</h1>
+<h1>{{ "Contratos do relatório" if modo_relatorio_recebimentos else "Agenda" }}</h1>
 <p style="font-size:.9rem;font-weight:750;color:var(--cor-primaria,#155bb5)">{{ total_equipamentos }} equipamentos no período · {{ total_ativos_agenda }} contratos</p>
 {% else %}
 <h1>{{ total_equipamentos }} equipamentos</h1><p class="texto-discreto">{{ itens|length }} contratos e reservas nos filtros selecionados</p>
 {% endif %}
 
 <form method="get" class="filtro-periodo filtro-periodo-contratos" style="margin-bottom:14px">
-  {% if modo_agenda %}<input type="hidden" name="locacao" value="1"><a href="/painel/solicitacoes">Consultar histórico geral, incluindo repasses</a>{% endif %}
+  {% if modo_agenda %}<input type="hidden" name="locacao" value="1">{% if modo_relatorio_recebimentos %}<input type="hidden" name="recebimentos" value="1"><a href="/painel/financeiro?data_inicial={{ data_inicial }}&amp;data_final={{ data_final }}">Voltar ao relatório</a>{% else %}<a href="/painel/solicitacoes">Consultar histórico geral, incluindo repasses</a>{% endif %}{% endif %}
   <label class="contratos-busca">
     <span>Buscar cliente</span>
     <input name="busca" value="{{ busca or '' }}" placeholder="Nome, WhatsApp, CPF ou CNPJ">
@@ -29,7 +29,7 @@
   </div>
   <div class="contratos-acoes-filtros">
     <button class="botao" type="submit"><i class="bi bi-funnel"></i> Filtrar</button>
-    <a class="botao-secundario" href="/painel/solicitacoes{% if modo_agenda %}?locacao=1&ativos=1{% endif %}"><i class="bi bi-x-circle"></i> Limpar filtros</a>
+    <a class="botao-secundario" href="/painel/solicitacoes{% if modo_agenda %}?locacao=1&amp;ativos=1{% if modo_relatorio_recebimentos %}&amp;recebimentos=1{% endif %}{% endif %}"><i class="bi bi-x-circle"></i> Limpar filtros</a>
   </div>
 </form>
 
@@ -37,7 +37,7 @@
 {% for s in itens %}
   {% set item_nome = s.produto.nome if s.produto else "A definir" %}
   {% set eh_credito = s.status == "aguardando_nova_data" %}
-  {% set eh_cancelado = s.status in ["cancelada", "cancelado_cliente", "rejeitada"] %}
+  {% set eh_cancelado = s.status in ["cancelada", "cancelado_cliente", "rejeitada"] or (modo_relatorio_recebimentos and s.cancelado_em) %}
   <a class="linha-agenda {{ classe_alerta_contrato(s.status) }}{% if eh_credito %} agenda-credito{% elif eh_cancelado %} agenda-cancelado{% endif %}" href="/painel/solicitacao/{{ s.id }}">
     {% set dias = (s.retirada_data - s.data_evento).days if s.retirada_obrigatoria and s.retirada_data and s.data_evento else 0 %}
     {% set exibida = s.data_evento %}

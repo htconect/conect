@@ -30,10 +30,10 @@
     </form>
   </div>
   <div class="recebimentos-kpis">
-    <div class="recebimentos-kpi"><small>Contratos confirmados</small><strong>{{ total_contratos }}</strong><small>Eventos no período</small></div>
-    <div class="recebimentos-kpi"><small>Valor contratado</small><strong>R$ {{ valor_contratado|moeda_br }}</strong><small>Contratos do período</small></div>
+    <div class="recebimentos-kpi"><small>Contratos na agenda</small><strong>{{ total_contratos }}</strong><small>{{ total_confirmados|default(0) }} confirmados · {{ total_pendentes|default(0) }} pendentes</small></div>
+    <div class="recebimentos-kpi"><small>Valor dos contratos</small><strong>R$ {{ valor_contratado|moeda_br }}</strong><small>Ativos no período, inclusive pendentes</small></div>
     <div class="recebimentos-kpi valor-recebido"><small>Recebido no período</small><strong>R$ {{ total_recebido|moeda_br }}</strong><small>Data do pagamento</small></div>
-    <div class="recebimentos-kpi valor-pendente"><small>A receber</small><strong>R$ {{ a_receber|moeda_br }}</strong><small>Saldo atual dos contratos do período</small></div>
+    <div class="recebimentos-kpi valor-pendente"><small>A receber</small><strong>R$ {{ a_receber|moeda_br }}</strong><small>Saldo previsto dos contratos ativos do período</small></div>
   </div>
   <section class="box">
     <h2>Recebimentos por forma de pagamento</h2>
@@ -45,8 +45,9 @@
       <tfoot><tr><td>Total</td><td>{{ formas|sum(attribute='quantidade') }}</td><td>R$ {{ total_recebido|moeda_br }}</td></tr></tfoot>
     </table>
     {% else %}<p>Nenhum pagamento registrado no período.</p>{% endif %}
-    <p class="texto-discreto" style="margin-top:14px">O relatório soma pagamentos registrados nos contratos da empresa, inclusive sinais de eventos de outros meses. São valores brutos registrados, não saldo bancário nem lucro. Cópias operacionais de repasses não contam como contratos próprios; somente pagamentos registrados efetivamente pela empresa entram nos recebimentos.</p>
-    <a class="botao-secundario" href="/painel/solicitacoes">Consultar contratos</a>
+    <p style="margin-top:14px"><b>Recebido de contratos cancelados: R$ {{ recebido_cancelados|default(0)|moeda_br }}</b> <small class="texto-discreto">(já incluído no total recebido)</small></p>
+    <p class="texto-discreto">Contratos: mesma contagem da Agenda mensal, pela data de início do evento. Repasses totais válidos contam na empresa de destino; parcerias de entrega/retirada permanecem na origem. Reservas pendentes são previsão. Cancelados não geram saldo a receber. Recebimentos: pagamentos efetivamente registrados nesta empresa, inclusive sinais de cancelados e eventos de outros meses, pela data do pagamento. Valores brutos, não saldo bancário nem lucro.</p>
+    <a class="botao-secundario" href="/painel/solicitacoes?locacao=1&amp;recebimentos=1&amp;data_inicial={{ inicio.isoformat() }}&amp;data_final={{ fim.isoformat() }}&amp;ativos=1">Consultar contratos</a>
   </section>
 </div>
 {% endblock %}

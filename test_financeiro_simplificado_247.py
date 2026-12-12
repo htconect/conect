@@ -75,7 +75,7 @@ class FinanceiroSimplificadoTest(unittest.TestCase):
         code=ast.unparse(f)
         self.assertIn("Pagamento.empresa_id == empresa_id",code)
         self.assertIn("Solicitacao.empresa_id == empresa_id",code)
-        self.assertIn("Solicitacao.transferencia_origem_id.is_(None)",code)
+        self.assertIn("_filtro_contratos_ativos_agenda()",code)
         self.assertIn("Pagamento.data_pagamento.between(inicio, fim)",code)
         self.assertIn("Solicitacao.data_evento.between(inicio, fim)",code)
         self.assertNotIn("LancamentoBanco",code)
@@ -109,9 +109,9 @@ class FinanceiroSimplificadoVisualTest(unittest.TestCase):
                 self.assertIn("<span>Financeiro</span>",html)
     def test_render_relatorio(self):
         html=self.env.get_template("admin/recebimentos_contratos.html").render(**self.ctx(True),
-            inicio=date(2026,12,1),fim=date(2026,12,31),total_contratos=3,valor_contratado=900,total_recebido=450,a_receber=500,
+            inicio=date(2026,12,1),fim=date(2026,12,31),total_contratos=3,total_confirmados=2,total_pendentes=1,valor_contratado=900,total_recebido=450,a_receber=500,recebido_cancelados=100,
             formas=[{"forma":"PIX","quantidade":2,"valor":450}])
-        for fragment in ("Contratos confirmados","R$ 900,00","R$ 450,00","R$ 500,00","PIX","Data do pagamento"):
+        for fragment in ("Contratos na agenda","2 confirmados · 1 pendentes","R$ 900,00","R$ 450,00","R$ 500,00","PIX","Data do pagamento","Recebido de contratos cancelados: R$ 100,00","data_inicial=2026-12-01&amp;data_final=2026-12-31&amp;ativos=1"):
             self.assertIn(fragment,html)
         self.assertNotIn("Importar extrato",html)
     def test_relatorio_sem_pagamentos(self):
@@ -132,6 +132,9 @@ class FinanceiroSimplificadoSQLTest(unittest.TestCase):
             id=sa.Column(sa.Integer,primary_key=True)
             empresa_id=sa.Column(sa.Integer)
             transferencia_origem_id=sa.Column(sa.Integer)
+            transferencia_copia_id=sa.Column(sa.Integer)
+            empresa_transferida_id=sa.Column(sa.Integer)
+            humiat_status=sa.Column(sa.String)
             cancelado_em=sa.Column(sa.DateTime)
             status=sa.Column(sa.String)
             data_evento=sa.Column(sa.Date)
@@ -151,20 +154,35 @@ class FinanceiroSimplificadoSQLTest(unittest.TestCase):
             d=date(2026,12,5)
             db.add_all([Sol(id=1,empresa_id=2,status="aceito",data_evento=d,valor=300,valor_pago=100),
                 Sol(id=2,empresa_id=2,status="aceito",data_evento=date(2027,1,1),valor=500,valor_pago=150),
-                Sol(id=3,empresa_id=2,status="aceito",data_evento=d,valor=600,valor_pago=300,transferencia_origem_id=4),
-                Sol(id=4,empresa_id=1,status="aceito",data_evento=d,valor=600,valor_pago=300),
-                Sol(id=5,empresa_id=2,status="pre_reserva",data_evento=d,valor=50,valor_pago=0)])
+                Sol(id=3,empresa_id=2,status="aceito",data_evento=d,valor=600,valor_pago=300,transferencia_origem_id=4,humiat_status="transferencia_estoque_validado"),
+                Sol(id=4,empresa_id=1,status="aceito",data_evento=d,valor=600,valor_pago=300,transferencia_copia_id=3,empresa_transferida_id=2),
+                Sol(id=5,empresa_id=2,status="pre_reserva",data_evento=d,valor=50,valor_pago=0),
+                Sol(id=6,empresa_id=2,status="cancelada",data_evento=d,valor=800,valor_pago=100),
+                Sol(id=7,empresa_id=2,status="vitrine_pre_reserva",data_evento=d,valor=500,valor_pago=0),
+                Sol(id=8,empresa_id=2,status="aguardando_nova_data",data_evento=d,valor=500,valor_pago=100),
+                Sol(id=9,empresa_id=2,status="aceito",data_evento=d,valor=500,valor_pago=0,transferencia_origem_id=999),
+                # Uma origem válida repassada para outra empresa não entra no total local.
+                Sol(id=10,empresa_id=2,status="aceito",data_evento=d,valor=900,valor_pago=100,transferencia_copia_id=11,empresa_transferida_id=1),
+                Sol(id=11,empresa_id=1,status="aceito",data_evento=d,valor=900,valor_pago=100,transferencia_origem_id=10,humiat_status="transferencia_estoque_validado")])
+            db.add_all([Sol(id=i,empresa_id=2,status="aceito",data_evento=d,valor=100,valor_pago=0) for i in range(20,27)])
             db.add_all([Pag(empresa_id=2,solicitacao_id=1,data_pagamento=d,valor=100,forma_pagamento="pix"),
                 Pag(empresa_id=2,solicitacao_id=2,data_pagamento=d,valor=150,forma_pagamento="cartão"),
                 Pag(empresa_id=2,solicitacao_id=3,data_pagamento=d,valor=50,forma_pagamento="cartao"),
                 Pag(empresa_id=1,solicitacao_id=4,data_pagamento=d,valor=300,forma_pagamento="pix"),
                 Pag(empresa_id=2,solicitacao_id=4,data_pagamento=d,valor=900,forma_pagamento="pix"),
-                Pag(empresa_id=2,solicitacao_id=1,data_pagamento=date(2026,11,5),valor=100,forma_pagamento="pix")])
+                Pag(empresa_id=2,solicitacao_id=1,data_pagamento=date(2026,11,5),valor=100,forma_pagamento="pix"),
+                Pag(empresa_id=2,solicitacao_id=6,data_pagamento=d,valor=100,forma_pagamento="pix")])
             db.commit()
-            f=extrair("_dados_recebimentos_contratos",Session=Session,Solicitacao=Sol,Pagamento=Pag,func=sa.func,case=sa.case,STATUS_CONTRATO_APROVADO={"aceito"})
+            ns=dict(Solicitacao=Sol,func=sa.func,and_=sa.and_,or_=sa.or_,select=sa.select,aliased=sa.orm.aliased,
+                    STATUS_AGENDA_NAO_CONTABILIZAVEIS={"cancelada","cancelado_cliente","rejeitada","aguardando_nova_data","vitrine_pre_reserva"})
+            ns["_filtro_reserva_fisica"]=extrair("_filtro_reserva_fisica",**ns)
+            ns["_filtro_agenda_empresa_executora"]=extrair("_filtro_agenda_empresa_executora",**ns)
+            ns["_filtro_contratos_ativos_agenda"]=extrair("_filtro_contratos_ativos_agenda",**ns)
+            f=extrair("_dados_recebimentos_contratos",Session=Session,Pagamento=Pag,case=sa.case,STATUS_CONTRATO_APROVADO={"aceito"},**ns)
             dados=f(db,2,date(2026,12,1),date(2026,12,31))
-            self.assertEqual((dados["total_contratos"],dados["valor_contratado"],dados["a_receber"],dados["total_recebido"]),(1,300,200,300))
-            self.assertEqual(dados["formas"][0],{"forma":"Cartão","quantidade":2,"valor":200.0})
+            self.assertEqual((dados["total_contratos"],dados["valor_contratado"],dados["a_receber"],dados["total_recebido"]),(10,1650,1250,400))
+            self.assertEqual((dados["total_confirmados"],dados["total_pendentes"],dados["recebido_cancelados"]),(9,1,100))
+            self.assertIn({"forma":"Cartão","quantidade":2,"valor":200.0},dados["formas"])
 
 if __name__=="__main__":
     unittest.main()

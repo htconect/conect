@@ -1246,9 +1246,22 @@ def _agenda_empresa_executora(item):
     return bool(origem and _copia_repasse_validada(db, origem) == item)
 
 
+STATUS_AGENDA_NAO_CONTABILIZAVEIS = frozenset({
+    "cancelada", "cancelado_cliente", "rejeitada", "aguardando_nova_data", "vitrine_pre_reserva",
+})
+
+
+def _filtro_contratos_ativos_agenda():
+    # A mesma regra usada na contagem do calendário mensal: locações da
+    # executora, inclusive repasses totais válidos e reservas em confirmação.
+    return and_(
+        _filtro_agenda_empresa_executora(),
+        ~func.coalesce(Solicitacao.status, "").in_(STATUS_AGENDA_NAO_CONTABILIZAVEIS),
+    )
+
+
 def _agenda_contabilizavel(item):
-    return _agenda_empresa_executora(item) and (item.status or "") not in {
-        "cancelada", "cancelado_cliente", "rejeitada", "aguardando_nova_data", "vitrine_pre_reserva"}
+    return _agenda_empresa_executora(item) and (item.status or "") not in STATUS_AGENDA_NAO_CONTABILIZAVEIS
 
 
 def contrato_aprovado_para_operacao(item: Solicitacao | None) -> bool:
@@ -14813,8 +14826,9 @@ def solicitacoes(
         .filter(Solicitacao.empresa_id == empresa.id)
     )
 
-    modo_agenda = request.query_params.get("locacao") == "1"
-    if modo_agenda:
+    modo_relatorio_recebimentos = request.query_params.get("recebimentos") == "1"
+    modo_agenda = request.query_params.get("locacao") == "1" or modo_relatorio_recebimentos
+    if modo_agenda and not modo_relatorio_recebimentos:
         q = q.filter(or_(_filtro_agenda_empresa_executora(),
             Solicitacao.status.in_(["cancelada", "cancelado_cliente", "rejeitada"])))
 
@@ -14841,7 +14855,7 @@ def solicitacoes(
     inicio = _data_filtro(data_inicial)
     fim = _data_filtro(data_final)
     if inicio:
-        q = q.filter(_agenda_desde(inicio) if request.query_params.get("locacao") == "1" else Solicitacao.data_evento >= inicio)
+        q = q.filter(_agenda_desde(inicio) if modo_agenda and not modo_relatorio_recebimentos else Solicitacao.data_evento >= inicio)
     if fim:
         q = q.filter(Solicitacao.data_evento <= fim)
 
@@ -14858,11 +14872,14 @@ def solicitacoes(
     status_inativos = status_credito | status_cancelados
     condicoes_status = []
     if ativos:
-        condicoes_status.append(or_(Solicitacao.status.is_(None), ~Solicitacao.status.in_(list(status_inativos))))
+        condicoes_status.append(_filtro_contratos_ativos_agenda() if modo_relatorio_recebimentos
+            else or_(Solicitacao.status.is_(None), ~Solicitacao.status.in_(list(status_inativos))))
     if credito:
-        condicoes_status.append(Solicitacao.status.in_(list(status_credito)))
+        condicoes_status.append(and_(_filtro_agenda_empresa_executora(), Solicitacao.status.in_(list(status_credito)))
+            if modo_relatorio_recebimentos else Solicitacao.status.in_(list(status_credito)))
     if cancelados:
-        condicoes_status.append(Solicitacao.status.in_(list(status_cancelados)))
+        condicoes_status.append(or_(Solicitacao.status.in_(list(status_cancelados)), Solicitacao.cancelado_em.isnot(None))
+            if modo_relatorio_recebimentos else Solicitacao.status.in_(list(status_cancelados)))
     if condicoes_status:
         q = q.filter(or_(*condicoes_status))
     else:
@@ -14879,7 +14896,7 @@ def solicitacoes(
     return templates.TemplateResponse("admin/solicitacoes.html", {
         "mapa_equipamentos": mapa_qtd, "total_equipamentos": total_equipamentos(ativos_contagem, mapa_qtd),
         "resumo_dias": _resumo_diario_equipamentos(ativos_contagem, mapa_qtd, inicio, fim),
-        "modo_agenda": modo_agenda, "total_ativos_agenda": len(ativos_contagem),
+        "modo_agenda": modo_agenda, "modo_relatorio_recebimentos": modo_relatorio_recebimentos, "total_ativos_agenda": len(ativos_contagem),
         "request": request, "empresa": empresa, "itens": itens, "busca": busca_limpa,
         "data_inicial": inicio.isoformat() if inicio else "",
         "data_final": fim.isoformat() if fim else "",
@@ -18986,10 +19003,12 @@ def _periodo_recebimentos_contratos(data_inicial: str, data_final: str, hoje: da
 
 
 def _dados_recebimentos_contratos(db: Session, empresa_id: int, inicio: date, fim: date) -> dict:
-    # Número de contratos comerciais próprios, não cópias operacionais de repasse.
-    # O envio de entrega/retirada à parceira não muda os números da origem.
-    total_contratos, valor_contratado, saldo = db.query(
+    # Mesmo universo e competência (data de início) do calendário mensal.
+    # Repasse total válido conta apenas na executora. Parceria operacional
+    # não transfere o contrato. Reservas ainda não confirmadas são previsão.
+    total_contratos, confirmados, valor_contratado, saldo = db.query(
         func.count(Solicitacao.id),
+        func.coalesce(func.sum(case((Solicitacao.status.in_(STATUS_CONTRATO_APROVADO), 1), else_=0)), 0),
         func.coalesce(func.sum(Solicitacao.valor), 0),
         func.coalesce(func.sum(case(
             ((func.coalesce(Solicitacao.valor, 0) - func.coalesce(Solicitacao.valor_pago, 0)) > 0,
@@ -18997,25 +19016,29 @@ def _dados_recebimentos_contratos(db: Session, empresa_id: int, inicio: date, fi
             else_=0)), 0),
     ).filter(
         Solicitacao.empresa_id == empresa_id,
-        Solicitacao.transferencia_origem_id.is_(None),
-        Solicitacao.cancelado_em.is_(None),
-        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+        _filtro_contratos_ativos_agenda(),
         Solicitacao.data_evento.between(inicio, fim),
     ).one()
 
     # Entrou = pagamento registrado na empresa na data do recebimento.
-    # Não soma valor_pago de cópias, repasses prometidos, nem extrato bancário.
+    # Sinais efetivamente recebidos de cancelados permanecem no total, mas
+    # não geram previsão do valor integral nem saldo a receber.
+    cancelado = or_(Solicitacao.status.in_(["cancelada", "cancelado_cliente", "rejeitada"]),
+                    Solicitacao.cancelado_em.isnot(None))
     pagamentos = db.query(
         Pagamento.forma_pagamento,
         func.count(Pagamento.id),
         func.coalesce(func.sum(Pagamento.valor), 0),
+        func.coalesce(func.sum(case((cancelado, Pagamento.valor), else_=0)), 0),
     ).join(Solicitacao, Pagamento.solicitacao_id == Solicitacao.id).filter(
         Pagamento.empresa_id == empresa_id,
         Solicitacao.empresa_id == empresa_id,
         Pagamento.data_pagamento.between(inicio, fim),
     ).group_by(Pagamento.forma_pagamento).all()
     formas = {}
-    for forma, quantidade, valor in pagamentos:
+    recebido_cancelados = 0.0
+    for forma, quantidade, valor, valor_cancelados in pagamentos:
+        recebido_cancelados += float(valor_cancelados or 0)
         chave = str(forma or "").strip().casefold()
         rotulo = {"pix": "PIX", "dinheiro": "Dinheiro", "cartao": "Cartão", "cartão": "Cartão"}.get(chave, (forma or "Não informado"))
         linha = formas.setdefault(rotulo, {"forma": rotulo, "quantidade": 0, "valor": 0.0})
@@ -19023,6 +19046,9 @@ def _dados_recebimentos_contratos(db: Session, empresa_id: int, inicio: date, fi
         linha["valor"] += float(valor or 0)
     return {
         "total_contratos": int(total_contratos or 0),
+        "total_confirmados": int(confirmados or 0),
+        "total_pendentes": int(total_contratos or 0) - int(confirmados or 0),
+        "recebido_cancelados": recebido_cancelados,
         "valor_contratado": float(valor_contratado or 0),
         "a_receber": float(saldo or 0),
         "total_recebido": sum(linha["valor"] for linha in formas.values()),
@@ -22484,7 +22510,7 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
         _agenda_desde(inicio_mes),
         Solicitacao.data_evento <= fim_mes,
     ).all()
-    status_cancelados = {"cancelada", "cancelado_cliente", "rejeitada", "aguardando_nova_data", "vitrine_pre_reserva"}
+    status_cancelados = STATUS_AGENDA_NAO_CONTABILIZAVEIS
     status_pendentes = {"reserva", "pre_reserva", "contrato_enviado", "aguardando_aceite", "aceite_pagamento_pendente"}
     mapa_qtd = mapa_equipamentos(db, solicitacoes)
     for item in solicitacoes:
