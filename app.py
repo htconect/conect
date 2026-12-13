@@ -19095,6 +19095,322 @@ def _dados_recebimentos_contratos(db: Session, empresa_id: int, inicio: date, fi
     }
 
 
+def _consulta_contratos_cards(db: Session, empresa_id: int, inicio: date, fim: date):
+    # A conferência financeira inclui as origens repassadas. A Agenda
+    # operacional tem outro universo: somente a empresa que executa a locação.
+    return db.query(Solicitacao).filter(
+        Solicitacao.empresa_id == empresa_id,
+        Solicitacao.cancelado_em.is_(None),
+        Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
+        Solicitacao.data_evento.between(inicio, fim),
+    )
+
+
+def _ids_cards_recebiveis(db: Session, empresa_id: int, contratos):
+    ids_transferencias = [c.id for c in contratos if c.transferencia_copia_id]
+    ids = {c.id for c in contratos if not c.transferencia_copia_id}
+    if ids_transferencias:
+        ids.update(sid for (sid,) in db.query(Solicitacao.id).filter(
+            Solicitacao.empresa_id == empresa_id,
+            Solicitacao.id.in_(ids_transferencias),
+            _filtro_reserva_fisica(),
+        ).all())
+    return ids
+
+
+def _saldo_cliente_card(contrato, ids_recebiveis):
+    return round(max(float(contrato.valor or 0) - float(contrato.valor_pago or 0), 0.0), 2) if contrato.id in ids_recebiveis else 0.0
+
+
+def _valores_repasse_card(contrato, vinculos):
+    # O sinal recebido do cliente não é a baixa com a parceira. Só os
+    # rateios efetivamente vinculados ao extrato baixam o repasse.
+    from decimal import Decimal, ROUND_HALF_UP
+    def moeda(valor):
+        return Decimal(str(valor or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total = max(moeda(contrato.valor_repasse), Decimal("0.00"))
+    vinculado = max(moeda(vinculos.get(contrato.id, 0)), Decimal("0.00"))
+    saldo = max(total - vinculado, Decimal("0.00"))
+    if total == 0 and vinculado == 0:
+        status = "sem_valor"
+    elif saldo == 0:
+        status = "pago"
+    elif vinculado > 0:
+        status = "parcial"
+    else:
+        status = "pendente"
+    return {"repasse": total, "vinculado": vinculado, "saldo_repasse": saldo, "status_repasse": status}
+
+
+def _linhas_conferencia_cards(contratos, mapa, ids_recebiveis, vinculos):
+    linhas = []
+    for c in contratos:
+        linhas.append({
+            "contrato": c, "equipamentos": mapa.get(c.id, 0),
+            "valor": float(c.valor or 0), "pago_cliente": float(c.valor_pago or 0),
+            "saldo_cliente": _saldo_cliente_card(c, ids_recebiveis),
+            **(_valores_repasse_card(c, vinculos) if c.empresa_transferida_id else {
+                "repasse": 0, "vinculado": 0, "saldo_repasse": 0, "status_repasse": "sem_valor"
+            }),
+        })
+    return linhas
+
+
+def _filtrar_linhas_conferencia(linhas, tipo, parceiro_id=0, status_repasse="todos", origem="todos"):
+    if tipo == "receber":
+        linhas = [l for l in linhas if l["saldo_cliente"] > 0]
+    elif tipo == "repasse":
+        linhas = [l for l in linhas if l["contrato"].empresa_transferida_id]
+    if origem == "proprios" and tipo != "repasse":
+        linhas = [l for l in linhas if not l["contrato"].empresa_transferida_id]
+    elif origem == "transferidos" and tipo != "repasse":
+        linhas = [l for l in linhas if l["contrato"].empresa_transferida_id]
+    if parceiro_id:
+        linhas = [l for l in linhas if l["contrato"].empresa_transferida_id == parceiro_id]
+    if tipo == "repasse" and status_repasse != "todos":
+        estados = {"pendente", "parcial"} if status_repasse == "abertos" else {status_repasse}
+        linhas = [l for l in linhas if l["status_repasse"] in estados]
+    return linhas
+
+
+def _totais_conferencia_cards(linhas):
+    return {
+        "contratos": len(linhas),
+        "equipamentos": sum(l["equipamentos"] for l in linhas),
+        "valor": sum(l["valor"] for l in linhas),
+        "saldo_cliente": sum(l["saldo_cliente"] for l in linhas),
+        "repasse": sum(l["repasse"] for l in linhas),
+        "vinculado": sum(l["vinculado"] for l in linhas),
+        "saldo_repasse": sum(l["saldo_repasse"] for l in linhas),
+        "pendentes_repasse": sum(l["saldo_repasse"] > 0 for l in linhas),
+    }
+
+
+def _vinculos_repasses_cards(db, empresa_id, contratos):
+    ids_transf = [c.id for c in contratos if c.empresa_transferida_id]
+    vinculos = {}
+    for offset in range(0, len(ids_transf), 500):
+        vinculos.update({
+            sid: float(total or 0) for sid, total in db.query(
+                VinculoRepasseBanco.solicitacao_id, func.sum(VinculoRepasseBanco.valor)
+            ).filter(
+                VinculoRepasseBanco.empresa_id == empresa_id,
+                VinculoRepasseBanco.solicitacao_id.in_(ids_transf[offset:offset+500]),
+            ).group_by(VinculoRepasseBanco.solicitacao_id).all()
+        })
+    return vinculos
+
+
+def _repasse_lote_snapshot(empresa_id, conta_id, inicio, fim, parceiro_id, status, linhas):
+    # Vincula a confirmação à lista e aos saldos, não a um total informado pelo navegador.
+    valores = sorted((l["contrato"].id, str(l["saldo_repasse"])) for l in linhas if l["saldo_repasse"] > 0)
+    dados = [empresa_id, conta_id, inicio.isoformat(), fim.isoformat(), parceiro_id, status, valores]
+    return hashlib.sha256(json.dumps(dados, separators=(",", ":")).encode()).hexdigest()
+
+
+def _saidas_livres_para_repasse(db, empresa_id, conta_id, total):
+    # Somente uma saída inteira, não conciliada; não sobrescreve nenhum vínculo.
+    return db.query(LancamentoBanco).filter(
+        LancamentoBanco.empresa_id == empresa_id,
+        LancamentoBanco.conta_id == conta_id,
+        func.abs(LancamentoBanco.valor + float(total)) < 0.005,
+        LancamentoBanco.pagamento_id.is_(None),
+        LancamentoBanco.organiza_lancamento_id.is_(None),
+        LancamentoBanco.repasse_solicitacao_id.is_(None),
+        ~db.query(VinculoRepasseBanco.id).filter(VinculoRepasseBanco.lancamento_banco_id == LancamentoBanco.id).exists(),
+        ~db.query(VinculoTituloFinanceiro.id).filter(VinculoTituloFinanceiro.lancamento_banco_id == LancamentoBanco.id).exists(),
+        ~db.query(VinculoOrganizaFinanceiro.id).filter(VinculoOrganizaFinanceiro.lancamento_banco_id == LancamentoBanco.id).exists(),
+    )
+
+
+@app.get("/painel/financeiro/conferencia-contratos", response_class=HTMLResponse)
+def financeiro_conferencia_contratos(
+        request: Request,
+        data_inicial: str = "",
+        data_final: str = "",
+        tipo: str = "contratos",
+        parceiro_id: int = 0,
+        status_repasse: str = "todos",
+        origem: str = "todos",
+        mes_cards: str = "",
+        semana_numero: int = 0,
+        conta_id: int = 0,
+        db: Session = Depends(get_db),
+        empresa: Empresa = Depends(empresa_logada),
+):
+    if not usuario_pode_financeiro(request, empresa, db):
+        raise HTTPException(403, "Usuário sem permissão para visualizar o financeiro.")
+    inicio, fim = _periodo_recebimentos_contratos(data_inicial, data_final, hoje_financeiro_brasil())
+    tipo = tipo if tipo in {"contratos", "receber", "repasse"} else "contratos"
+    status_repasse = status_repasse if status_repasse in {"todos", "abertos", "pendente", "parcial", "pago", "sem_valor"} else "todos"
+    origem = origem if origem in {"todos", "proprios", "transferidos"} else "todos"
+
+    consulta = _consulta_contratos_cards(db, empresa.id, inicio, fim)
+    contratos = consulta.options(
+        joinedload(Solicitacao.cliente), joinedload(Solicitacao.produto),
+        joinedload(Solicitacao.empresa_transferida),
+    ).order_by(Solicitacao.data_evento, Solicitacao.hora_inicio, Solicitacao.id).all()
+    mapa = mapa_equipamentos(db, contratos)
+    ids_recebiveis = _ids_cards_recebiveis(db, empresa.id, contratos)
+    vinculos = _vinculos_repasses_cards(db, empresa.id, contratos)
+
+    todas = _linhas_conferencia_cards(contratos, mapa, ids_recebiveis, vinculos)
+    parceiros = {
+        c.empresa_transferida_id: c.empresa_transferida.nome if c.empresa_transferida else f"Empresa #{c.empresa_transferida_id}"
+        for c in contratos if c.empresa_transferida_id
+    }
+    linhas = _filtrar_linhas_conferencia(todas, tipo, parceiro_id, status_repasse, origem)
+    totais = _totais_conferencia_cards(linhas)
+    por_empresa = []
+    if tipo == "repasse":
+        grupos = {}
+        for l in linhas:
+            grupos.setdefault(l["contrato"].empresa_transferida_id, []).append(l)
+        por_empresa = [
+            {"nome": parceiros[pid], **_totais_conferencia_cards(grupo)}
+            for pid, grupo in sorted(grupos.items(), key=lambda p: parceiros[p[0]].casefold())
+        ]
+
+    conta_lote = db.query(ContaFinanceira).filter(
+        ContaFinanceira.id == conta_id, ContaFinanceira.empresa_id == empresa.id,
+        ContaFinanceira.ativa.is_(True),
+    ).first() if tipo == "repasse" and conta_id else None
+    pendentes_lote = [l for l in linhas if l["saldo_repasse"] > 0] if tipo == "repasse" else []
+    destinos_lote = {l["contrato"].empresa_transferida_id for l in pendentes_lote}
+    total_lote = sum(l["saldo_repasse"] for l in pendentes_lote)
+    snapshot_lote = ""
+    saidas_livres = []
+    if conta_lote and total_lote > 0 and len(destinos_lote) == 1:
+        snapshot_lote = _repasse_lote_snapshot(empresa.id, conta_lote.id, inicio, fim, parceiro_id, status_repasse, pendentes_lote)
+        saidas_livres = _saidas_livres_para_repasse(db, empresa.id, conta_lote.id, total_lote).filter(
+            LancamentoBanco.data >= hoje_financeiro_brasil() - timedelta(days=90),
+        ).order_by(LancamentoBanco.data.desc(), LancamentoBanco.id.desc()).limit(30).all()
+
+    voltar = "/painel/financeiro?" + urlencode({
+        "mes_cards": mes_cards or inicio.strftime("%Y-%m"),
+        "semana_numero": semana_numero, "conta_id": conta_id,
+    })
+    return templates.TemplateResponse("admin/financeiro_conferencia_contratos.html", {
+        "request": request, "empresa": empresa, "inicio": inicio, "fim": fim,
+        "tipo": tipo, "parceiro_id": parceiro_id, "status_repasse": status_repasse,
+        "origem": origem, "parceiros": sorted(parceiros.items(), key=lambda p: p[1].casefold()),
+        "linhas": linhas, "totais": totais, "por_empresa": por_empresa,
+        "mes_cards": mes_cards, "semana_numero": semana_numero, "conta_id": conta_id,
+        "voltar": voltar, "conta_lote": conta_lote, "pendentes_lote": pendentes_lote,
+        "destinos_lote": destinos_lote, "total_lote": total_lote, "snapshot_lote": snapshot_lote,
+        "saidas_livres": saidas_livres, "hoje_lote": hoje_financeiro_brasil(),
+        "destino_lote_nome": parceiros.get(next(iter(destinos_lote))) if len(destinos_lote) == 1 else "",
+    })
+
+
+@app.post("/painel/financeiro/repasses/pagar-lote")
+def financeiro_pagar_repasses_lote(
+        request: Request,
+        data_inicial: str = Form(...), data_final: str = Form(...),
+        conta_id: int = Form(...), parceiro_id: int = Form(0),
+        status_repasse: str = Form("todos"), snapshot: str = Form(...),
+        data_pagamento: str = Form(...), saida_id: int = Form(0),
+        documento: str = Form(""), confirmado: str = Form(""),
+        mes_cards: str = Form(""), semana_numero: int = Form(0),
+        db: Session = Depends(get_db), empresa: Empresa = Depends(empresa_logada),
+):
+    if not usuario_pode_financeiro(request, empresa, db):
+        raise HTTPException(403, "Usuário sem permissão para visualizar o financeiro.")
+    if confirmado != "1":
+        raise HTTPException(400, "Confirme o registro da saída e da baixa no Conect.")
+    if status_repasse not in {"todos", "abertos", "pendente", "parcial"}:
+        raise HTTPException(400, "Selecione repasses com saldo a pagar.")
+    inicio, fim = _periodo_recebimentos_contratos(data_inicial, data_final, hoje_financeiro_brasil())
+    try:
+        dia_pagamento = date.fromisoformat(data_pagamento)
+    except ValueError:
+        raise HTTPException(400, "Informe uma data de pagamento válida.")
+    if dia_pagamento > hoje_financeiro_brasil():
+        raise HTTPException(400, "Não registre pagamento futuro como realizado.")
+
+    # Serializa o lote por conta e por contrato em PostgreSQL, inclusive com o
+    # vínculo individual; a baixa é uma transação única, nunca parcial.
+    conta = db.query(ContaFinanceira).filter(
+        ContaFinanceira.id == conta_id, ContaFinanceira.empresa_id == empresa.id,
+        ContaFinanceira.ativa.is_(True),
+    ).with_for_update().first()
+    if not conta:
+        raise HTTPException(404, "Banco selecionado indisponível.")
+    existente = None
+    if saida_id:
+        existente = db.query(LancamentoBanco).filter(
+            LancamentoBanco.id == saida_id, LancamentoBanco.empresa_id == empresa.id,
+            LancamentoBanco.conta_id == conta.id,
+        ).with_for_update().first()
+        if not existente:
+            raise HTTPException(404, "Saída bancária não encontrada no banco selecionado.")
+
+    consulta = _consulta_contratos_cards(db, empresa.id, inicio, fim).filter(Solicitacao.empresa_transferida_id.isnot(None))
+    if parceiro_id:
+        consulta = consulta.filter(Solicitacao.empresa_transferida_id == parceiro_id)
+    contratos = consulta.order_by(Solicitacao.id).with_for_update().all()
+    vinculos = _vinculos_repasses_cards(db, empresa.id, contratos)
+    linhas = _filtrar_linhas_conferencia(_linhas_conferencia_cards(contratos, {}, set(), vinculos), "repasse", parceiro_id, status_repasse)
+    linhas = [l for l in linhas if l["saldo_repasse"] > 0]
+    if not linhas:
+        raise HTTPException(409, "Nenhum repasse pendente neste filtro. Atualize a conferência; o lote pode já ter sido pago.")
+    destinos = {l["contrato"].empresa_transferida_id for l in linhas}
+    if len(destinos) != 1:
+        raise HTTPException(400, "Selecione uma empresa de destino por pagamento bancário.")
+    atual = _repasse_lote_snapshot(empresa.id, conta.id, inicio, fim, parceiro_id, status_repasse, linhas)
+    if not secrets.compare_digest(atual, snapshot):
+        raise HTTPException(409, "Os repasses ou saldos mudaram. Volte à conferência, revise o total e confirme novamente.")
+    total = sum(l["saldo_repasse"] for l in linhas)
+    livres = _saidas_livres_para_repasse(db, empresa.id, conta.id, total)
+    documento = (documento or "").strip()[:80]
+    if existente:
+        if not livres.filter(LancamentoBanco.id == existente.id).first():
+            raise HTTPException(409, "A saída existente não está mais disponível ou seu valor não corresponde ao lote.")
+        lanc = existente
+        lanc.categoria = "repasse"
+        lanc.categoria_confirmada = True
+    else:
+        if livres.filter(LancamentoBanco.data == dia_pagamento).first():
+            raise HTTPException(409, "Já existe uma saída deste valor nesta data e conta. Confira o lançamento e selecione a saída existente para evitar duplicidade.")
+        # O Banco Principal importa extrato: informe a referência real para
+        # reconhecer o mesmo movimento em uma importação posterior.
+        if (conta.nome or "").strip().casefold() == "banco principal" and not documento:
+            raise HTTPException(400, "No Banco Principal, importe e use a saída existente ou informe o documento bancário real do pagamento.")
+        if documento and db.query(LancamentoBanco.id).filter(
+            LancamentoBanco.empresa_id == empresa.id, LancamentoBanco.conta_id == conta.id,
+            LancamentoBanco.documento == documento,
+        ).first():
+            raise HTTPException(409, "Já existe lançamento com esse documento bancário. Use a saída existente.")
+        destino = db.get(Empresa, next(iter(destinos)))
+        nome_destino = destino.nome if destino else f"Empresa #{next(iter(destinos))}"
+        ordem = int(db.query(func.coalesce(func.max(LancamentoBanco.ordem), 0)).filter_by(
+            empresa_id=empresa.id, conta_id=conta.id).scalar() or 0) + 1
+        lanc = LancamentoBanco(
+            empresa_id=empresa.id, conta_id=conta.id, data=dia_pagamento,
+            historico=f"Repasse em lote · {nome_destino} · {len(linhas)} contrato(s) · {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}",
+            documento=documento or None, valor=-float(total), saldo=0,
+            categoria="repasse", categoria_confirmada=True, ordem=ordem,
+        )
+        db.add(lanc)
+        db.flush()
+    usuario = request.session.get("usuario_nome") or "Financeiro"
+    for l in linhas:
+        c = l["contrato"]
+        db.add(VinculoRepasseBanco(
+            empresa_id=empresa.id, lancamento_banco_id=lanc.id,
+            solicitacao_id=c.id, valor=float(l["saldo_repasse"]), criado_por=usuario,
+        ))
+        c.repasse_pago_em = agora_utc()
+        c.repasse_pago_por = usuario
+    db.commit()
+    destino = "/painel/financeiro/conferencia-contratos?" + urlencode({
+        "tipo": "repasse", "data_inicial": inicio.isoformat(), "data_final": fim.isoformat(),
+        "parceiro_id": parceiro_id, "conta_id": conta.id, "mes_cards": mes_cards,
+        "semana_numero": semana_numero, "pagamento_lote_ok": lanc.id,
+    })
+    return RedirectResponse(destino, status_code=303)
+
+
 @app.get("/painel/financeiro", response_class=HTMLResponse)
 def financeiro(
         request: Request,
@@ -19476,20 +19792,8 @@ def financeiro(
         saldo_titulo(l) for l in manuais_cards if l.tipo == "pagar" and not l.recebido)
 
     # Uma única consulta mensal alimenta os cards, o relatório semanal e a semana selecionada.
-    contratos_mes = db.query(Solicitacao).filter(
-        Solicitacao.empresa_id == empresa.id,
-        Solicitacao.cancelado_em == None,
-        Solicitacao.data_evento >= mes_cards_inicio,
-        Solicitacao.data_evento <= mes_cards_fim,
-    ).all()
-    contratos_cards = [c for c in contratos_mes if c.status in STATUS_CONTRATO_APROVADO]
-    # O predicado SQL é o mesmo de _reserva_fisica_local: não carregar cópias contrato a contrato.
-    transferencias_mes = [c.id for c in contratos_cards if c.transferencia_copia_id]
-    fisicos_mes = {c.id for c in contratos_cards if not c.transferencia_copia_id}
-    if transferencias_mes:
-        fisicos_mes.update(sid for (sid,) in db.query(Solicitacao.id).filter(
-            Solicitacao.empresa_id == empresa.id, Solicitacao.id.in_(transferencias_mes),
-            _filtro_reserva_fisica()).all())
+    contratos_cards = _consulta_contratos_cards(db, empresa.id, mes_cards_inicio, mes_cards_fim).all()
+    fisicos_mes = _ids_cards_recebiveis(db, empresa.id, contratos_cards)
     contratos_cards_proprios = [c for c in contratos_cards if not c.empresa_transferida_id]
     contratos_cards_transferidos = [c for c in contratos_cards if c.empresa_transferida_id]
     mapa_cards = mapa_equipamentos(db, contratos_cards)
@@ -19500,8 +19804,7 @@ def financeiro(
     valor_total_contratos_cards_proprios = sum(float(c.valor or 0) for c in contratos_cards_proprios)
     valor_total_contratos_cards_transferidos = sum(float(c.valor or 0) for c in contratos_cards_transferidos)
     total_contratos_receber_cards = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_cards if c.id in fisicos_mes)
-    total_repasse_cards = sum(float(c.valor_repasse or 0) for c in contratos_cards_transferidos)
+        _saldo_cliente_card(c, fisicos_mes) for c in contratos_cards)
 
     # Acumulado bancário atual: independente do mês escolhido nos cards.
     # Mantém a regra antiga: soma somente os movimentos reais do ano corrente
@@ -19624,12 +19927,11 @@ def financeiro(
     valor_total_contratos_semana_proprios = sum(float(c.valor or 0) for c in contratos_semana_proprios)
     valor_total_contratos_semana_transferidos = sum(float(c.valor or 0) for c in contratos_semana_transferidos)
     valor_receber_contratos_semana = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana if c.id in fisicos_mes)
+        _saldo_cliente_card(c, fisicos_mes) for c in contratos_semana)
     valor_receber_contratos_semana_proprios = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_proprios if c.id in fisicos_mes)
+        _saldo_cliente_card(c, fisicos_mes) for c in contratos_semana_proprios)
     valor_receber_contratos_semana_transferidos = sum(
-        max(float(c.valor or 0) - float(c.valor_pago or 0), 0) for c in contratos_semana_transferidos if c.id in fisicos_mes)
-    valor_repasse_semana = sum(float(c.valor_repasse or 0) for c in contratos_semana_transferidos)
+        _saldo_cliente_card(c, fisicos_mes) for c in contratos_semana_transferidos)
 
     q_repasses = db.query(Solicitacao).options(
         joinedload(Solicitacao.cliente),
@@ -19659,6 +19961,14 @@ def financeiro(
     for vr in vinculos_repasse_todos:
         valor_vinculado_por_repasse[vr.solicitacao_id] = valor_vinculado_por_repasse.get(vr.solicitacao_id, 0.0) + float(vr.valor or 0)
         vinculos_por_banco.setdefault(vr.lancamento_banco_id, []).append(vr)
+
+    # Os cards "a pagar" exibem o saldo real de repasse, não o total original.
+    linhas_cards = _linhas_conferencia_cards(contratos_cards, mapa_cards, fisicos_mes, valor_vinculado_por_repasse)
+    totais_repasse_mes = _totais_conferencia_cards(_filtrar_linhas_conferencia(linhas_cards, "repasse"))
+    linhas_semana = [l for l in linhas_cards if semana_cards_inicio <= l["contrato"].data_evento <= semana_cards_fim]
+    totais_repasse_semana = _totais_conferencia_cards(_filtrar_linhas_conferencia(linhas_semana, "repasse"))
+    total_repasse_cards = totais_repasse_mes["saldo_repasse"]
+    valor_repasse_semana = totais_repasse_semana["saldo_repasse"]
 
     def status_repasse(item):
         pago = valor_vinculado_por_repasse.get(item.id, 0.0)
@@ -19975,6 +20285,7 @@ def financeiro(
         "valor_receber_contratos_semana_proprios": valor_receber_contratos_semana_proprios,
         "valor_receber_contratos_semana_transferidos": valor_receber_contratos_semana_transferidos,
         "valor_repasse_semana": valor_repasse_semana,
+        "repasses_pendentes_semana": totais_repasse_semana["pendentes_repasse"],
         "contratos_vencidos": contratos_vencidos, "contratos_em_dia": contratos_em_dia,
         "total_contratos_vencidos": total_contratos_vencidos, "total_contratos_em_dia": total_contratos_em_dia,
         "pagamentos_sistema_mes": pagamentos_sistema_mes, "total_contratos_pagos_mes": total_contratos_pagos_mes,
@@ -21032,7 +21343,7 @@ def financeiro_importar_extrato(
         db: Session = Depends(get_db),
         empresa: Empresa = Depends(empresa_logada)
 ):
-    conta = db.get(ContaFinanceira, conta_id)
+    conta = db.query(ContaFinanceira).filter_by(id=conta_id, empresa_id=empresa.id).with_for_update().first()
     if not conta or conta.empresa_id != empresa.id:
         raise HTTPException(404)
     conta_principal = db.query(ContaFinanceira).filter(
@@ -21075,6 +21386,24 @@ def financeiro_importar_extrato(
             if not getattr(existe, "hash_importacao", None):
                 existe.hash_importacao = h
             continue
+        if r["documento"] and float(r["valor"] or 0) < 0:
+            manuais_repasse = db.query(LancamentoBanco).filter(
+                LancamentoBanco.empresa_id == empresa.id, LancamentoBanco.conta_id == conta.id,
+                LancamentoBanco.origem_importacao.is_(None), LancamentoBanco.categoria == "repasse",
+                LancamentoBanco.historico.startswith("Repasse em lote · "),
+                LancamentoBanco.documento == r["documento"],
+                LancamentoBanco.data == r["data"],
+                func.abs(LancamentoBanco.valor - float(r["valor"])) < 0.005,
+            ).with_for_update().all()
+            if len(manuais_repasse) == 1:
+                # Atualiza o registro de saída existente sem tocar nos rateios reais.
+                manual_repasse = manuais_repasse[0]
+                manual_repasse.historico = r["historico"]
+                manual_repasse.saldo = r["saldo"]
+                manual_repasse.hash_importacao = h
+                manual_repasse.origem_importacao = arquivo.filename
+                conciliados += 1
+                continue
         db.add(LancamentoBanco(
             empresa_id=empresa.id,
             conta_id=conta.id,
@@ -21195,8 +21524,8 @@ def financeiro_vincular_repasse_banco(
         db: Session = Depends(get_db),
         empresa: Empresa = Depends(empresa_logada)
 ):
-    lanc = db.get(LancamentoBanco, lancamento_id)
-    repasse = db.get(Solicitacao, solicitacao_id)
+    lanc = db.query(LancamentoBanco).filter_by(id=lancamento_id, empresa_id=empresa.id).with_for_update().first()
+    repasse = db.query(Solicitacao).filter_by(id=solicitacao_id, empresa_id=empresa.id).with_for_update().first()
     if not lanc or lanc.empresa_id != empresa.id or not repasse or repasse.empresa_id != empresa.id or not repasse.empresa_transferida_id:
         raise HTTPException(404)
     if (lanc.valor or 0) >= 0 or lanc.pagamento_id or lanc.categoria != "repasse":
@@ -21267,8 +21596,8 @@ def financeiro_desvincular_repasse_banco(
         db: Session = Depends(get_db),
         empresa: Empresa = Depends(empresa_logada)
 ):
-    lanc = db.get(LancamentoBanco, lancamento_id)
-    repasse = db.get(Solicitacao, solicitacao_id)
+    lanc = db.query(LancamentoBanco).filter_by(id=lancamento_id, empresa_id=empresa.id).with_for_update().first()
+    repasse = db.query(Solicitacao).filter_by(id=solicitacao_id, empresa_id=empresa.id).with_for_update().first()
     if not lanc or lanc.empresa_id != empresa.id or not repasse or repasse.empresa_id != empresa.id:
         raise HTTPException(404)
 
@@ -27087,6 +27416,16 @@ def infinitepay_abrir_checkout(slug: str, solicitacao_id: str, request: Request,
     }, headers={"Cache-Control": "no-store, private, max-age=0"})
 
 
+def _identificacao_checkout_contrato(empresa_id: int, contrato_id: int, tipo_registro: str) -> tuple[str, str]:
+    codigo, titulo = {
+        "sinal": ("SINAL", "Pagamento de sinal"),
+        "integral": ("INTEGRAL", "Pagamento integral"),
+        "restante": ("COMPLEMENTO", "Complemento de pagamento (saldo restante)"),
+    }[tipo_registro]
+    nsu = f"CONECT-{empresa_id}-{contrato_id}-{codigo}-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8].upper()}"
+    return nsu, titulo
+
+
 @app.post("/e/{slug}/pagamento/{solicitacao_id}/infinitepay", name="infinitepay_criar_checkout")
 def infinitepay_criar_checkout(
     slug: str,
@@ -27145,8 +27484,13 @@ def infinitepay_criar_checkout(
         raise HTTPException(400, "Não há valor disponível para esta opção de pagamento.")
     valor_centavos = int(round(valor * 100))
 
-    order_nsu = f"CONECT-{empresa.id}-{item.id}-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8].upper()}"
     tipo_registro = "restante" if ja_pagou else tipo
+    # A InfinitePay inclui order_nsu no assunto do e-mail. O título padrão
+    # (Novo pedido recebido) pertence à plataforma; identificamos o tipo no
+    # código sem modificar nenhum NSU já emitido nem perder sua unicidade.
+    order_nsu, titulo_cobranca = _identificacao_checkout_contrato(
+        empresa.id, item.id, tipo_registro
+    )
     cobranca = InfinitePayCobranca(
         empresa_id=empresa.id,
         solicitacao_id=item.id,
@@ -27164,7 +27508,6 @@ def infinitepay_criar_checkout(
         telefone_infinite = "+" + telefone
     else:
         telefone_infinite = "+55" + telefone if telefone else ""
-    titulo_cobranca = "Restante" if ja_pagou else ("Sinal" if tipo == "sinal" else "Valor do contrato")
     nome_cliente_checkout = str((item.cliente.nome if item.cliente else "Cliente") or "Cliente").strip()
     data_checkout = item.data_evento.strftime("%d/%m/%Y") if item.data_evento else ""
     descricao_partes = [f"Contrato #{item.id}", titulo_cobranca, nome_cliente_checkout]

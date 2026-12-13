@@ -2115,3 +2115,20 @@ body.tela-financeiro-desktop{overflow:hidden!important}
   .categorias-pendentes{order:2;max-width:none}
   .salvar-categorias-banco{height:32px!important;min-height:32px!important;font-size:11px!important}
 }
+
+/* v1.0.270 — atalhos de conferência dos cards mensais */
+.financeiro-mensal-compacto .mensal-metrica{position:relative;padding-right:42px}
+.financeiro-mensal-compacto .mensal-metrica .mensal-conferencia{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);width:28px;height:28px;
+  padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:14px
+}
+.financeiro-rodape-semanal .contrato-card>div{min-width:0}
+.financeiro-rodape-semanal .contrato-card em{font-size:10px;line-height:1.2;display:block}
+@media(max-width:650px){
+  .financeiro-mensal-compacto .mensal-metricas{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 0}
+  .financeiro-mensal-compacto .contrato-mensal-unico{height:auto!important;min-height:100px!important}
+  .financeiro-mensal-compacto{flex-basis:auto!important;min-height:100px!important}
+}
+.financeiro-novo .contrato-card .repasse-card-acoes{display:flex;flex:0 0 auto;flex-direction:column;gap:4px;margin-left:auto}
+.financeiro-novo .contrato-card .repasse-card-acoes .btn-ver-agenda-icone{width:27px!important;height:27px!important;min-width:27px!important;flex:0 0 27px!important}
+.financeiro-novo .contrato-card .repasse-card-acoes .btn-pagar-repasses{color:#067a35;border-color:#a7edba;background:#f0fdf4}

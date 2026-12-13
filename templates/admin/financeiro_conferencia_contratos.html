@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<style>
+.conferencia-fin {display:grid;gap:14px;min-width:0}
+.conferencia-fin h1{margin:0 0 3px}
+.conferencia-fin h2{font-size:1rem;margin:0 0 12px}
+.conferencia-fin .box{margin:0}
+.conferencia-filtros{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.conferencia-filtros label{display:flex;flex:1 1 150px;min-width:125px;flex-direction:column;gap:4px;font-size:.81rem;font-weight:700}
+.conferencia-filtros input,.conferencia-filtros select{width:100%;min-width:0}
+.conferencia-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}
+.conferencia-kpi{background:#fff;border:1px solid #dbe4ef;border-radius:12px;padding:13px;display:grid;gap:5px}
+.conferencia-kpi small{color:#475569}
+.conferencia-kpi strong{font-size:1.4rem;line-height:1.3;color:#10213a}
+.conferencia-kpi.deve{background:#fff7ed;border-color:#fed7aa}
+.conferencia-kpi.deve strong,.conferencia-deve{color:#b23812;font-weight:750}
+.conferencia-kpi.baixa{background:#ecfdf5;border-color:#a7f3d0}
+.conferencia-kpi.baixa strong{color:#047857}
+.conferencia-tabela{overflow-x:auto;border:1px solid #dbe4ef;border-radius:10px}
+.conferencia-tabela table{border-collapse:collapse;width:100%;min-width:660px;font-size:.85rem}
+.conferencia-tabela th,.conferencia-tabela td{padding:11px 12px;border-bottom:1px solid #e7edf4;text-align:left;vertical-align:middle}
+.conferencia-tabela th{background:#f7f9fc;color:#475569;font-size:.72rem;text-transform:uppercase;letter-spacing:.025em}
+.conferencia-tabela td small{display:block;margin-top:3px;color:#64748b}
+.conferencia-tabela td a{font-weight:700}
+.conferencia-tabela .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.conferencia-tabela tfoot{font-weight:750;background:#f7f9fc}
+.conferencia-badge{display:inline-block;white-space:nowrap;background:#f1f5f9;color:#475569;border-radius:6px;padding:4px 7px;font-weight:700;font-size:.72rem}
+.conferencia-badge.pendente,.conferencia-badge.parcial{background:#fff0e5;color:#a63a0c}
+.conferencia-badge.pago{background:#dcfce7;color:#166534}
+.conferencia-nota{font-size:.82rem;color:#475569;margin:0}
+</style>
+{% endblock %}
+{% block conteudo %}
+<div class="conferencia-fin">
+  <section class="cabecalho-mobile">
+    <a class="voltar" href="{{ voltar }}">← Financeiro</a>
+    <h1>{% if tipo == 'repasse' %}Conferência de repasses{% elif tipo == 'receber' %}Contratos a receber{% else %}Conferência de contratos{% endif %}</h1>
+    <small style="color:#475569">{{ inicio.strftime('%d/%m/%Y') }} a {{ fim.strftime('%d/%m/%Y') }} · {{ empresa.nome }}</small>
+  </section>
+  {% if request.query_params.get('pagamento_lote_ok') %}<div class="box" style="border-color:#86efac;color:#166534"><b>Pagamento registrado.</b> Confira a situação atual dos repasses abaixo. O lançamento foi classificado como Repasse.</div>{% endif %}
+  <form class="box conferencia-filtros" action="/painel/financeiro/conferencia-contratos" method="get">
+    <input type="hidden" name="mes_cards" value="{{ mes_cards }}">
+    <input type="hidden" name="semana_numero" value="{{ semana_numero }}">
+    <input type="hidden" name="conta_id" value="{{ conta_id }}">
+    <label>Início do evento<input type="date" name="data_inicial" value="{{ inicio.isoformat() }}" required></label>
+    <label>Fim do período<input type="date" name="data_final" value="{{ fim.isoformat() }}" required></label>
+    <label>Consultar<select name="tipo" onchange="this.form.submit()">
+      <option value="contratos"{% if tipo == 'contratos' %} selected{% endif %}>Todos os contratos aprovados</option>
+      <option value="receber"{% if tipo == 'receber' %} selected{% endif %}>A receber</option>
+      <option value="repasse"{% if tipo == 'repasse' %} selected{% endif %}>Repasses enviados</option>
+    </select></label>
+    {% if tipo != 'repasse' %}<label>Origem<select name="origem"><option value="todos"{% if origem == 'todos' %} selected{% endif %}>Todos</option><option value="proprios"{% if origem == 'proprios' %} selected{% endif %}>Não repassados</option><option value="transferidos"{% if origem == 'transferidos' %} selected{% endif %}>Repassados integralmente</option></select></label>{% endif %}
+    <label>Empresa de destino<select name="parceiro_id"><option value="0">Todas</option>{% if parceiro_id and parceiro_id not in (parceiros|map(attribute=0)|list) %}<option value="{{ parceiro_id }}" selected>Empresa #{{ parceiro_id }} (sem contratos no período)</option>{% endif %}{% for pid, nome in parceiros %}<option value="{{ pid }}"{% if parceiro_id == pid %} selected{% endif %}>{{ nome }}</option>{% endfor %}</select></label>
+    {% if tipo == 'repasse' %}<label>Situação<select name="status_repasse">
+      {% for valor, texto in [('todos','Todos'),('abertos','A pagar (pendentes e parciais)'),('pendente','Pendente'),('parcial','Parcial'),('pago','Pago'),('sem_valor','Sem valor de repasse')] %}<option value="{{ valor }}"{% if status_repasse == valor %} selected{% endif %}>{{ texto }}</option>{% endfor %}
+    </select></label>{% endif %}
+    <button type="submit" class="botao"><i class="bi bi-search"></i> Filtrar</button>
+  </form>
+
+  <div class="conferencia-kpis">
+    <div class="conferencia-kpi"><small>Contratos no filtro</small><strong>{{ totais.contratos }}</strong><small>{{ totais.equipamentos }} equipamentos</small></div>
+    {% if tipo == 'repasse' %}
+      <div class="conferencia-kpi"><small>Valor dos repasses</small><strong>R$ {{ totais.repasse|moeda_br }}</strong></div>
+      <div class="conferencia-kpi baixa"><small>Já vinculado ao banco</small><strong>R$ {{ totais.vinculado|moeda_br }}</strong></div>
+      <div class="conferencia-kpi deve"><small>Saldo a pagar</small><strong>R$ {{ totais.saldo_repasse|moeda_br }}</strong><small>{{ totais.pendentes_repasse }} contrato(s) com saldo</small></div>
+    {% else %}
+      <div class="conferencia-kpi"><small>Valor dos contratos</small><strong>R$ {{ totais.valor|moeda_br }}</strong></div>
+      <div class="conferencia-kpi deve"><small>A receber pela sua empresa</small><strong>R$ {{ totais.saldo_cliente|moeda_br }}</strong></div>
+    {% endif %}
+  </div>
+
+  {% if tipo == 'repasse' and por_empresa %}
+  <section class="box">
+    <h2>Total por empresa de destino</h2>
+    <div class="conferencia-tabela">
+      <table><thead><tr><th>Empresa</th><th class="num">Contratos</th><th class="num">Repasse</th><th class="num">Vinculado</th><th class="num">A pagar</th></tr></thead>
+        <tbody>{% for grupo in por_empresa %}<tr><td><b>{{ grupo.nome }}</b></td><td class="num">{{ grupo.contratos }}</td><td class="num">R$ {{ grupo.repasse|moeda_br }}</td><td class="num">R$ {{ grupo.vinculado|moeda_br }}</td><td class="num conferencia-deve">R$ {{ grupo.saldo_repasse|moeda_br }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="box">
+    <h2>{% if tipo == 'repasse' %}Repasses por contrato{% else %}Contratos do período{% endif %}</h2>
+    <div class="conferencia-tabela">
+      <table>
+        <thead><tr><th>Evento</th><th>Contrato / cliente</th><th>Empresa de destino</th><th class="num">Equip.</th>{% if tipo == 'repasse' %}<th class="num">Repasse</th><th class="num">Vinculado</th><th class="num">A pagar</th><th>Situação</th>{% else %}<th class="num">Valor</th><th class="num">Pago no contrato</th><th class="num">A receber</th>{% endif %}</tr></thead>
+        <tbody>
+          {% for l in linhas %}
+          {% set c = l.contrato %}
+          <tr>
+            <td>{{ c.data_evento.strftime('%d/%m/%Y') }}</td>
+            <td><a href="/painel/solicitacao/{{ c.id }}">#{{ c.id }} · {{ c.cliente.nome if c.cliente else 'Cliente' }}</a><small>{{ c.produto.nome if c.produto else '' }}</small></td>
+            <td>{% if c.empresa_transferida_id %}{{ c.empresa_transferida.nome if c.empresa_transferida else 'Empresa #' ~ c.empresa_transferida_id }}<small>Repasse total enviado</small>{% elif c.transferencia_origem_id %}{{ empresa.nome }}<small>Repasse recebido</small>{% else %}{{ empresa.nome }}<small>Não repassado</small>{% endif %}</td>
+            <td class="num">{{ l.equipamentos }}</td>
+            {% if tipo == 'repasse' %}
+              <td class="num">R$ {{ l.repasse|moeda_br }}</td><td class="num">R$ {{ l.vinculado|moeda_br }}</td><td class="num{% if l.saldo_repasse > 0 %} conferencia-deve{% endif %}">R$ {{ l.saldo_repasse|moeda_br }}</td>
+              <td><span class="conferencia-badge {{ l.status_repasse }}">{{ {'pendente':'Pendente','parcial':'Parcial','pago':'Pago','sem_valor':'Sem valor'}[l.status_repasse] }}</span></td>
+            {% else %}
+              <td class="num">R$ {{ l.valor|moeda_br }}</td><td class="num">R$ {{ l.pago_cliente|moeda_br }}</td><td class="num{% if l.saldo_cliente > 0 %} conferencia-deve{% endif %}">R$ {{ l.saldo_cliente|moeda_br }}</td>
+            {% endif %}
+          </tr>
+          {% else %}
+          <tr><td colspan="{{ 8 if tipo == 'repasse' else 7 }}">Nenhum contrato para os filtros selecionados.</td></tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><td colspan="3">Total · {{ totais.contratos }} contrato(s)</td><td class="num">{{ totais.equipamentos }}</td>{% if tipo == 'repasse' %}<td class="num">R$ {{ totais.repasse|moeda_br }}</td><td class="num">R$ {{ totais.vinculado|moeda_br }}</td><td class="num conferencia-deve">R$ {{ totais.saldo_repasse|moeda_br }}</td><td></td>{% else %}<td class="num">R$ {{ totais.valor|moeda_br }}</td><td class="num">R$ {{ linhas|sum(attribute='pago_cliente')|moeda_br }}</td><td class="num">R$ {{ totais.saldo_cliente|moeda_br }}</td>{% endif %}</tr></tfoot>
+      </table>
+    </div>
+  </section>
+  {% if tipo == 'repasse' %}
+  <section class="box" id="pagar-repasses" style="scroll-margin-top:16px">
+    <h2><i class="bi bi-cash-coin"></i> Registrar pagamento em lote</h2>
+    {% if not pendentes_lote %}
+      <p>Nenhum saldo a pagar no filtro atual.</p>
+    {% elif not conta_lote %}
+      <p>Selecione a conta bancária no Financeiro antes de registrar o pagamento.</p><a class="botao-secundario" href="{{ voltar }}">Voltar ao Financeiro</a>
+    {% elif destinos_lote|length > 1 %}
+      <p>Há repasses pendentes para mais de uma empresa. Selecione uma empresa de destino e filtre para registrar um pagamento único.</p>
+    {% else %}
+      <div class="conferencia-kpis" style="margin-bottom:12px">
+        <div class="conferencia-kpi"><small>Banco selecionado</small><strong style="font-size:1.05rem">{{ conta_lote.nome }}</strong><small>Categoria: Repasse</small></div>
+        <div class="conferencia-kpi"><small>Empresa a pagar</small><strong style="font-size:1.05rem">{{ destino_lote_nome }}</strong><small>{{ pendentes_lote|length }} contrato(s) pendentes</small></div>
+        <div class="conferencia-kpi deve"><small>Saída única</small><strong>R$ {{ total_lote|moeda_br }}</strong></div>
+      </div>
+      <form action="/painel/financeiro/repasses/pagar-lote" method="post" data-loading-title="Conect" data-loading-text="Registrando pagamento..."
+            onsubmit="return confirm('Confirmar o registro desta única saída e a baixa dos repasses selecionados? Isso não envia dinheiro pelo banco.');">
+        <input type="hidden" name="conta_id" value="{{ conta_lote.id }}">
+        <input type="hidden" name="data_inicial" value="{{ inicio.isoformat() }}">
+        <input type="hidden" name="data_final" value="{{ fim.isoformat() }}">
+        <input type="hidden" name="parceiro_id" value="{{ parceiro_id }}">
+        <input type="hidden" name="status_repasse" value="{{ status_repasse }}">
+        <input type="hidden" name="snapshot" value="{{ snapshot_lote }}">
+        <input type="hidden" name="mes_cards" value="{{ mes_cards }}">
+        <input type="hidden" name="semana_numero" value="{{ semana_numero }}">
+        <div class="conferencia-filtros">
+          <label>Movimento bancário<select name="saida_id" required>
+            {% if saidas_livres %}<option value="" disabled selected>Escolha como registrar</option>{% endif %}
+            <option value="0"{% if not saidas_livres %} selected{% endif %}>Criar uma saída de repasse</option>
+            {% for saida in saidas_livres %}<option value="{{ saida.id }}">Usar saída #{{ saida.id }} · {{ saida.data.strftime('%d/%m/%Y') }} · {{ saida.historico|truncate(70) }}</option>{% endfor %}
+          </select></label>
+          <label>Data do pagamento (novo registro)<input type="date" name="data_pagamento" value="{{ hoje_lote.isoformat() }}" max="{{ hoje_lote.isoformat() }}" required></label>
+          <label>Documento bancário (novo registro)<input name="documento" maxlength="80" placeholder="Referência do comprovante"></label>
+        </div>
+        {% if saidas_livres %}<p class="conferencia-nota" style="margin-top:8px">Há saídas de mesmo valor sem vínculo neste banco. Se alguma corresponder a este pagamento, use o lançamento existente para não duplicá-lo.</p>{% endif %}
+        {% if conta_lote.nome|lower == 'banco principal' %}<p class="conferencia-nota" style="margin-top:8px">Para criar uma saída no Banco Principal, informe o documento exatamente como consta no extrato, ou importe primeiro e use o lançamento existente.</p>{% endif %}
+        <label style="display:flex;gap:8px;align-items:center;margin:12px 0;font-size:.87rem"><input type="checkbox" name="confirmado" value="1" required> Confirmo o registro da saída e a baixa dos repasses somente no Conect. Nenhum dinheiro será enviado.</label>
+        <button class="botao" type="submit"><i class="bi bi-check-circle"></i> Registrar pagamento e vincular {{ pendentes_lote|length }} repasse(s)</button>
+      </form>
+    {% endif %}
+  </section>
+  {% endif %}
+  <p class="conferencia-nota">O período considera a data de início dos eventos e os contratos aprovados, como nos cards do Financeiro. Repasses enviados aparecem aqui mesmo quando não aparecem na Agenda da empresa de origem. {% if tipo == 'repasse' %}O saldo a pagar desconta apenas os repasses já vinculados ao banco; não é uma nova cobrança nem uma baixa automática. Confira pagamentos ainda não conciliados antes de pagar.{% else %}O saldo a receber inclui apenas valores que a sua empresa deve cobrar do cliente; repasses totais com estoque validado na executora não geram esse saldo na origem.{% endif %}</p>
+</div>
+{% endblock %}
