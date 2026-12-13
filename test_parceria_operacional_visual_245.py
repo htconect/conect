@@ -57,6 +57,7 @@ class ParceriaVisualTest(unittest.TestCase):
             self.assertIn(esperado,html)
         for proibido in ("987654","555555","CPF_SECRETO","TOKEN_SECRETO","/painel/solicitacao/101","Registrar pagamento"):
             self.assertNotIn(proibido,html)
+        self.assertIn("/parceria/123/concluir",html)
         self.assertIn("Falta receber: R$ 432099.0",html)
         self.assertIn('saldo-operacao-detalhe saldo-pendente',html)
 
@@ -80,6 +81,8 @@ class ParceriaVisualTest(unittest.TestCase):
                 self.assertIn("saldo-operacao-detalhe saldo-quitado",html)
                 self.assertNotIn('data-parceria-saldo-url="/painel/reservas/parceria/123/solicitar-saldo"',html)
                 self.assertNotIn("Falta receber: R$",html)
+                if not enviado:
+                    self.assertIn("/parceria/123/concluir",html)
 
     def test_resumo_contrato_operacional(self):
         html=self.base.render("contrato_operacional_parceira",dados=self.dados)

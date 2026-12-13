@@ -219,9 +219,13 @@
             <a class="botao-mini principal" href="/painel/reservas/parceria/{{ d.id }}/contrato">Ver contrato operacional</a>
             {% if d.maps %}<a class="botao-mini botao-rota btn-krj-route" href="{{ d.maps }}" target="_blank" rel="noopener noreferrer" data-waze="{{ d.waze }}" data-destino="{{ d.destino }}" data-maps="{{ d.maps }}">Iniciar rota</a>{% endif %}
             {% if not concluido %}
-            <form method="post" action="/painel/reservas/parceria/{{ d.id }}/concluir" onsubmit="return confirm('Confirmar a conclusão desta operação?')">
-              <button type="submit" class="botao-mini principal">Concluir {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</button>
-            </form>
+              {% if d.tipo == 'retirada' and d.saldo_pendente %}
+                <button type="button" class="botao-mini desabilitado" disabled title="Registre o pagamento do saldo na empresa de origem e atualize a página.">Aguardando pagamento</button>
+              {% else %}
+                <form method="post" action="/painel/reservas/parceria/{{ d.id }}/concluir" onsubmit="return confirm('Confirmar a conclusão desta operação?')">
+                  <button type="submit" class="botao-mini principal">Concluir {{ 'retirada' if d.tipo == 'retirada' else 'entrega' }}</button>
+                </form>
+              {% endif %}
             {% endif %}
           </div>
         {% endif %}
@@ -254,6 +258,7 @@
             <b>R$ {{ (d.saldo_restante if d.saldo_pendente else 0)|moeda_br }}</b>
         </div>
         {% if d.saldo_pendente %}
+        {% if d.tipo == 'retirada' %}<small class="saldo-operacao-aviso saldo-pendente">{{ 'Retirada encerrada anteriormente com saldo pendente.' if concluido else 'O encerramento da retirada exige a quitação do saldo na empresa de origem. Atualize a página após o pagamento.' }}</small>{% endif %}
         <button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo" data-parceria-saldo-url="/painel/reservas/parceria/{{ d.id }}/solicitar-saldo">
             Solicitar pagamento do saldo · {{ d.origem }}
         </button>
@@ -582,8 +587,11 @@
                 <option value="pendente" {% if not concluido %}selected{% endif %}>{{ 'Falta buscar' if tipo ==
                     'retirada' else 'Falta entregar' }}
                 </option>
-                <option value="concluido" {% if concluido %}selected{% endif %}>Encerrado</option>
+                <option value="concluido" {% if concluido %}selected{% elif tipo == 'retirada' and saldo_pendente %}disabled{% endif %}>Encerrado</option>
             </select>
+            {% if tipo == 'retirada' and saldo_pendente %}
+            <small class="saldo-operacao-aviso saldo-pendente">{{ 'Retirada encerrada anteriormente com saldo pendente.' if concluido else 'O encerramento da retirada exige a quitação do saldo. Atualize a página após o pagamento.' }}</small>
+            {% endif %}
         </div>
 
 
@@ -915,6 +923,7 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
     #listaRoteirizacao .linha-operacao .saldo-operacao-resumo.saldo-quitado,
     #listaRoteirizacao .linha-operacao .saldo-operacao-detalhe.saldo-quitado span,
     #listaRoteirizacao .linha-operacao .saldo-operacao-detalhe.saldo-quitado b{color:#15803d!important}
+    #listaRoteirizacao .linha-operacao .saldo-operacao-aviso.saldo-pendente{display:block;color:#b91c1c!important;font-weight:700!important;font-size:12px!important;margin:5px 0}
     .operacao-parceria .saldo-operacao-detalhe{margin:8px 0 4px}
     #filtroOperacao .filtros-operacao-compactos{flex-wrap:wrap;overflow-x:visible}
     #filtroOperacao .filtros-operacao-compactos label{flex:1 0 auto}

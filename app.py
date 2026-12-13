@@ -4725,6 +4725,29 @@ def _garantir_schema_parceria_operacional(bind):
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_agenda_equipe_parceira_id ON agenda (equipe_parceira_id)"))
 
 
+def _garantir_schema_idempotencia_infinitepay(bind):
+    """Instala a segunda barreira contra duplicidade, inclusive no startup leve."""
+    with bind.begin() as conn:
+        if bind.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812266)"))
+        if "infinitepay_order_nsu" not in {c["name"] for c in inspect(conn).get_columns("pagamentos")}:
+            conn.execute(text("ALTER TABLE pagamentos ADD COLUMN infinitepay_order_nsu VARCHAR(120)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_pagamentos_infinitepay_order_nsu ON pagamentos (infinitepay_order_nsu)"))
+        # Cópias removidas ficam auditáveis, sem contar no saldo operacional.
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS auditoria_pagamentos_infinitepay_duplicados (
+                pagamento_id INTEGER PRIMARY KEY,
+                pagamento_preservado_id INTEGER NOT NULL,
+                empresa_id INTEGER NOT NULL,
+                solicitacao_id INTEGER NOT NULL,
+                order_nsu VARCHAR(120) NOT NULL,
+                dados TEXT NOT NULL,
+                corrigido_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """))
+
+
 def _garantir_schema_financeiro_simplificado(bind):
     """Acrescenta o modo por empresa, sem alterar o financeiro existente."""
     with bind.begin() as conn:
@@ -4871,6 +4894,7 @@ def startup():
             _garantir_colunas_v113_criticas()
             _garantir_schema_parceria_operacional(engine)
             _garantir_schema_financeiro_simplificado(engine)
+            _garantir_schema_idempotencia_infinitepay(engine)
             _garantir_schema_recursos_compartilhados(engine)
             _garantir_schema_combos_periodo(engine)
             break
@@ -4887,6 +4911,7 @@ def startup():
     # A migração é idempotente e roda em background; app_migrations impede repetição.
     _iniciar_migracao_precos_v106_em_background()
     _iniciar_recuperacao_buscas_em_background()
+    _iniciar_correcao_infinitepay_duplicados_em_background()
 
     # Produção: as migrações já foram executadas. Não bloquear a abertura da porta
     # do Render com inspeções/migrações de banco a cada deploy. Para uma manutenção
@@ -14245,6 +14270,23 @@ def contrato_operacional_parceira(agenda_id: int, request: Request, db: Session 
     }, headers={"Cache-Control": "no-store, private"})
 
 
+def _erro_encerramento_operacao(db, solicitacao, tipo):
+    """Somente a etapa final (retirada) exige quitação e entrega concluída."""
+    if tipo != "retirada":
+        return ""
+    if not solicitacao:
+        return "Não é possível encerrar: contrato não localizado."
+    falta = valor_falta(solicitacao)
+    if falta > 0.009:
+        return f"Não é possível encerrar a busca: falta receber R$ {moeda_br(falta)}."
+    entrega = db.query(Agenda).filter_by(
+        empresa_id=solicitacao.empresa_id, solicitacao_id=solicitacao.id, tipo_evento="entrega"
+    ).first()
+    if not entrega or entrega.status_operacional != "concluido":
+        return "Não é possível encerrar a busca antes de concluir a entrega."
+    return ""
+
+
 def _retorno_operacao_parceria(item: Agenda, erro="", equipe_id=None, foco=""):
     params = {"data_inicial": item.data.isoformat(), "data_final": item.data.isoformat(),
               "mostrar_entregas": "1", "mostrar_retiradas": "1", "mostrar_concluidas": "1"}
@@ -14377,12 +14419,9 @@ def concluir_operacao_parceira(agenda_id: int, request: Request, db: Session = D
     item, origem = _agenda_parceira_autorizada(db, request, empresa, agenda_id, lock=True)
     if item.status_operacional == "concluido":
         return _retorno_operacao_parceria(item, foco="recebida")
-    if item.tipo_evento == "retirada":
-        if valor_falta(item.solicitacao) > 0.009:
-            return _retorno_operacao_parceria(item, "Não foi possível encerrar: existe saldo pendente. Solicite o pagamento pela empresa de origem.", foco="recebida")
-        entrega = db.query(Agenda).filter_by(empresa_id=item.empresa_id, solicitacao_id=item.solicitacao_id, tipo_evento="entrega").first()
-        if entrega and entrega.status_operacional != "concluido":
-            return _retorno_operacao_parceria(item, "A entrega ainda não foi concluída.", foco="recebida")
+    erro = _erro_encerramento_operacao(db, item.solicitacao, item.tipo_evento or "entrega")
+    if erro:
+        return _retorno_operacao_parceria(item, erro, foco="recebida")
     item.status_operacional = "concluido"
     usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
     registro = f"[{agora_utc()}] Operação concluída pela parceira {empresa.nome}: {usuario}."
@@ -23278,22 +23317,15 @@ def atualizar_roteiro(
     hora_anterior = item.hora_inicio
 
     novo_status = status_operacional if status_operacional in {"pendente", "concluido"} else "pendente"
-    falta_pagamento = 0
-    if item.solicitacao:
-        falta_pagamento = max((item.solicitacao.valor or 0) - (item.solicitacao.valor_pago or 0), 0)
-    if item.tipo_evento == "retirada" and novo_status == "concluido" and falta_pagamento > 0.009:
-        destino = request.headers.get("referer") or "/painel/reservas"
-        partes = urlparse(destino)
-        qs = dict(parse_qsl(partes.query, keep_blank_values=True))
-        qs["op_erro"] = f"Não é possível encerrar a busca: falta receber R$ {falta_pagamento:,.2f}.".replace(",", "X").replace(".", ",").replace("X", ".")
-        destino = urlunparse((partes.scheme, partes.netloc, partes.path, partes.params, urlencode(qs), partes.fragment))
-        return RedirectResponse(destino, status_code=303)
-
-    if item.tipo_evento == "retirada" and novo_status == "concluido" and status_anterior != "concluido":
-        entrega_vinculada = db.query(Agenda).filter_by(empresa_id=empresa.id,
-            solicitacao_id=item.solicitacao_id, tipo_evento="entrega").first()
-        if not entrega_vinculada or entrega_vinculada.status_operacional != "concluido":
-            raise HTTPException(409, "Não é possível encerrar a busca antes de concluir a entrega.")
+    if novo_status == "concluido" and status_anterior != "concluido":
+        erro = _erro_encerramento_operacao(db, item.solicitacao, item.tipo_evento or "entrega")
+        if erro:
+            destino = request.headers.get("referer") or "/painel/reservas"
+            partes = urlparse(destino)
+            qs = dict(parse_qsl(partes.query, keep_blank_values=True))
+            qs["op_erro"] = erro
+            destino = urlunparse((partes.scheme, partes.netloc, partes.path, partes.params, urlencode(qs), partes.fragment))
+            return RedirectResponse(destino, status_code=303)
 
     retirada_bloqueada = bool(item.tipo_evento == "retirada" and item.solicitacao and retirada_obrigatoria_ativa(item.solicitacao))
     if retirada_bloqueada:
@@ -24876,6 +24908,166 @@ def _aprovar_contrato_infinitepay(db: Session, empresa: Empresa, item: Solicitac
     _aprovar_contrato_apos_pagamento(db, empresa, item)
 
 
+def _duplicado_infinitepay_exato(cobranca, principal, candidato):
+    """Igualdade por cobrança comprovada, nunca somente por valor/data."""
+    if not principal or principal.id == candidato.id:
+        return False
+    observacao = f"InfinitePay • {cobranca.tipo_pagamento} • {cobranca.order_nsu}"
+    if (cobranca.status != "PAGO" or not cobranca.transaction_nsu
+            or cobranca.pagamento_id != principal.id):
+        return False
+    for p in (principal, candidato):
+        if (p.empresa_id != cobranca.empresa_id or p.solicitacao_id != cobranca.solicitacao_id
+                or p.observacoes != observacao or p.usuario_registro != "InfinitePay"
+                or p.infinitepay_order_nsu not in (None, cobranca.order_nsu)
+                or int(round(float(p.valor or 0) * 100)) != int(cobranca.valor_centavos or 0)):
+            return False
+    return all(getattr(principal, campo) == getattr(candidato, campo) for campo in (
+        "data_pagamento", "forma_pagamento", "valor", "comprovante_no_nome_cliente",
+        "nome_comprovante",
+    ))
+
+
+def _snapshot_auditoria_infinitepay(obj):
+    return {col.name: getattr(obj, col.name) for col in obj.__table__.columns}
+
+
+def _corrigir_duplicado_infinitepay(db, item, cobranca, principal, candidato):
+    """Remove somente a cópia local comprovada; extratos reais não são apagados."""
+    if not _duplicado_infinitepay_exato(cobranca, principal, candidato):
+        return False
+    if db.query(InfinitePayCobranca.id).filter(
+        InfinitePayCobranca.pagamento_id == candidato.id
+    ).first():
+        # Outro checkout vinculado: não assumir que é uma duplicidade.
+        return False
+    # Trate todos os vínculos antes de alterar qualquer registro.
+    bancos = db.query(LancamentoBanco).filter_by(pagamento_id=candidato.id).with_for_update().all()
+    if any(b.empresa_id != item.empresa_id for b in bancos) or len(bancos) > 1:
+        return False
+    if bancos and db.query(LancamentoBanco.id).filter_by(pagamento_id=principal.id).first():
+        return False  # dois fatos bancários: requer revisão humana
+    movimentos = db.query(LancamentoManualFinanceiro).filter_by(pagamento_id=candidato.id).with_for_update().all()
+    originais = db.query(LancamentoManualFinanceiro).filter_by(pagamento_id=principal.id).with_for_update().all()
+    if len(movimentos) > 1 or len(originais) > 1:
+        return False
+    if movimentos:
+        m = movimentos[0]
+        conta = db.get(ContaFinanceira, m.conta_id) if m.conta_id else None
+        if (m.empresa_id != item.empresa_id or not conta or conta.empresa_id != item.empresa_id
+                or str(conta.nome or "").strip().casefold() != "infinitepay"
+                or m.tipo != "real" or not m.recebido
+                or not str(m.descricao or "").endswith(f" - InfinitePay - contrato #{item.id}")
+                or m.organiza_lancamento_id or m.repasse_solicitacao_id
+                or m.valor != candidato.valor):
+            return False
+        if originais:
+            original = originais[0]
+            campos = ("empresa_id", "conta_id", "data", "descricao", "valor", "categoria",
+                      "tipo", "recebido", "organiza_lancamento_id", "repasse_solicitacao_id")
+            if any(getattr(m, c) != getattr(original, c) for c in campos):
+                return False
+            if db.query(VinculoTituloFinanceiro.id).filter(or_(
+                VinculoTituloFinanceiro.lancamento_manual_id == m.id,
+                VinculoTituloFinanceiro.titulo_id == m.id
+            )).first() or db.query(VinculoOrganizaFinanceiro.id).filter_by(lancamento_manual_id=m.id).first():
+                return False  # não desmontar baixas/conciliações externas
+
+    auditoria = {
+        "pagamento_excluido": _snapshot_auditoria_infinitepay(candidato),
+        "pagamento_preservado": _snapshot_auditoria_infinitepay(principal),
+        "movimentos": [_snapshot_auditoria_infinitepay(m) for m in movimentos],
+        "acao_movimentos": "excluir_copia" if originais else "transferir_vinculo",
+        "bancos_preservados": [b.id for b in bancos],
+    }
+    db.execute(text("""
+        INSERT INTO auditoria_pagamentos_infinitepay_duplicados
+            (pagamento_id, pagamento_preservado_id, empresa_id, solicitacao_id, order_nsu, dados)
+        VALUES (:pid, :principal, :empresa, :contrato, :nsu, :dados)
+    """), {"pid": candidato.id, "principal": principal.id, "empresa": item.empresa_id,
+            "contrato": item.id, "nsu": cobranca.order_nsu,
+            "dados": json.dumps(auditoria, ensure_ascii=False, default=str)})
+    # Um extrato vinculado à cópia é preservado e passa a apontar para o
+    # pagamento verdadeiro. Um movimento automático espelhado é removido
+    # somente quando o original correspondente já existe.
+    for b in bancos:
+        b.pagamento_id = principal.id
+    for m in movimentos:
+        if originais:
+            db.delete(m)
+        else:
+            m.pagamento_id = principal.id
+    db.flush()
+    db.delete(candidato)
+    db.flush()
+    principal.infinitepay_order_nsu = cobranca.order_nsu
+    db.flush()
+    recalcular_pagamento_solicitacao(db, item)
+    return True
+
+
+def _corrigir_pagamentos_infinitepay_duplicados(db: Session) -> int:
+    """Repara duplicidades históricas inequívocas, com uma transação por cobrança."""
+    grupos = db.query(Pagamento.empresa_id, Pagamento.solicitacao_id, Pagamento.observacoes).filter(
+        Pagamento.usuario_registro == "InfinitePay",
+        Pagamento.observacoes.like("InfinitePay • % • %"),
+    ).group_by(Pagamento.empresa_id, Pagamento.solicitacao_id, Pagamento.observacoes).having(
+        func.count(Pagamento.id) > 1
+    ).all()
+    db.commit()
+    total = 0
+    for empresa_id, solicitacao_id, observacao in grupos:
+        try:
+            _, _, order_nsu = observacao.split(" • ", 2)
+            item = db.query(Solicitacao).filter_by(id=solicitacao_id, empresa_id=empresa_id).populate_existing().with_for_update().first()
+            cobranca = db.query(InfinitePayCobranca).filter_by(
+                order_nsu=order_nsu, empresa_id=empresa_id, solicitacao_id=solicitacao_id,
+                status="PAGO",
+            ).populate_existing().with_for_update().first()
+            if not item or not cobranca or not cobranca.pagamento_id:
+                db.rollback()
+                continue
+            pagamentos = db.query(Pagamento).filter_by(
+                empresa_id=empresa_id, solicitacao_id=solicitacao_id,
+                observacoes=observacao, usuario_registro="InfinitePay",
+            ).order_by(Pagamento.id).populate_existing().with_for_update().all()
+            principal = next((p for p in pagamentos if p.id == cobranca.pagamento_id), None)
+            corrigidos = 0
+            for candidato in pagamentos:
+                if principal is None or candidato.id == principal.id:
+                    continue
+                if _corrigir_duplicado_infinitepay(db, item, cobranca, principal, candidato):
+                    corrigidos += 1
+                    logger.info("InfinitePay: duplicidade do contrato %s, pagamento %s (preservado %s).",
+                                solicitacao_id, candidato.id, principal.id)
+                else:
+                    logger.warning("InfinitePay: possível duplicidade requer revisão no contrato %s, pagamento %s.",
+                                   solicitacao_id, candidato.id)
+            db.commit()
+            total += corrigidos
+        except Exception:
+            db.rollback()
+            logger.exception("InfinitePay: correção do contrato %s revertida; nenhum pagamento excluído nesta transação.", solicitacao_id)
+    return total
+
+
+def _iniciar_correcao_infinitepay_duplicados_em_background():
+    def executar():
+        # Não atrasa a abertura da porta do Render. Aguarda a instância
+        # anterior encerrar durante a troca de versão.
+        time_module.sleep(15)
+        db = SessionLocal()
+        try:
+            total = _corrigir_pagamentos_infinitepay_duplicados(db)
+            logger.info("InfinitePay: correção de duplicidades concluída; %s registro(s) removido(s).", total)
+        except Exception:
+            db.rollback()
+            logger.exception("InfinitePay: correção de duplicidades será retomada no próximo startup.")
+        finally:
+            db.close()
+    threading.Thread(target=executar, name="connect-infinitepay-dedup", daemon=True).start()
+
+
 def _registrar_pagamento_infinitepay(
     db: Session,
     cobranca: InfinitePayCobranca,
@@ -24886,18 +25078,51 @@ def _registrar_pagamento_infinitepay(
     installments: int = 0,
     paid_amount_centavos: int = 0,
 ) -> bool:
-    if cobranca.status == "PAGO" and cobranca.pagamento_id:
-        return True
-    empresa = db.get(Empresa, cobranca.empresa_id)
+    # Webhook e navegador podem ter carregado a MESMA cobrança antes do
+    # primeiro commit. Bloqueia o contrato e relê a cobrança sob lock, sem
+    # confiar nos valores antigos do identity map do SQLAlchemy.
     item = db.get(Solicitacao, cobranca.solicitacao_id)
-    if not empresa or not item or item.empresa_id != empresa.id:
+    if not item or item.empresa_id != cobranca.empresa_id:
+        return False
+    db.refresh(item, with_for_update=True)
+    db.refresh(cobranca, with_for_update=True)
+    if cobranca.empresa_id != item.empresa_id or cobranca.solicitacao_id != item.id:
+        db.rollback()
+        return False
+    nsu = str(transaction_nsu or "").strip()[:180]
+    if not nsu or (cobranca.transaction_nsu and cobranca.transaction_nsu != nsu):
+        logger.warning("InfinitePay: identificador de transação divergente na cobrança %s.", cobranca.id)
+        db.rollback()
+        return False
+    if cobranca.status == "PAGO":
+        # Inclusive pagamento excluído deliberadamente pelo financeiro: não
+        # recria na chegada de uma nova notificação da mesma transação.
+        db.commit()
+        return True
+    if db.query(InfinitePayCobranca.id).filter(
+        InfinitePayCobranca.transaction_nsu == nsu, InfinitePayCobranca.id != cobranca.id
+    ).first():
+        logger.warning("InfinitePay: transação já vinculada a outra cobrança (%s).", cobranca.id)
+        db.rollback()
+        return False
+    empresa = db.get(Empresa, cobranca.empresa_id)
+    if not empresa:
+        db.rollback()
         return False
 
     pagamento = db.get(Pagamento, cobranca.pagamento_id) if cobranca.pagamento_id else None
     if not pagamento:
+        pagamento = db.query(Pagamento).filter_by(infinitepay_order_nsu=cobranca.order_nsu).first()
+    if pagamento and (pagamento.empresa_id != empresa.id or pagamento.solicitacao_id != item.id
+                      or pagamento.infinitepay_order_nsu not in (None, cobranca.order_nsu)
+                      or int(round(float(pagamento.valor or 0) * 100)) != int(cobranca.valor_centavos or 0)):
+        db.rollback()
+        return False
+    if not pagamento:
         pagamento = Pagamento(
             empresa_id=empresa.id,
             solicitacao_id=item.id,
+            infinitepay_order_nsu=cobranca.order_nsu,
             data_pagamento=hoje_financeiro_brasil(),
             valor=float(cobranca.valor_centavos or 0) / 100.0,
             forma_pagamento=_forma_pagamento_infinitepay(capture_method),
@@ -24909,8 +25134,12 @@ def _registrar_pagamento_infinitepay(
             conciliado_em=agora_utc(),
         )
         db.add(pagamento)
+        # Índice único protege também contra escritores concorrentes que não
+        # respeitem o lock. A transação inteira é revertida em caso de conflito.
         db.flush()
-        cobranca.pagamento_id = pagamento.id
+    else:
+        pagamento.infinitepay_order_nsu = cobranca.order_nsu
+    cobranca.pagamento_id = pagamento.id
 
     conta = _conta_infinitepay(db, empresa.id)
     lancamento = db.query(LancamentoManualFinanceiro).filter_by(
@@ -24939,7 +25168,7 @@ def _registrar_pagamento_infinitepay(
     if _pagamento_suficiente_para_confirmar(item, empresa):
         _aprovar_contrato_apos_pagamento(db, empresa, item)
     cobranca.status = "PAGO"
-    cobranca.transaction_nsu = str(transaction_nsu or "")[:180] or cobranca.transaction_nsu
+    cobranca.transaction_nsu = nsu
     cobranca.invoice_slug = str(invoice_slug or "")[:180]
     cobranca.receipt_url = str(receipt_url or "")[:1000]
     cobranca.capture_method = str(capture_method or "")[:40]
@@ -26753,7 +26982,8 @@ def _processar_retorno_infinitepay(
                         paid_amount_centavos=int(check.get("paid_amount") or amount),
                     )
         except Exception:
-            logger.exception("Falha no payment_check InfinitePay %s", cobranca.order_nsu)
+            db.rollback()
+            logger.exception("Falha no payment_check InfinitePay %s", order_nsu)
 
     db.refresh(cobranca)
     item = db.get(Solicitacao, cobranca.solicitacao_id)
@@ -27050,8 +27280,7 @@ async def infinitepay_webhook(request: Request, db: Session = Depends(get_db)):
         return JSONResponse({"success": False, "message": "Cobrança não encontrada"}, status_code=400)
     if amount != int(cobranca.valor_centavos or 0):
         return JSONResponse({"success": False, "message": "Valor não confere"}, status_code=400)
-    if cobranca.status == "PAGO":
-        return JSONResponse({"success": True, "message": None})
+    # Até um objeto inicialmente PAGO passa pela verificação do NSU central.
     ok = _registrar_pagamento_infinitepay(
         db,
         cobranca,
@@ -29678,15 +29907,11 @@ def concluir_parada_inteligente(rota_id: int, parada_id: int, db: Session = Depe
         if compartilhada:
             raise HTTPException(409, "Operação atribuída a empresa parceira. Recalcule a rota.")
 
-    if parada.tipo == "retirada" and parada.solicitacao_id:
-        entrega = db.query(Agenda).filter_by(
-            empresa_id=empresa.id,
-            solicitacao_id=parada.solicitacao_id,
-            tipo_evento="entrega",
-        ).first()
-        if entrega and entrega.status_operacional != "concluido":
+    if parada.tipo in ("entrega", "retirada") and parada.status != "concluido":
+        erro = _erro_encerramento_operacao(db, parada.solicitacao, parada.tipo)
+        if erro:
             return RedirectResponse(
-                f"/painel/inteligencia-logistica/rota/{rota.id}?erro={quote('Não é possível concluir a retirada antes da entrega.')}",
+                f"/painel/inteligencia-logistica/rota/{rota.id}?erro={quote(erro)}",
                 status_code=303,
             )
 

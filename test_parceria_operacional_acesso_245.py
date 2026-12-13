@@ -72,7 +72,7 @@ class ParceriaAcessoTest(unittest.TestCase):
         source = ast.parse(Path(__file__).with_name("app.py").read_text())
         names = {"_pode_operar_parceria","_ids_parceiras_operacionais","_agenda_parceira_autorizada",
                  "_retorno_operacao_parceria","_agenda_parceria_comunicacao_autorizada","iniciar_operacao_parceira","voltar_pendente_operacao_parceira",
-                 "concluir_operacao_parceira","recolher_operacao_parceira"}
+                 "concluir_operacao_parceira","recolher_operacao_parceira","_erro_encerramento_operacao","moeda_br"}
         nodes = [n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in names]
         for node in nodes:
             node.decorator_list=[]
@@ -146,14 +146,47 @@ class ParceriaAcessoTest(unittest.TestCase):
         self.assertFalse(self.db.agenda.roteirizado)
         with self.assertRaises(HTTPException):
             self.call("concluir_operacao_parceira")
-    def test_retirada_com_pendencia_sem_expor_valor(self):
+    def test_retirada_com_pendencia_sem_expor_total(self):
+        for origem, parceira in ((1,2),(2,1)):
+            self.db.sol.empresa_id = self.db.agenda.empresa_id = self.db.sol.cliente.empresa_id = origem
+            self.db.agenda.empresa_parceira_id = parceira
+            for tipo in ("retirada",):
+                self.db.agenda.tipo_evento=tipo
+                for status in ("pendente","a_caminho"):
+                    self.db.agenda.status_operacional=status
+                    response=self.call("concluir_operacao_parceira",parceira)
+                    msg=unquote(response.headers["location"])
+                    self.assertIn("falta+receber",msg)
+                    self.assertNotIn("1234",msg)
+                    self.assertIn("1.134,00",msg)
+                    self.assertEqual(self.db.agenda.status_operacional,status)
+        self.assertEqual(self.db.commits,0)
+        self.assertEqual(self.db.retiradas_criadas,[])
+
+    def test_entrega_com_saldo_nos_dois_sentidos(self):
+        for origem, parceira in ((1,2),(2,1)):
+            self.db.sol.empresa_id = self.db.agenda.empresa_id = self.db.sol.cliente.empresa_id = origem
+            self.db.agenda.empresa_parceira_id = parceira
+            self.db.agenda.tipo_evento = "entrega"
+            self.db.agenda.status_operacional = "pendente"
+            self.call("concluir_operacao_parceira",parceira)
+            self.assertEqual(self.db.agenda.status_operacional,"concluido")
+            self.assertEqual(self.db.sol.valor_pago,100)
+        self.assertEqual(self.db.commits,2)
+
+    def test_retirada_quitada_precisa_entrega_concluida(self):
+        self.db.sol.valor_pago = self.db.sol.valor
         self.db.agenda.tipo_evento="retirada"
-        response=self.call("concluir_operacao_parceira")
-        msg=unquote(response.headers["location"])
-        self.assertIn("liberação",msg)
-        self.assertNotIn("1234",msg)
-        self.assertNotIn("1134",msg)
+        r=self.call("concluir_operacao_parceira")
+        self.assertIn("antes",unquote(r.headers["location"]))
         self.assertEqual(self.db.agenda.status_operacional,"pendente")
+        entrega=NS(**(vars(self.db.agenda)|{"id":8,"tipo_evento":"entrega","status_operacional":"pendente"}))
+        self.db.agendas.append(entrega)
+        self.call("concluir_operacao_parceira")
+        self.assertEqual(self.db.agenda.status_operacional,"pendente")
+        entrega.status_operacional="concluido"
+        self.call("concluir_operacao_parceira")
+        self.assertEqual(self.db.agenda.status_operacional,"concluido")
 
 
 if __name__ == "__main__":

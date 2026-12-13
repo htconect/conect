@@ -81,6 +81,15 @@ class ParceriaSQLTest(unittest.TestCase):
         retirada=self.db.query(Agenda).filter_by(solicitacao_id=self.sol.id,tipo_evento="retirada").one()
         self.assertEqual(retirada.empresa_id,self.a.id)
         self.assertIsNone(retirada.empresa_parceira_id)
+        retirada.empresa_parceira_id=self.b.id
+        self.db.commit()
+        r=app.concluir_operacao_parceira(retirada.id,self.req,db=self.db,empresa=self.b)
+        self.assertIn("op_erro",r.headers["location"])
+        self.assertEqual(retirada.status_operacional,"pendente")
+        self.sol.valor_pago=self.sol.valor
+        self.db.commit()
+        app.concluir_operacao_parceira(retirada.id,self.req,db=self.db,empresa=self.b)
+        self.assertEqual(retirada.status_operacional,"concluido")
         self.assertEqual(self.ag.empresa_parceira_id,self.b.id)
         sol2,ag2=self.novo_contrato(self.b,"Item exclusivo Viviokê");self.db.commit()
         self.atribuir(ag2,self.b,self.a)

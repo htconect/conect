@@ -829,6 +829,9 @@ class ReservaItem(Base):
 
 class Pagamento(Base):
     __tablename__ = "pagamentos"
+    # Identidade imutável da cobrança online; valores iguais em pedidos
+    # distintos continuam permitidos. NULL para pagamentos manuais/legados.
+    infinitepay_order_nsu = Column(String(120), nullable=True, unique=True)
 
     id = Column(Integer, primary_key=True)
     empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=False)
