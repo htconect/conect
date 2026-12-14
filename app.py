@@ -19095,6 +19095,87 @@ def _dados_recebimentos_contratos(db: Session, empresa_id: int, inicio: date, fi
     }
 
 
+def _compor_conferencia_recebimentos(dados, linhas, baixas):
+    # Todos os valores da conciliação são em centavos, para não produzir
+    # resíduos de arredondamento nem misturar caixa com crédito do cliente.
+    from decimal import Decimal, ROUND_HALF_UP
+    def centavos(valor):
+        return int((Decimal(str(valor or 0)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+    no_periodo = fora_periodo = credito_origem = repasse_baixado = 0
+    for local_total, local_no_periodo, origem_id, origem_empresa_id, valor_repasse in linhas:
+        local = centavos(local_total)
+        no_mes = centavos(local_no_periodo)
+        no_periodo += no_mes
+        fora_periodo += local - no_mes
+        if origem_id is not None:
+            credito = max(centavos(valor_repasse), 0)
+            credito_origem += credito
+            # A baixa pertence à empresa que recebeu o sinal. Não é um
+            # novo pagamento do cliente nem um lançamento bancário local.
+            pago = max(centavos(baixas.get((origem_id, origem_empresa_id), 0)), 0)
+            repasse_baixado += min(credito, pago)
+
+    contratado = centavos(dados["valor_contratado"])
+    saldo_cliente = centavos(dados["a_receber"])
+    pago_cliente = contratado - saldo_cliente
+    recebido_data = centavos(dados["total_recebido"])
+    ajuste = pago_cliente - no_periodo - fora_periodo - credito_origem
+    repasse_pendente = credito_origem - repasse_baixado
+    return {
+        "pago_cliente_contratos": pago_cliente / 100,
+        "recebido_contratos_no_periodo": no_periodo / 100,
+        "recebido_contratos_fora_periodo": fora_periodo / 100,
+        "credito_repasses_contratos": credito_origem / 100,
+        "repasse_baixado_contratos": repasse_baixado / 100,
+        "repasse_a_receber_contratos": repasse_pendente / 100,
+        "diferenca_registros_contratos": ajuste / 100,
+        "recebido_outros_contratos": (recebido_data - no_periodo) / 100,
+        "total_a_receber_cliente_repasse": (saldo_cliente + repasse_pendente) / 100,
+    }
+
+
+def _conferencia_recebimentos_contratos(db: Session, empresa_id: int, inicio: date, fim: date, dados):
+    # Reutiliza a competência e o filtro dos contratos na Agenda. Uma
+    # linha por contrato, mesmo quando houve vários pagamentos.
+    origem = aliased(Solicitacao)
+    linhas = db.query(
+        func.coalesce(func.sum(Pagamento.valor), 0),
+        func.coalesce(func.sum(case(
+            (Pagamento.data_pagamento.between(inicio, fim), Pagamento.valor), else_=0)), 0),
+        origem.id, origem.empresa_id, origem.valor_repasse,
+    ).select_from(Solicitacao).outerjoin(
+        Pagamento, and_(Pagamento.solicitacao_id == Solicitacao.id, Pagamento.empresa_id == empresa_id),
+    ).outerjoin(
+        origem, and_(
+            origem.id == Solicitacao.transferencia_origem_id,
+            origem.transferencia_copia_id == Solicitacao.id,
+            origem.empresa_transferida_id == empresa_id,
+            Solicitacao.humiat_status == "transferencia_estoque_validado",
+        ),
+    ).filter(
+        Solicitacao.empresa_id == empresa_id,
+        _filtro_contratos_ativos_agenda(),
+        Solicitacao.data_evento.between(inicio, fim),
+    ).group_by(Solicitacao.id, origem.id, origem.empresa_id, origem.valor_repasse).all()
+
+    # São consultados exclusivamente os repasses vinculados às cópias
+    # válidas destes contratos, nunca a movimentação geral de outra empresa.
+    origens = {(r[2], r[3]) for r in linhas if r[2] is not None}
+    ids_origem = sorted({sid for sid, _ in origens})
+    baixas = {}
+    for offset in range(0, len(ids_origem), 500):
+        for sid, eid, total in db.query(
+            VinculoRepasseBanco.solicitacao_id, VinculoRepasseBanco.empresa_id,
+            func.coalesce(func.sum(VinculoRepasseBanco.valor), 0),
+        ).filter(
+            VinculoRepasseBanco.solicitacao_id.in_(ids_origem[offset:offset+500]),
+        ).group_by(VinculoRepasseBanco.solicitacao_id, VinculoRepasseBanco.empresa_id).all():
+            if (sid, eid) in origens:
+                baixas[(sid, eid)] = total
+    return _compor_conferencia_recebimentos(dados, linhas, baixas)
+
+
 def _consulta_contratos_cards(db: Session, empresa_id: int, inicio: date, fim: date):
     # A conferência financeira inclui as origens repassadas. A Agenda
     # operacional tem outro universo: somente a empresa que executa a locação.
@@ -19431,9 +19512,11 @@ def financeiro(
 
     if empresa.financeiro_simplificado:
         inicio, fim = _periodo_recebimentos_contratos(data_inicial, data_final, hoje_financeiro_brasil())
+        dados = _dados_recebimentos_contratos(db, empresa.id, inicio, fim)
+        conferencia = _conferencia_recebimentos_contratos(db, empresa.id, inicio, fim, dados)
         return templates.TemplateResponse("admin/recebimentos_contratos.html", {
             "request": request, "empresa": empresa, "inicio": inicio, "fim": fim,
-            **_dados_recebimentos_contratos(db, empresa.id, inicio, fim),
+            **dados, **conferencia,
         })
 
     # GET financeiro é somente leitura. A correção de ordem antiga não roda em toda abertura.

@@ -14,6 +14,22 @@
 .recebimentos-formas th,.recebimentos-formas td{padding:11px 9px;border-bottom:1px solid #e2e8f0;text-align:left}
 .recebimentos-formas td:last-child,.recebimentos-formas th:last-child{text-align:right}
 .recebimentos-formas tfoot td{font-weight:800}
+.recebimentos-subtitulo{margin:18px 0 8px;font-size:1rem}
+.recebimentos-conferencia{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:0 0 16px}
+.recebimentos-conferencia .box{margin:0}
+.recebimentos-conferencia h2{margin-top:0;font-size:1rem}
+.recebimentos-conferencia .recebimentos-formas td:first-child{color:#334155}
+.recebimentos-total{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #e2e8f0}
+.recebimentos-total strong{font-size:1.15rem;white-space:nowrap}
+.recebimentos-destaque-pendente{color:#92400e}
+.recebimentos-alerta{color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px}
+.recebimentos-caixa-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.recebimentos-caixa-topo h2{margin:0 0 5px}
+.recebimentos-caixa-valor{margin:0;min-width:170px;text-align:right;color:#065f46}
+.recebimentos-caixa-valor strong{display:block;font-size:1.6rem}
+.recebimentos-caixa-valor small{display:block;color:#475569}
+@media(max-width:850px){.recebimentos-conferencia{grid-template-columns:1fr}.recebimentos-caixa-valor{text-align:left}}
+
 @media(max-width:850px){.recebimentos-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:370px){.recebimentos-kpis{grid-template-columns:1fr}}
 </style>
@@ -29,15 +45,51 @@
       <a href="/painel/financeiro" class="botao-secundario">Este mês</a>
     </form>
   </div>
+  {% set pago_contratos = pago_cliente_contratos|default(valor_contratado - a_receber) %}
+  <h2 class="recebimentos-subtitulo">Contratos com evento no período</h2>
   <div class="recebimentos-kpis">
     <div class="recebimentos-kpi"><small>Contratos na agenda</small><strong>{{ total_contratos }}</strong><small>{{ total_confirmados|default(0) }} confirmados · {{ total_pendentes|default(0) }} pendentes</small></div>
     <div class="recebimentos-kpi"><small>Valor dos contratos</small><strong>R$ {{ valor_contratado|moeda_br }}</strong><small>Ativos no período, inclusive pendentes</small></div>
-    <div class="recebimentos-kpi valor-recebido"><small>Recebido no período</small><strong>R$ {{ total_recebido|moeda_br }}</strong><small>Data do pagamento</small></div>
-    <div class="recebimentos-kpi valor-pendente"><small>A receber</small><strong>R$ {{ a_receber|moeda_br }}</strong><small>Saldo previsto dos contratos ativos do período</small></div>
+    <div class="recebimentos-kpi valor-recebido"><small>Pago pelos clientes</small><strong>R$ {{ pago_contratos|moeda_br }}</strong><small>Pagamentos de qualquer data, inclusive sinais na origem</small></div>
+    <div class="recebimentos-kpi valor-pendente"><small>A receber dos clientes</small><strong>R$ {{ a_receber|moeda_br }}</strong><small>Saldo dos contratos do período, sem repasses</small></div>
   </div>
+  {% if recebido_contratos_no_periodo is defined %}
+  <div class="recebimentos-conferencia">
+    <section class="box">
+      <h2>Composição dos pagamentos dos contratos</h2>
+      <table class="recebimentos-formas">
+        <tbody>
+          <tr><td>Recebido pela empresa no período</td><td>R$ {{ recebido_contratos_no_periodo|moeda_br }}</td></tr>
+          <tr><td>Recebido pela empresa fora do período</td><td>R$ {{ recebido_contratos_fora_periodo|moeda_br }}</td></tr>
+          <tr><td>Sinais pagos à empresa de origem (repasses)</td><td>R$ {{ credito_repasses_contratos|moeda_br }}</td></tr>
+          {% if diferenca_registros_contratos != 0 %}<tr><td>Diferença nos registros a conferir</td><td>R$ {{ diferenca_registros_contratos|moeda_br }}</td></tr>{% endif %}
+        </tbody>
+        <tfoot><tr><td>Pago pelos clientes</td><td>R$ {{ pago_contratos|moeda_br }}</td></tr></tfoot>
+      </table>
+      {% if diferenca_registros_contratos != 0 %}<p class="recebimentos-alerta">O valor pago considerado nos contratos difere dos pagamentos registrados e créditos de repasse. Confira os contratos; nenhuma baixa foi alterada.</p>{% endif %}
+    </section>
+    <section class="box">
+      <h2>Repasses dos contratos recebidos</h2>
+      <table class="recebimentos-formas">
+        <tbody>
+          <tr><td>Sinais recebidos na origem</td><td>R$ {{ credito_repasses_contratos|moeda_br }}</td></tr>
+          <tr><td>Repasses já baixados pela origem</td><td>R$ {{ repasse_baixado_contratos|moeda_br }}</td></tr>
+        </tbody>
+        <tfoot><tr class="recebimentos-destaque-pendente"><td>Repasse ainda a receber</td><td>R$ {{ repasse_a_receber_contratos|moeda_br }}</td></tr></tfoot>
+      </table>
+      <div class="recebimentos-total"><span>Total a receber<br><small class="texto-discreto">Clientes + repasses pendentes</small></span><strong class="recebimentos-destaque-pendente">R$ {{ total_a_receber_cliente_repasse|moeda_br }}</strong></div>
+      <small class="texto-discreto">A baixa do repasse não é um novo pagamento do cliente nem confirma uma entrada no banco da sua empresa.</small>
+    </section>
+  </div>
+  {% endif %}
   <section class="box">
-    <h2>Recebimentos por forma de pagamento</h2>
-    <p class="texto-discreto">{{ inicio.strftime('%d/%m/%Y') }} a {{ fim.strftime('%d/%m/%Y') }}</p>
+    <div class="recebimentos-caixa-topo">
+      <div><h2>Recebimentos por forma de pagamento</h2><small class="texto-discreto">{{ inicio.strftime('%d/%m/%Y') }} a {{ fim.strftime('%d/%m/%Y') }} · Data do pagamento</small></div>
+      <p class="recebimentos-caixa-valor"><small>Recebido no período</small><strong>R$ {{ total_recebido|moeda_br }}</strong><small>Pagamentos registrados nesta empresa</small></p>
+    </div>
+    {% if recebido_contratos_no_periodo is defined %}
+    <p class="texto-discreto">Dos contratos com evento no período: <b>R$ {{ recebido_contratos_no_periodo|moeda_br }}</b> · Demais contratos: <b>R$ {{ recebido_outros_contratos|moeda_br }}</b></p>
+    {% endif %}
     {% if formas %}
     <table class="recebimentos-formas">
       <thead><tr><th>Forma</th><th>Pagamentos</th><th>Valor recebido</th></tr></thead>
