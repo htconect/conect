@@ -26,6 +26,11 @@ class FilaPrevisoesVisualTest(unittest.TestCase):
         self.assertEqual(html.count('data-fila-previsao="1"'), 1)
         self.assertIn('data-fila-id="9"', html)
         self.assertIn('data-fila-hora="13:00"', html)
+        self.assertIn('data-previsao-hora="13:00"', html)
+        self.assertIn('data-previsao-evento-data="10/12/2026"', html)
+        self.assertIn('data-previsao-evento-hora="14:00"', html)
+        self.assertIn('data-previsao-entrega="1"', html)
+        self.assertIn('data-previsao-empresa=', html)
         self.assertIn('data-fila-tel="21999999999"', html)
         self.assertIn('id="iniciarFilaPrevisoes"', html)
         self.assertIn('Enviei · Próximo', html)
@@ -42,6 +47,10 @@ class FilaPrevisoesVisualTest(unittest.TestCase):
                 self.assertEqual(html.count('data-fila-previsao="1"'), 1)
                 self.assertIn('data-fila-id="123"', html)
                 self.assertIn('data-fila-hora="15:00"', html)
+                self.assertIn('data-previsao-hora="15:00"', html)
+                self.assertIn('data-previsao-evento-data="11/12/2026"', html)
+                self.assertIn('data-previsao-evento-hora="18:00"', html)
+                self.assertIn('data-previsao-entrega="1"', html)
         dados["roteiro_parceira_salvo"] = False
         html = self.base.render("preparar", itens=[], itens_timeline=[
             {"tipo_linha": "parceria", "dados": dados, "enviado": False}

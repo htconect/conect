@@ -244,7 +244,10 @@
         <div class="acoes-rota operacao-acoes-novas">
           {% for acao, texto, classe, mensagem in [('previsao','Previsão','',msg_prev),('a-caminho','A caminho','botao-a-caminho',msg_vai)] %}
           <button type="button" class="botao-mini botao-whats-btn escolher-contato-whatsapp {{ classe }}"
-            data-msg="{{ mensagem|urlencode }}" data-tipo="{{ d.tipo }}" data-parceria-acao="{{ acao }}"
+            data-msg="{{ ('' if acao == 'previsao' and d.tipo == 'entrega' else mensagem)|urlencode }}" data-tipo="{{ d.tipo }}" data-parceria-acao="{{ acao }}"
+            {% if acao == 'previsao' and d.tipo == 'entrega' %}
+            data-previsao-entrega="1" data-previsao-data="{{ d.data.strftime('%d/%m/%Y') if d.data else '' }}" data-previsao-hora="{{ hora_parceria if d.roteiro_parceira_salvo and d.hora else '' }}" data-previsao-empresa="{{ empresa.nome }}" data-previsao-evento-data="{{ d.data_evento.strftime('%d/%m/%Y') if d.data_evento else '' }}" data-previsao-evento-hora="{{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '' }}"
+            {% endif %}
             {% if acao == 'previsao' and d.tipo == 'entrega' and d.status == 'pendente' and d.roteiro_parceira_salvo and d.hora %}
             data-fila-previsao="1" data-fila-id="{{ d.id }}" data-fila-data="{{ d.data.strftime('%d/%m/%Y') }}" data-fila-hora="{{ hora_parceria }}" data-fila-tel="{{ c.telefone or '' }}"
             {% endif %}
@@ -483,7 +486,10 @@
 
             <div class="acoes-rota operacao-acoes-novas">
                 <button type="button" class="botao-mini botao-whats-btn escolher-contato-whatsapp"
-                   data-msg="{{ msg_preparacao|urlencode }}"
+                   data-msg="{{ ('' if tipo == 'entrega' else msg_preparacao)|urlencode }}"
+                   {% if tipo == 'entrega' %}
+                   data-previsao-entrega="1" data-previsao-data="{{ data_entrega_texto }}" data-previsao-hora="{{ a.previsao_entrega if roteirizado else '' }}" data-previsao-empresa="{{ empresa.nome }}" data-previsao-evento-data="{{ data_contrato_texto }}" data-previsao-evento-hora="{{ hora_contrato_texto }}"
+                   {% endif %}
                    {% if tipo == 'entrega' and a.status_operacional == 'pendente' and roteirizado and a.previsao_entrega and a.data %}
                    data-fila-previsao="1" data-fila-id="{{ a.id }}" data-fila-data="{{ a.data.strftime('%d/%m/%Y') }}" data-fila-hora="{{ a.previsao_entrega }}" data-fila-tel="{{ a.solicitacao.cliente.telefone or '' }}"
                    {% endif %}
@@ -696,10 +702,22 @@ Digite o número da opção:`, '1');
   }
   const contato = contatos[escolhido];
   let tel=contato.tel; if(!tel.startsWith('55'))tel='55'+tel;
-  let mensagem = decodeURIComponent(b.dataset.msg || '');
+  let mensagem = '';
   const nomeDestino = contato.nome || 'cliente';
+  if (b.dataset.previsaoEntrega === '1') {
+    if (typeof window.conectMontarMensagemPrevisao !== 'function') {
+      alert('Atualize a página antes de enviar a previsão de entrega.'); return;
+    }
+    mensagem = window.conectMontarMensagemPrevisao({
+      data: b.dataset.previsaoData, hora: b.dataset.previsaoHora, empresa: b.dataset.previsaoEmpresa,
+      dataEvento: b.dataset.previsaoEventoData, horaEvento: b.dataset.previsaoEventoHora
+    }, {nome: nomeDestino});
+    if (!mensagem) {alert('Confira a previsão salva e o início do evento. A entrega não pode ultrapassar o início do evento.'); return;}
+  } else {
+    mensagem = decodeURIComponent(b.dataset.msg || '');
+  }
   const nomeContrato = b.dataset.clienteContrato || b.dataset.clienteNome || 'cliente';
-  mensagem = mensagem.replace(/^Olá,\s*[^.]+\./i, `Olá, ${nomeDestino}.`);
+  if (b.dataset.previsaoEntrega !== '1') mensagem = mensagem.replace(/^Olá,\s*[^.]+\./i, `Olá, ${nomeDestino}.`);
   if(contato.rotulo === 'Responsável no local'){
     const tipoDeslocamento = b.dataset.tipo === 'retirada' ? 'retirada' : 'entrega';
     mensagem = mensagem.replace(

@@ -96,7 +96,8 @@
     <h3>Módulo operação / logística</h3>
     <p class="texto-discreto">Estas mensagens são usadas nos botões da tela de Operação. Variáveis disponíveis: {{ '{{empresa}}' }}, {{ '{{cliente}}' }}, {{ '{{hora_entrega}}' }}, {{ '{{hora_previsao_inicio}}' }}, {{ '{{hora_previsao_fim}}' }}.</p>
 
-    <label>Mensagem: estamos nos preparando</label>
+    <label>Mensagem de previsão de retirada</label>
+    <p class="texto-discreto">Para avisos de entrega, o Conect monta automaticamente uma única mensagem com a data e a janela da previsão salva na rota.</p>
     <textarea name="mensagem_preparacao">{{ empresa.mensagem_preparacao or mensagens_padrao.preparacao }}</textarea>
 
     <label>Mensagem: equipe a caminho</label>
