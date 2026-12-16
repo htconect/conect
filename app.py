@@ -17525,6 +17525,54 @@ def awaitable_form_fallback(request: Request) -> dict:
     return {}
 
 
+def _campos_retirada_edicao(item: Solicitacao) -> dict:
+    """Só preenche a hora quando a retirada foi definida independentemente do término."""
+    obrigatoria = retirada_obrigatoria_ativa(item)
+    periodo = bool(obrigatoria and item.retirada_data and item.data_evento
+                   and item.retirada_data > item.data_evento)
+    hora = item.retirada_hora if obrigatoria else None
+    # Quando a Vitrine definiu a retirada pelo término, deixar automático:
+    # alterar o início deve recalcular o término e a retirada juntos.
+    if not periodo and hora == item.hora_fim:
+        hora = None
+    return {
+        "retirada_mesmo_dia": "1" if obrigatoria and not periodo else "",
+        "retirada_obrigatoria": "1" if obrigatoria else "",
+        "retirada_data": item.retirada_data.isoformat() if periodo else "",
+        "retirada_hora": hora.strftime("%H:%M") if hora else "",
+    }
+
+
+def _projetar_horarios_edicao_completa(empresa: Empresa, inicio: time, dia: date,
+                                       duracao_base: int, extras: int, mesmo_dia: bool,
+                                       retirada_data: str, retirada_hora: str) -> dict:
+    """Distingue cortesia, retirada no mesmo dia e reserva por período."""
+    data_personalizada = _data_retirada_manual(dia, retirada_data)
+    periodo = bool(data_personalizada and data_personalizada > dia)
+    cortesia_configurada = bool(getattr(empresa, "retirada_cortesia_proximo_dia", False))
+    mesmo_dia = bool(not periodo and (mesmo_dia or not cortesia_configurada))
+    extras = max(0, min(24, int(extras or 0))) if mesmo_dia else 0
+    duracao_total = duracao_base + extras * 60
+    fim = somar_minutos(inicio, duracao_total)
+    hora = None
+    if mesmo_dia:
+        limite = _hora_maxima_retirada_empresa(empresa)
+        fim_min = inicio.hour * 60 + inicio.minute + duracao_total
+        if fim_min >= 24 * 60 or fim_min > limite.hour * 60 + limite.minute:
+            raise ValueError(f"A retirada no mesmo dia ultrapassa o limite de {limite.strftime('%H:%M')}. Ajuste o início, as horas adicionais ou a data da retirada.")
+        hora = _validar_hora_retirada_obrigatoria(empresa, retirada_hora or fim.strftime("%H:%M"), fim)
+    elif periodo and retirada_hora:
+        hora = _validar_hora_retirada_obrigatoria(empresa, retirada_hora, None)
+    return {
+        "fim": fim,
+        "extras": extras,
+        "obrigatoria": mesmo_dia or periodo,
+        "cortesia": bool(cortesia_configurada and not mesmo_dia and not periodo),
+        "data": data_personalizada if periodo else (dia if mesmo_dia else None),
+        "hora": hora,
+    }
+
+
 def form_solicitacao_completo(item: Solicitacao) -> dict:
     """Monta o formulário único usando o endereço congelado do próprio contrato."""
     cliente = item.cliente
@@ -17545,11 +17593,8 @@ def form_solicitacao_completo(item: Solicitacao) -> dict:
         "data_evento": item.data_evento.isoformat() if item.data_evento else "",
         "hora_inicio": item.hora_inicio.strftime("%H:%M") if item.hora_inicio else "",
         "tipo_evento_comercial": _tipo_evento_solicitacao(item),
-        "retirada_mesmo_dia": "1" if retirada_obrigatoria_ativa(item) else "",
+        **_campos_retirada_edicao(item),
         "horas_adicionais_manual": max(0, int(getattr(item, "horas_adicionais", 0) or 0)),
-        "retirada_obrigatoria": "1" if retirada_obrigatoria_ativa(item) else "",
-        "retirada_data": item.retirada_data.isoformat() if item.retirada_data else (item.data_evento.isoformat() if item.data_evento else ""),
-        "retirada_hora": item.retirada_hora.strftime("%H:%M") if item.retirada_hora else (item.hora_fim.strftime("%H:%M") if item.hora_fim else ""),
         "produto_id": str(item.produto_id or ""),
         "contrato_id": str(item.contrato_id or ""),
         "valor": moeda_br(max(composicao_valores_contrato(item)["equipamentos"] - composicao_valores_contrato(item)["opcionais"], 0)),
@@ -17731,38 +17776,27 @@ def salvar_solicitacao_completa(
             detalhe = f" ({bloqueio.descricao})" if bloqueio.descricao else ""
             return render_erro(f"Esta data está bloqueada na Agenda{detalhe}. Escolha outra data ou remova o bloqueio.")
     tipo_evento_comercial = _normalizar_tipo_evento_vitrine(tipo_evento_comercial)
-    duracao_base = (_duracao_vitrine_produto(db, empresa, produto, tipo_evento_comercial)
-                    if produto else _duracao_base_empresa_tipo(db, empresa, tipo_evento_comercial))
+    # Um contrato da Vitrine já tem a duração contratada gravada. Não
+    # substituí-la por uma configuração de catálogo que possa ter mudado.
+    duracao_salva = int(getattr(item, "duracao_contratada_minutos", 0) or 0)
+    if (duracao_salva > 0
+            and int(produto.id if produto else 0) == int(item.produto_id or 0)
+            and tipo_evento_comercial == _tipo_evento_solicitacao(item)):
+        duracao_base = duracao_salva
+    else:
+        duracao_base = (_duracao_vitrine_produto(db, empresa, produto, tipo_evento_comercial)
+                        if produto else _duracao_base_empresa_tipo(db, empresa, tipo_evento_comercial))
     try:
-        horas_adicionais_manual = max(0, min(24, int(horas_adicionais_manual or 0)))
-    except Exception:
-        horas_adicionais_manual = 0
-    cortesia_configurada = bool(getattr(empresa, "retirada_cortesia_proximo_dia", False))
-    retirada_obrigatoria_bool = bool(retirada_mesmo_dia) if cortesia_configurada else True
-    if cortesia_configurada and not retirada_obrigatoria_bool:
-        horas_adicionais_manual = 0
-    duracao_total = duracao_base + horas_adicionais_manual * 60
-    fim_calculado = somar_minutos(inicio_obj, duracao_total)
-    if retirada_obrigatoria_bool and not (retirada_data and retirada_data > data_evento):
-        limite = _hora_maxima_retirada_empresa(empresa)
-        fim_min = inicio_obj.hour * 60 + inicio_obj.minute + duracao_total
-        if fim_min >= 24 * 60 or fim_min > limite.hour * 60 + limite.minute:
-            return render_erro(f"A retirada no mesmo dia ultrapassa o limite de {limite.strftime('%H:%M')}.")
-    try:
-        data_personalizada = _data_retirada_manual(data_evento_obj, retirada_data)
+        plano = _projetar_horarios_edicao_completa(
+            empresa, inicio_obj, data_evento_obj, duracao_base, horas_adicionais_manual,
+            bool(retirada_mesmo_dia), retirada_data, retirada_hora)
     except ValueError as exc:
         return render_erro(str(exc))
-    if data_personalizada and data_personalizada > data_evento_obj:
-        retirada_obrigatoria_bool = True
-        horas_adicionais_manual = 0
-    retirada_data_obj = data_personalizada or (data_evento_obj if retirada_obrigatoria_bool else None)
-    if retirada_obrigatoria_bool:
-        try:
-            retirada_hora_obj = _validar_hora_retirada_obrigatoria(empresa, retirada_hora or fim_calculado.strftime("%H:%M"), fim_calculado if retirada_data_obj == data_evento_obj else None)
-        except ValueError as exc:
-            return render_erro(str(exc))
-    else:
-        retirada_hora_obj = None
+    fim_calculado = plano["fim"]
+    horas_adicionais_manual = plano["extras"]
+    retirada_obrigatoria_bool = plano["obrigatoria"]
+    retirada_data_obj = plano["data"]
+    retirada_hora_obj = plano["hora"]
     valor_horas_manual = _valor_horas_adicionais_empresa(empresa, horas_adicionais_manual) if retirada_obrigatoria_bool else 0.0
     valor_equipamentos_float = texto_para_float(valor)
     codigo_cupom = _normalizar_codigo_cupom(cupom_codigo)
@@ -17781,7 +17815,7 @@ def salvar_solicitacao_completa(
     item.duracao_contratada_minutos = duracao_base
     item.horas_adicionais = horas_adicionais_manual
     item.valor_horas_adicionais = round(valor_horas_manual, 2)
-    item.cortesia_retirada = bool(cortesia_configurada and not retirada_obrigatoria_bool)
+    item.cortesia_retirada = plano["cortesia"]
     item.retirada_obrigatoria = retirada_obrigatoria_bool
     item.retirada_data = retirada_data_obj
     item.retirada_hora = retirada_hora_obj
@@ -17800,7 +17834,11 @@ def salvar_solicitacao_completa(
     _aplicar_composicao_comercial(item, valor_equipamentos_float, frete_float, cupom, valor_horas_manual, desconto_manual=texto_para_float(desconto_manual))
     _atualizar_resultado_campanha_karaoke10(item, cliente)
     item.sinal = sinal_float
-    item.observacoes = observacoes.strip()
+    if _vitrine_origem(item):
+        marcadores_vitrine = [ln for ln in str(item.observacoes or "").splitlines() if ln.strip().startswith("[VITRINE_")]
+        item.observacoes = "\n".join(marcadores_vitrine + [observacoes_visiveis(observacoes)]).strip()
+    else:
+        item.observacoes = observacoes.strip()
     salvar_endereco_cliente(
         db, empresa.id, cliente.id, item.local, item.local_numero, item.local_complemento,
         item.bairro, item.local_cidade, item.local_estado, item.local_cep, apelido=item.local_nome,

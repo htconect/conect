@@ -96,7 +96,13 @@
       {% for acesso in ['Térreo','Elevador','Escada','Elevador + escada'] %}<option {% if form.acesso_local == acesso %}selected{% endif %}>{{ acesso }}</option>{% endfor %}
     </select>
 
-    <div class="retirada-obrigatoria-box etapa-manual" id="horarioManualBox"
+    <div class="retirada-obrigatoria-box{% if not modo_edicao %} etapa-manual{% endif %}" id="horarioManualBox"
+         data-edicao="{{ '1' if modo_edicao else '0' }}"
+         {% if modo_edicao and item %}
+         data-produto-original="{{ item.produto_id or '' }}"
+         data-tipo-original="{{ item.tipo_evento_comercial or form.tipo_evento_comercial }}"
+         data-duracao-original="{{ item.duracao_contratada_minutos or 0 }}"
+         {% endif %}
          data-base-res="{{ duracoes_tipo_evento.get('residencial', empresa.duracao_padrao_minutos or 240) }}"
          data-base-emp="{{ duracoes_tipo_evento.get('empresa', empresa.duracao_padrao_minutos or 240) }}"
          data-primeira="{{ empresa.hora_extra_primeira_valor or 0 }}"
@@ -115,12 +121,12 @@
         <b>Adicionar horas?</b><div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button type="button" class="botao-secundario" id="menosHoraManual">−</button><strong id="qtdHorasManual">{{ form.horas_adicionais_manual or 0 }}</strong><button type="button" class="botao-secundario" id="maisHoraManual">+ 1 hora</button></div>
         <input type="hidden" name="horas_adicionais_manual" id="horasAdicionaisManual" value="{{ form.horas_adicionais_manual or 0 }}">
         <small class="texto-discreto">1ª hora: R$ {{ empresa.hora_extra_primeira_valor|moeda_br }} · próximas: R$ {{ empresa.hora_extra_demais_valor|moeda_br }} · limite {{ empresa.retirada_hora_maxima or '22:00' }}.</small>
-        <div id="limiteHoraManual" class="erro" style="margin-top:7px" hidden>Limite de retirada no mesmo dia atingido.</div>
-        <div style="margin-top:12px">
-          <label for="retiradaHoraContratoManual">Horário da retirada obrigatória</label>
-          <input id="retiradaHoraContratoManual" type="time" name="retirada_hora" step="60" value="{{ form.retirada_hora or '' }}" max="{{ empresa.retirada_hora_maxima or '22:00' }}">
-          <small class="texto-discreto">Pode ajustar a retirada sem alterar o término contratado ou acrescentar horas pagas. Deixe em branco para utilizar o horário de término.</small>
-        </div>
+        <div id="limiteHoraManual" class="erro" style="margin-top:7px" hidden>O término ultrapassa o limite de retirada no mesmo dia. Ajuste o início, as horas adicionais ou a data da retirada.</div>
+      </div>
+      <div id="retiradaHoraManualBox" style="margin-top:12px">
+        <label for="retiradaHoraContratoManual">Horário da retirada obrigatória</label>
+        <input id="retiradaHoraContratoManual" type="time" name="retirada_hora" step="60" value="{{ form.retirada_hora or '' }}" max="{{ empresa.retirada_hora_maxima or '22:00' }}"{% if empresa.retirada_cortesia_proximo_dia and not form.retirada_mesmo_dia and not form.retirada_data %} disabled{% endif %}>
+        <small class="texto-discreto" id="ajudaRetiradaHoraManual">Deixe em branco para recalcular automaticamente a retirada pelo horário de término.</small>
       </div>
     </div>
   </section>
@@ -259,10 +265,18 @@ function aplicarValorBaseContrato(select, preservarValor=false){
   if(campo && !preservarValor) campo.value = consulta ? '' : formatarMoedaContrato(valor || 0);
   recalcularValoresContratoManual();
 }
+function estadoRetiradaContratoManual(){
+  const box=document.getElementById('horarioManualBox');
+  const ativo=box?.dataset.edicao==='1' || document.querySelector('input[name="modo_criacao"]:checked')?.value==='manual';
+  const toggle=document.getElementById('retiradaMesmoDiaManual');
+  const dia=document.querySelector('input[name="data_evento"]')?.value||'';
+  const data=document.getElementById('retiradaDataPeriodo')?.value||'';
+  const periodo=Boolean(dia && data && data>dia);
+  return {ativo, periodo, mesmoDia: !periodo && (!toggle || toggle.checked)};
+}
 function valorHorasContratoManual(){
   const box=document.getElementById('horarioManualBox');
-  const toggle=document.getElementById('retiradaMesmoDiaManual');
-  const mesmoDia=!toggle || toggle.checked;
+  const {mesmoDia}=estadoRetiradaContratoManual();
   if(!mesmoDia) return 0;
   const qtd=Math.max(0,parseInt(document.getElementById('horasAdicionaisManual')?.value||'0',10)||0);
   if(!qtd) return 0;
@@ -296,10 +310,24 @@ function atualizarHorarioContratoManual(){
   const tipo=document.getElementById('tipoEventoContrato')?.value||'residencial';
   const opt=produto?.options[produto.selectedIndex];
   const basePadrao=parseInt(tipo==='empresa'?(box.dataset.baseEmp||'240'):(box.dataset.baseRes||'240'),10)||240;
-  const duracao=parseInt(opt?.dataset?.[tipo==='empresa'?'durEmp':'durRes']||String(basePadrao),10)||basePadrao;
+  const duracaoSalva=parseInt(box.dataset.duracaoOriginal||'0',10)||0;
+  const mesmaConfiguracao=box.dataset.edicao==='1' && duracaoSalva>0
+    && String(produto?.value||'')===box.dataset.produtoOriginal && tipo===box.dataset.tipoOriginal;
+  const duracao=mesmaConfiguracao ? duracaoSalva : (parseInt(opt?.dataset?.[tipo==='empresa'?'durEmp':'durRes']||String(basePadrao),10)||basePadrao);
   const horasCampo=document.getElementById('horasAdicionaisManual');
   const toggle=document.getElementById('retiradaMesmoDiaManual');
-  const mesmoDia=!toggle || toggle.checked;
+  const {ativo, periodo, mesmoDia}=estadoRetiradaContratoManual();
+  const campoData=document.getElementById('retiradaDataPeriodo');
+  const campoHora=document.getElementById('retiradaHoraContratoManual');
+  const boxHora=document.getElementById('retiradaHoraManualBox');
+  const ajudaHora=document.getElementById('ajudaRetiradaHoraManual');
+  if(toggle) toggle.disabled=!ativo || periodo;
+  if(campoData) campoData.disabled=!ativo;
+  if(campoHora){ campoHora.disabled=!ativo || !(mesmoDia || periodo); campoHora.removeAttribute('min'); }
+  if(boxHora) boxHora.hidden=!(mesmoDia || periodo);
+  if(ajudaHora) ajudaHora.textContent=periodo
+    ? 'Informe a hora se a retirada tiver horário definido.'
+    : 'Deixe em branco para recalcular a retirada automaticamente pelo término do evento.';
   let extras=Math.max(0,parseInt(horasCampo?.value||'0',10)||0);
   if(!mesmoDia){ extras=0; if(horasCampo) horasCampo.value='0'; }
   const inicio=(inicioEl?.value||'').split(':').map(Number);
@@ -320,10 +348,14 @@ function atualizarHorarioContratoManual(){
     const inicioMin=(inicio[0]||0)*60+(inicio[1]||0);
     const fimMin=inicioMin+duracao+extras*60;
     const lim=(box.dataset.limite||'22:00').split(':').map(Number);
-    const limiteMin=(lim[0]||22)*60+(lim[1]||0);
+    const limiteMin=lim[0]*60+lim[1];
     valido=!mesmoDia || (fimMin<1440 && fimMin<=limiteMin);
     const h=Math.floor((fimMin%1440)/60),m=fimMin%60;
-    if(fimTxt) fimTxt.textContent=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+    const fimTexto=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+    if(fimTxt) fimTxt.textContent=fimTexto;
+    if(campoHora && mesmoDia && valido) campoHora.min=fimTexto;
+    if(ajudaHora && mesmoDia && valido) ajudaHora.textContent='Retirada automática às '+fimTexto+' (deixe a hora em branco). Preencha somente para definir outro horário.';
+
     if(mais) mais.disabled=mesmoDia && ((inicioMin+duracao+(extras+1)*60)>limiteMin || (inicioMin+duracao+(extras+1)*60)>=1440);
   }else if(fimTxt){ fimTxt.textContent='—'; }
   if(erro) erro.hidden=valido;
@@ -373,9 +405,10 @@ document.addEventListener('change', function(ev){
   if(ev.target?.name === 'tipo_evento_comercial') aplicarValorBaseContrato(document.querySelector('select[name="produto_id"]'));
   if(ev.target?.name === 'tipo_evento_comercial' || ev.target?.name === 'hora_inicio') atualizarHorarioContratoManual();
   if(ev.target?.id === 'retiradaMesmoDiaManual'){ if(!ev.target.checked){const h=document.getElementById('horasAdicionaisManual');if(h)h.value='0';} atualizarHorarioContratoManual(); }
-  if(ev.target?.name === 'modo_criacao') alternarEtapas();
+  if(ev.target?.name === 'modo_criacao'){ alternarEtapas(); atualizarHorarioContratoManual(); }
+  if(ev.target?.name === 'retirada_data') atualizarHorarioContratoManual();
   if(ev.target?.name === 'data_evento'){
-    const dr=document.querySelector('input[name="retirada_data"]'); if(dr && !dr.value) dr.value=ev.target.value;
+    atualizarHorarioContratoManual();
     consultarEstoqueProduto();
   }
   if(ev.target?.name === 'endereco') document.querySelector('input[name="local"]').value=ev.target.value;
