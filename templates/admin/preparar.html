@@ -62,6 +62,9 @@
     <button type="button" class="botao-mini principal" id="calcularTemposOperacao">
         <i class="bi bi-clock-history"></i> Calcular tempo
     </button>
+    <button type="button" class="botao-mini principal" id="iniciarFilaPrevisoes">
+        <i class="bi bi-whatsapp" aria-hidden="true"></i> Avisar entregas<span id="totalFilaPrevisoes"></span>
+    </button>
     <details class="adicionar-pausa-loja">
         <summary class="botao-mini principal"><i class="bi bi-house-door"></i> Parada na loja</summary>
         <form method="post" action="/painel/reservas/pausa-loja" class="form-pausa-loja">
@@ -239,6 +242,9 @@
           {% for acao, texto, classe, mensagem in [('previsao','Previsão','',msg_prev),('a-caminho','A caminho','botao-a-caminho',msg_vai)] %}
           <button type="button" class="botao-mini botao-whats-btn escolher-contato-whatsapp {{ classe }}"
             data-msg="{{ mensagem|urlencode }}" data-tipo="{{ d.tipo }}" data-parceria-acao="{{ acao }}"
+            {% if acao == 'previsao' and d.tipo == 'entrega' and d.status == 'pendente' and d.roteiro_parceira_salvo and d.hora %}
+            data-fila-previsao="1" data-fila-id="{{ d.id }}" data-fila-data="{{ d.data.strftime('%d/%m/%Y') }}" data-fila-hora="{{ hora_parceria }}" data-fila-tel="{{ c.telefone or '' }}"
+            {% endif %}
             data-parceria-id="{{ d.id }}" data-parceria-enviada="{{ '1' if linha.enviado else '0' }}"
             data-cliente-nome="{{ c.nome }}" data-cliente-contrato="{{ c.nome or 'cliente' }}" data-cliente-tel="{{ c.telefone }}"
             data-local-nome="{{ loc.nome }}" data-local-tel="{{ loc.telefone }}"
@@ -472,6 +478,9 @@
             <div class="acoes-rota operacao-acoes-novas">
                 <button type="button" class="botao-mini botao-whats-btn escolher-contato-whatsapp"
                    data-msg="{{ msg_preparacao|urlencode }}"
+                   {% if tipo == 'entrega' and a.status_operacional == 'pendente' and roteirizado and a.previsao_entrega and a.data %}
+                   data-fila-previsao="1" data-fila-id="{{ a.id }}" data-fila-data="{{ a.data.strftime('%d/%m/%Y') }}" data-fila-hora="{{ a.previsao_entrega }}" data-fila-tel="{{ a.solicitacao.cliente.telefone or '' }}"
+                   {% endif %}
                    data-cliente-nome="{{ a.solicitacao.cliente.nome or 'Responsável pelo contrato' }}"
                    data-cliente-contrato="{{ a.solicitacao.cliente.nome or 'cliente' }}"
                    data-cliente-tel="{{ tel_limpo }}"
@@ -604,6 +613,28 @@
     <div class="box"><p>Nenhum evento operacional no período.</p></div>
     {% endfor %}
 </div>
+
+<dialog id="dialogFilaPrevisoes" class="fila-previsoes-dialog" aria-labelledby="tituloFilaPrevisoes">
+    <div class="fila-previsoes-cabecalho">
+        <h2 id="tituloFilaPrevisoes">Avisar entregas pelo WhatsApp</h2>
+        <button type="button" class="botao-mini" id="fecharFilaPrevisoes" aria-label="Fechar">Fechar</button>
+    </div>
+    <p id="progressoFilaPrevisoes" role="status" class="texto-discreto"></p>
+    <div id="clienteFilaPrevisoes">
+        <strong id="nomeFilaPrevisoes"></strong>
+        <p id="horarioFilaPrevisoes"></p>
+        <label for="contatoFilaPrevisoes">Enviar para</label>
+        <select id="contatoFilaPrevisoes"></select>
+        <p class="texto-discreto" id="ajudaFilaPrevisoes">Envie a mensagem no WhatsApp, volte aqui e toque em Enviei · Próximo.</p>
+        <div class="fila-previsoes-acoes">
+            <button type="button" class="botao-mini" id="abrirFilaPrevisoes"><i class="bi bi-whatsapp"></i> Abrir WhatsApp</button>
+            <button type="button" class="botao-mini" id="pularFilaPrevisoes">Pular</button>
+            <button type="button" class="botao-mini principal" id="proximoFilaPrevisoes" disabled>Enviei · Próximo</button>
+        </div>
+    </div>
+    <p id="resultadoFilaPrevisoes" role="status" hidden></p>
+</dialog>
+<script src="/static/js/fila-previsoes.js?v={{ APP_VERSION }}" defer></script>
 
 <details class="accordion">
     <summary>Mensagens WhatsApp não usadas nesta tela</summary>
@@ -1276,6 +1307,14 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
 </script>
 
 <style>
+.fila-previsoes-dialog{width:min(94vw,480px);border:1px solid var(--borda,#d5e0ee);border-radius:16px;padding:20px;background:var(--fundo-card,#fff);color:var(--texto,#142039);box-shadow:0 18px 60px #10213b30;box-sizing:border-box}
+.fila-previsoes-dialog::backdrop{background:#10213b75}
+.fila-previsoes-cabecalho,.fila-previsoes-acoes{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fila-previsoes-cabecalho{justify-content:space-between;margin-bottom:12px}
+.fila-previsoes-cabecalho h2{font-size:1.1rem;margin:0}
+.fila-previsoes-dialog p{margin:8px 0 12px}
+.fila-previsoes-acoes{margin-top:14px}
+.fila-previsoes-acoes button:last-child{margin-left:auto}
 .itens-operacao-card{display:flex;flex-direction:column;gap:2px;min-width:0}
 .item-operacao-linha{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.18}
 .item-operacao-linha + .item-operacao-linha:before{content:"+ ";font-weight:900}
