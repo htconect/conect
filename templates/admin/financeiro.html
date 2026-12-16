@@ -12,6 +12,7 @@
       </div>
     </div>
     <div class="financeiro-topo-acoes">
+      <a href="/painel/financeiro/caixinha" class="btn-evolucao-financeira"><i class="bi bi-heart-fill"></i> Caixinha da equipe</a>
       <a href="/painel/evolucao-financeira" class="btn-evolucao-financeira"><i class="bi bi-graph-up-arrow"></i> Evolução</a>
       <div class="relatorio-topo">
         <span>Relatório {{ mes_cards_inicio.strftime('%m/%Y') }}</span>
@@ -70,9 +71,10 @@
         <span class="indicador-icone"><i class="bi bi-bank" aria-hidden="true"></i></span>
         <div><small>Total de todos os bancos</small><b>R$ {{ saldo_todos|moeda_br }}</b><em>Soma de todas as contas</em></div>
       </div>
+      <div class="indicador-card indicador-contas"><span class="indicador-icone"><i class="bi bi-heart"></i></span><div><small>Caixinha reservada</small><b>R$ {{ caixinha_custodia|moeda_br }}</b><em>Saldo livre dos bancos: R$ {{ saldo_livre|moeda_br }}</em></div><a href="/painel/financeiro/caixinha" title="Consultar caixinha"><i class="bi bi-eye"></i></a></div>
       <div class="indicador-card indicador-contas">
         <span class="indicador-icone"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i></span>
-        <div><small>Saldo projetado</small><b>R$ {{ saldo_projetado_posicao|moeda_br }}</b><em>Banco + receber − pagar</em></div>
+        <div><small>Saldo projetado</small><b>R$ {{ saldo_projetado_posicao|moeda_br }}</b><em>Banco livre + receber − pagar</em></div>
       </div>
     </div>
   </div>
@@ -504,6 +506,9 @@
           </tr>
         {% else %}<tr><td colspan="6">Nenhum extrato importado neste filtro.</td></tr>{% endfor %}
         {% for m in manuais_reais %}
+          {% if m.categoria == 'caixinha' %}
+          <tr class="linha-manual"><td>{{ m.data.strftime('%d/%m/%Y') }}</td><td>{{ m.descricao }}<small>Valor de terceiros{% if m.data > hoje %} · aguardando crédito{% endif %}</small></td><td>R$ {{ m.valor|moeda_br }}</td><td>Caixinha</td><td><a href="/painel/financeiro/caixinha">Consultar</a></td><td><i class="bi bi-lock"></i></td></tr>
+          {% else %}
           <tr class="linha-manual {{ 'linha-vinculada' if m.pagamento or m.organiza_lancamento_id or vinculos_titulo_por_manual.get(m.id) or vinculos_organiza_por_manual.get(m.id) else '' }}">
             <td><input form="manual-edit-{{ m.id }}" type="date" name="data" value="{{ m.data.isoformat() }}" class="input-data-mini" required></td>
             <td class="hist-cell"><input form="manual-edit-{{ m.id }}" name="descricao" value="{{ m.descricao }}" class="input-desc-mini" required><small>{{ 'Online' if m.id in movimentos_online_ids else 'Manual' }}</small>{% if m.id in ids_creditos_pendentes %}<small class="badge-pendente">Crédito previsto · {{ m.data.strftime('%d/%m/%Y') }}</small>{% endif %}</td>
@@ -583,6 +588,7 @@
               {% else %}<span class="texto-discreto" title="Desvincule antes de excluir"><i class="bi bi-lock"></i></span>{% endif %}
             </td>
           </tr>
+        {% endif %}
         {% endfor %}
         </tbody>
       </table>

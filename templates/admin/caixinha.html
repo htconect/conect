@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<style>
+.caixinha-wrap{max-width:1000px;margin:auto}.caixinha-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:16px 0}.caixinha-grid .box{margin:0}.caixinha-grid strong{display:block;font-size:1.6rem;margin-top:6px;color:#067647}.caixinha-linha{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid #dbe3ee}.caixinha-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.caixinha-valores{color:#526174;font-size:.9rem}.caixinha-tabela{width:100%;border-collapse:collapse}.caixinha-tabela td,.caixinha-tabela th{padding:10px;border-bottom:1px solid #dbe3ee;text-align:left}
+</style>
+{% endblock %}
+{% block conteudo %}
+<div class="caixinha-wrap">
+  <div class="hero-admin"><div><a href="/painel/financeiro">← Financeiro</a><h1>Caixinha geral da equipe</h1><p>Contribuições voluntárias, separadas da receita dos contratos.</p></div></div>
+  {% if request.query_params.get('repasse_ok') %}<div class="box" style="color:#067647">Repasse registrado no Conect. Nenhuma transferência bancária foi executada.</div>{% endif %}
+  <div class="caixinha-grid">
+    <div class="box"><small>Disponível para sua equipe</small><strong>R$ {{ (total_equipe / 100)|moeda_br }}</strong><small>Inclui valores recebidos por parceiros</small></div>
+    <div class="box"><small>Em sua custódia, a repassar</small><strong>R$ {{ (total_custodia / 100)|moeda_br }}</strong><small>Valores de terceiros, não receita</small></div>
+    <div class="box"><small>Aguardando crédito</small><strong>R$ {{ (total_futuro / 100)|moeda_br }}</strong></div>
+  </div>
+  <section class="box"><h2>Repasses</h2>
+  {% for g in grupos %}
+    <div class="caixinha-linha">
+      <div><b>{{ nomes.get(g.destino, 'Equipe') }}</b> · recebida por {{ nomes.get(g.origem, 'Empresa') }}
+      <div class="caixinha-valores">Disponível R$ {{ (g.disponivel / 100)|moeda_br }} · a creditar R$ {{ (g.futuro / 100)|moeda_br }} · repassado R$ {{ (g.repassado / 100)|moeda_br }}</div></div>
+      {% if g.origem == empresa.id and g.disponivel > 0 and contas %}
+        <form method="post" class="caixinha-form" action="/painel/financeiro/caixinha/repasse" onsubmit="return confirm('Registrar o repasse total da caixinha no Conect? Nenhum pagamento será enviado ao banco.');">
+          <input type="hidden" name="destino_id" value="{{ g.destino }}"><input type="hidden" name="total_centavos" value="{{ g.disponivel }}"><input type="hidden" name="confirmado" value="1">
+          <select name="conta_id" required aria-label="Conta do repasse">{% for c in contas %}<option value="{{ c.id }}">{{ c.nome }}</option>{% endfor %}</select>
+          <button type="submit" class="botao">Registrar repasse de R$ {{ (g.disponivel / 100)|moeda_br }}</button>
+        </form>
+      {% elif g.origem != empresa.id and g.disponivel > 0 %}<small>Aguardando repasse da empresa que recebeu.</small>{% endif %}
+    </div>
+  {% else %}<p>Não há contribuições registradas.</p>{% endfor %}
+  </section>
+  <section class="box"><h2>Contribuições</h2><div style="overflow:auto"><table class="caixinha-tabela"><thead><tr><th>Crédito</th><th>Contrato</th><th>Recebida por</th><th>Equipe</th><th>Valor</th><th>Situação</th></tr></thead><tbody>
+  {% for h in historico %}<tr><td>{{ h.data.strftime('%d/%m/%Y') }}</td><td>#{{ h.contrato }}</td><td>{{ nomes.get(h.origem, 'Empresa') }}</td><td>{{ nomes.get(h.destino, 'Equipe') }}</td><td>R$ {{ (h.valor / 100)|moeda_br }}</td><td>{{ {'disponivel':'A repassar','futuro':'Aguardando crédito','repassado':'Repassado'}[h.status] }}</td></tr>{% else %}<tr><td colspan="6">Nenhuma contribuição.</td></tr>{% endfor %}
+  </tbody></table></div></section>
+</div>
+{% endblock %}

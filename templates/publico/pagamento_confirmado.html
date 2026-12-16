@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block conteudo %}
 {% set pagamento_quitado = saldo_restante is defined and saldo_restante <= 0.009 %}
-{% set valor_pago_agora = (cobranca.valor_centavos / 100) if cobranca else 0 %}
+{% set valor_caixinha = ((cobranca.caixinha_centavos|default(0, true)) / 100) if cobranca else 0 %}
+{% set valor_pago_agora = (cobranca.valor_centavos / 100 - valor_caixinha) if cobranca else 0 %}
 
 <style>
 .pagamento-confirmado-pagina{max-width:720px;margin:0 auto 30px;min-width:0}
@@ -29,7 +30,9 @@
   <div class="box confirmacao-card">
     <span class="confirmacao-status">{% if pagamento_quitado %}Pagamento concluído{% else %}Pagamento confirmado{% endif %}</span>
 
-    {% if primeiro_pagamento %}
+    {% if valor_caixinha > 0 and valor_pago_agora <= 0 %}
+      <h1>Obrigado pela caixinha!</h1><p>Sua contribuição foi registrada para a equipe de entrega.</p>
+    {% elif primeiro_pagamento %}
       <h1>Muito obrigado! Sua reserva está confirmada.</h1>
       <p>Seu pagamento foi registrado com sucesso. O responsável enviará o contrato pelo WhatsApp.</p>
     {% elif pagamento_quitado %}
@@ -41,10 +44,13 @@
     {% endif %}
 
     <div class="confirmacao-valores {% if pagamento_quitado %}um{% endif %}">
+      {% if valor_pago_agora > 0 %}
       <div>
         <small>{% if primeiro_pagamento and cobranca and cobranca.tipo_pagamento == 'sinal' %}Sinal pago{% else %}Valor pago agora{% endif %}</small>
         <b>R$ {{ valor_pago_agora|moeda_br }}</b>
       </div>
+      {% endif %}
+      {% if valor_caixinha > 0 %}<div><small>Caixinha da equipe</small><b>R$ {{ valor_caixinha|moeda_br }}</b></div>{% endif %}
       {% if not pagamento_quitado %}
       <div>
         <small>Saldo restante</small>
@@ -53,7 +59,7 @@
       {% endif %}
     </div>
 
-    {% if whatsapp_responsavel_url %}
+    {% if whatsapp_responsavel_url and valor_pago_agora > 0 %}
     <div class="confirmacao-fechar" style="margin-top:16px">
       <a href="{{ whatsapp_responsavel_url }}" target="_blank" rel="noopener noreferrer" class="botao largura-total" style="display:block;text-align:center;text-decoration:none">Enviar contrato via WhatsApp</a>
       <p class="texto-discreto" style="margin:7px 0 0">Abre a mensagem para o responsável pelo atendimento. Confirme o envio no WhatsApp.</p>

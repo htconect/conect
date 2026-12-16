@@ -871,7 +871,11 @@ class InfinitePayCobranca(Base):
     pagamento_id = Column(Integer, ForeignKey("pagamentos.id"), nullable=True, index=True)
     order_nsu = Column(String(120), nullable=False, unique=True, index=True)
     tipo_pagamento = Column(String(20), nullable=False)  # sinal | integral | restante
-    valor_centavos = Column(Integer, nullable=False, default=0)
+    valor_centavos = Column(Integer, nullable=False, default=0)  # total do checkout
+    caixinha_centavos = Column(Integer, nullable=False, default=0, server_default="0")
+    caixinha_empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=True)
+    caixinha_lancamento_id = Column(Integer, ForeignKey("lancamentos_manuais_financeiros.id"), nullable=True, unique=True)
+    caixinha_repasse_id = Column(Integer, ForeignKey("caixinha_repasses.id"), nullable=True, index=True)
     status = Column(String(30), nullable=False, default="AGUARDANDO_PAGAMENTO")
     checkout_url = Column(Text, nullable=True)
     transaction_nsu = Column(String(180), nullable=True, unique=True, index=True)
@@ -886,6 +890,32 @@ class InfinitePayCobranca(Base):
     motivo_cancelamento = Column(Text, nullable=True)
     criado_em = Column(DateTime, server_default=func.now())
     atualizado_em = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+
+class AvaliacaoContrato(Base):
+    """Uma avaliação por contrato, atribuída à empresa que executa a entrega."""
+    __tablename__ = "avaliacoes_contratos"
+    id = Column(Integer, primary_key=True)
+    solicitacao_id = Column(Integer, ForeignKey("solicitacoes.id"), nullable=False, unique=True, index=True)
+    empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    empresa_entrega_id = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    nota = Column(Integer, nullable=False)
+    comentario = Column(Text, nullable=True)
+    criado_em = Column(DateTime, server_default=func.now(), nullable=False)
+
+
+class CaixinhaRepasse(Base):
+    """Baixa integral de contribuições custodiadas pela empresa que recebeu."""
+    __tablename__ = "caixinha_repasses"
+    id = Column(Integer, primary_key=True)
+    empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    empresa_entrega_id = Column(Integer, ForeignKey("empresas.id"), nullable=False, index=True)
+    lancamento_id = Column(Integer, ForeignKey("lancamentos_manuais_financeiros.id"), nullable=True, unique=True)
+    valor_centavos = Column(Integer, nullable=False)
+    data = Column(Date, nullable=False)
+    registrado_por = Column(String(120), nullable=True)
+    criado_em = Column(DateTime, server_default=func.now(), nullable=False)
 
 
 class BloqueioData(Base):

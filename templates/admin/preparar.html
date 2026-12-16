@@ -62,6 +62,9 @@
     <button type="button" class="botao-mini principal" id="calcularTemposOperacao">
         <i class="bi bi-clock-history"></i> Calcular tempo
     </button>
+    {% if request.session.get('acesso_total') or (request.session.get('acessos') or {}).get('relatorios') %}
+    <a class="botao-mini principal" href="/painel/relatorios/avaliacoes"><i class="bi bi-star"></i> Avaliações</a>
+    {% endif %}
     <button type="button" class="botao-mini principal" id="iniciarFilaPrevisoes">
         <i class="bi bi-whatsapp" aria-hidden="true"></i> Avisar entregas<span id="totalFilaPrevisoes"></span>
     </button>
@@ -259,6 +262,9 @@
           </form>
         </div>
         {% endif %}
+        {% set nota_operacao = (avaliacoes_operacao|default({})).get(d.contrato_id) %}
+        {% if nota_operacao %}<span class="texto-discreto"><b>★ {{ nota_operacao }}/5 · Avaliado</b></span>
+        {% else %}<button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo" data-parceria-saldo-url="/painel/reservas/{{ d.id }}/solicitar-avaliacao"><i class="bi bi-star"></i> Solicitar avaliação</button>{% endif %}
         <div class="falta-receber-operacao saldo-operacao-detalhe {{ 'saldo-pendente' if d.saldo_pendente else 'saldo-quitado' }}">
             <span>{{ 'Falta receber' if d.saldo_pendente else 'Quitado · Falta receber' }}</span>
             <b>R$ {{ (d.saldo_restante if d.saldo_pendente else 0)|moeda_br }}</b>
@@ -266,7 +272,7 @@
         {% if d.saldo_pendente %}
         {% if d.tipo == 'retirada' %}<small class="saldo-operacao-aviso saldo-pendente">{{ 'Retirada encerrada anteriormente com saldo pendente.' if concluido else 'O encerramento da retirada exige a quitação do saldo na empresa de origem. Atualize a página após o pagamento.' }}</small>{% endif %}
         <button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo" data-parceria-saldo-url="/painel/reservas/parceria/{{ d.id }}/solicitar-saldo">
-            Solicitar pagamento do saldo · {{ d.origem }}
+            Solicitar saldo + caixinha opcional · {{ d.origem }}
         </button>
         {% endif %}
       </div>
@@ -529,6 +535,9 @@
             </form>
         </details>
 
+        {% set nota_operacao = (avaliacoes_operacao|default({})).get(a.solicitacao_id) %}
+        {% if nota_operacao %}<span class="texto-discreto"><b>★ {{ nota_operacao }}/5 · Avaliado</b></span>
+        {% else %}<button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo" data-parceria-saldo-url="/painel/reservas/{{ a.id }}/solicitar-avaliacao"><i class="bi bi-star"></i> Solicitar avaliação</button>{% endif %}
         <div class="falta-receber-operacao saldo-operacao-detalhe {{ 'saldo-pendente' if saldo_pendente else 'saldo-quitado' }}">
             <span>{{ 'Falta receber' if saldo_pendente else 'Quitado · Falta receber' }}</span>
             <b>R$ {{ (falta_receber if saldo_pendente else 0)|moeda_br }}</b>
@@ -536,7 +545,7 @@
         {% if saldo_pendente and a.solicitacao.mensagem_saldo_operacao_view %}
         <button type="button" class="botao-mini botao-whats-btn solicitar-pagamento-saldo"
                 data-tel="{{ tel_limpo }}" data-msg="{{ a.solicitacao.mensagem_saldo_operacao_view|urlencode }}">
-            Solicitar pagamento do saldo
+            Solicitar pagamento do saldo + caixinha opcional
         </button>
         {% endif %}
 

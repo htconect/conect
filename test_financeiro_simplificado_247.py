@@ -44,7 +44,7 @@ class FinanceiroSimplificadoTest(unittest.TestCase):
                     continue
                 method = d.func.attr.upper()
                 if path.startswith(("/painel/financeiro", "/painel/evolucao-financeira", "/painel/relatorios/financeiro", "/painel/relatorios/evolucao-vendas")) or path.endswith("/conciliar"):
-                    self.assertEqual(f(path,method), path != "/painel/financeiro")
+                    self.assertEqual(f(path,method), path not in {"/painel/financeiro", "/painel/financeiro/caixinha", "/painel/financeiro/caixinha/repasse"})
                     self.assertIn("Depends(empresa_logada)", ast.unparse(n.args))
                     count += 1
         self.assertGreaterEqual(count, 35)

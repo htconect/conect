@@ -36,7 +36,7 @@
 {% endblock %}
 {% block conteudo %}
 <div class="recebimentos-wrap">
-  <div class="hero-admin"><div><p class="mini">Relatório</p><h1>Contratos e recebimentos</h1><p>Acompanhe o resultado dos contratos da sua empresa.</p></div></div>
+  <div class="hero-admin"><div><p class="mini">Relatório</p><h1>Contratos e recebimentos</h1><p>Acompanhe o resultado dos contratos da sua empresa.</p><a class="botao-secundario" href="/painel/financeiro/caixinha">Caixinha geral da equipe</a></div></div>
   <div class="box">
     <form method="get" action="/painel/financeiro" class="recebimentos-filtro">
       <div><label for="recebimentosInicio">De</label><input id="recebimentosInicio" type="date" name="data_inicial" value="{{ inicio.isoformat() }}" required></div>

@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block conteudo %}
+<style>
+.avaliacao-wrap{max-width:540px;margin:20px auto 32px}.avaliacao-wrap h1{font-size:1.5rem;margin:8px 0}.avaliacao-wrap h2{font-size:1.15rem}
+.avaliacao-estrelas{display:flex;justify-content:center;gap:7px;margin:22px 0;flex-wrap:wrap}
+.avaliacao-estrelas label{cursor:pointer;position:relative;margin:0}.avaliacao-estrelas input{position:absolute;opacity:0;width:1px;height:1px}
+.avaliacao-estrelas span{display:block;color:#cbd5e1;font-size:2.8rem;line-height:1;padding:4px}.avaliacao-estrelas .marcada span{color:#e6a400}
+.avaliacao-estrelas input:focus-visible+span{outline:2px solid #2563eb;border-radius:8px}
+.caixinha-opcoes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+.caixinha-opcoes button{padding:12px 6px;min-height:42px}.caixinha-resumo{border-top:1px solid #dbe3ee;margin:18px 0;padding-top:10px}
+.caixinha-resumo div{display:flex;justify-content:space-between;gap:12px;margin:7px 0}.caixinha-total{font-size:1.2rem;font-weight:800}
+.avaliacao-wrap .largura-total{display:block;width:100%;text-align:center;margin:10px 0}
+</style>
+<main class="avaliacao-wrap">
+  <div class="box">
+    {% if mostrar_avaliacao %}
+    <h1>Como foi seu atendimento{% if not entregue %} até aqui{% endif %}?</h1>
+    <p class="texto-discreto">Sua opinião ajuda nossa equipe a melhorar.</p>
+    <form method="post" action="{{ pagina }}/avaliacao">
+      <fieldset style="border:0;padding:0;margin:0"><legend class="texto-discreto">Avalie de 1 a 5 estrelas</legend>
+        <div class="avaliacao-estrelas" id="estrelasAvaliacao">
+          {% for n in range(1,6) %}<label><input type="radio" name="nota" value="{{ n }}" aria-label="{{ n }} estrela(s)" required><span aria-hidden="true">★</span></label>{% endfor %}
+        </div>
+      </fieldset>
+      <p id="rotuloNota" aria-live="polite" style="text-align:center" class="texto-discreto">Escolha sua avaliação</p>
+      <label for="comentarioAvaliacao">Sugestões, críticas ou elogios (opcional)</label>
+      <textarea id="comentarioAvaliacao" name="comentario" rows="4" maxlength="2000" placeholder="Conte como podemos melhorar..."></textarea>
+      <button type="submit" class="largura-total">Enviar avaliação e continuar</button>
+    </form>
+    <a class="botao secundario largura-total" href="{{ pagina }}/avaliacao?etapa=caixinha">Pular avaliação</a>
+    {% else %}
+      {% if avaliacao %}<p class="texto-discreto">⭐ {{ avaliacao.nota }}/5 · Obrigado pela sua avaliação!</p>{% endif %}
+      <h1>{% if saldo > 0.009 %}Pagamento do saldo{% else %}Caixinha da equipe{% endif %}</h1>
+      {% if pendente %}
+        <div class="aviso"><b>Pagamento em andamento</b><p>Continue a cobrança existente para evitar duplicidade.</p></div>
+        <div class="caixinha-resumo">
+          <div><span>Valor do contrato nesta cobrança</span><b>R$ {{ saldo_pendente|moeda_br }}</b></div>
+          <div><span>Caixinha</span><b>R$ {{ caixinha_pendente|moeda_br }}</b></div>
+          <div class="caixinha-total"><span>Total</span><b>R$ {{ (saldo_pendente + caixinha_pendente)|moeda_br }}</b></div>
+        </div>
+        {% if saldo_pendente <= saldo + 0.009 %}
+        <a class="botao largura-total" href="/e/{{ empresa.slug }}/pagamento/{{ item.public_token }}/abrir">Continuar pagamento na InfinitePay</a>
+        {% else %}<p>O saldo mudou desde a criação da cobrança. Fale com o responsável antes de pagar.</p>{% endif %}
+      {% elif not habilitada %}
+        <p>Para o pagamento, utilize as opções disponíveis na página do contrato.</p><a class="botao largura-total" href="{{ pagina }}#etapa-pagamento">Ver contrato e pagamento</a>
+      {% elif caixa_paga and saldo <= 0.009 %}
+        <p>Seu contrato está quitado e sua contribuição já foi registrada. Muito obrigado!</p>
+      {% else %}
+        <form method="post" action="/e/{{ empresa.slug }}/pagamento/{{ item.public_token }}/infinitepay" id="formCaixinha" data-saldo-centavos="{{ (saldo * 100)|round|int }}">
+          <input type="hidden" name="tipo_pagamento" value="integral">
+          <input type="hidden" name="fluxo_avaliacao" value="1">
+          {% if not caixa_paga %}
+          <h2>Gostou do atendimento? Valorize nossa equipe!</h2>
+          <p class="texto-discreto">A caixinha é voluntária e destinada à equipe de entrega. Pague somente o saldo, se preferir.</p>
+          <div class="caixinha-opcoes">
+            {% for v in [5,10,20] %}<button type="button" class="botao secundario" data-caixinha-valor="{{ v }}">R$ {{ v }},00</button>{% endfor %}
+          </div>
+          <label for="valorCaixinha">Valor da caixinha (R$)</label>
+          <input name="caixinha_valor" id="valorCaixinha" type="number" min="0" max="9999999.99" step="0.01" inputmode="decimal" value="0" required>
+          <button type="button" class="botao secundario largura-total" data-caixinha-valor="0">Sem caixinha</button>
+          {% else %}<p>Obrigado! Sua caixinha já foi registrada.</p><input type="hidden" name="caixinha_valor" value="0">{% endif %}
+          <div class="caixinha-resumo">
+            <div><span>Saldo do contrato</span><b>R$ {{ saldo|moeda_br }}</b></div>
+            <div><span>Caixinha</span><b id="resumoCaixinha">R$ 0,00</b></div>
+            <div class="caixinha-total"><span>Total a pagar</span><b id="totalCaixinha">R$ {{ saldo|moeda_br }}</b></div>
+          </div>
+          <button type="submit" id="continuarCaixinha" class="largura-total" {% if saldo <= 0.009 %}disabled{% endif %}>Ir para pagamento na InfinitePay</button>
+        </form>
+      {% endif %}
+      <a class="botao secundario largura-total" href="{{ pagina }}#etapa-pagamento">{% if saldo <= 0.009 %}Finalizar{% else %}Voltar ao contrato{% endif %}</a>
+    {% endif %}
+  </div>
+</main>
+<script>
+(function(){
+ const stars = document.getElementById('estrelasAvaliacao');
+ if(stars) stars.addEventListener('change',function(e){
+   const n=Number(e.target.value); stars.querySelectorAll('label').forEach((l,i)=>l.classList.toggle('marcada',i<n));
+   document.getElementById('rotuloNota').textContent=['','Muito ruim','Ruim','Regular','Muito bom','Excelente!'][n];
+ });
+ const campo=document.getElementById('valorCaixinha'), form=document.getElementById('formCaixinha');
+ if(!campo||!form) return;
+ const saldo=Number(form.dataset.saldoCentavos)||0;
+ const brl=c=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+ function atualizar(){
+   const valor=Number(campo.value), valido=campo.validity.valid && Number.isFinite(valor) && valor>=0;
+   const centavos=valido?Math.round(valor*100):0;
+   document.getElementById('resumoCaixinha').textContent=brl(centavos);
+   document.getElementById('totalCaixinha').textContent=brl(saldo+centavos);
+   document.getElementById('continuarCaixinha').disabled=!valido||saldo+centavos<=0;
+ }
+ document.querySelectorAll('[data-caixinha-valor]').forEach(b=>b.addEventListener('click',()=>{campo.value=b.dataset.caixinhaValor;atualizar();}));
+ campo.addEventListener('input',atualizar);atualizar();
+})();
+</script>
+{% endblock %}

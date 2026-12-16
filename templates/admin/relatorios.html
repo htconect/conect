@@ -8,6 +8,8 @@
 <div class="relatorios-wrap">
   <div class="hero-admin relatorios-hero"><div><p class="mini">Área de trabalho</p><h1>Relatórios</h1><p>Consulte os números da empresa sem misturar análise com a operação do dia a dia.</p></div></div>
   <div class="relatorios-grid">
+    <a class="relatorio-card" href="/painel/relatorios/avaliacoes"><div class="relatorio-icone"><i class="bi bi-star-fill"></i></div><h3>Avaliações dos clientes</h3><p>Notas de 1 a 5 estrelas, elogios e sugestões.</p><span>Abrir relatório →</span></a>
+    <a class="relatorio-card {% if not pode_financeiro %}bloqueado{% endif %}" href="/painel/financeiro/caixinha"><div class="relatorio-icone"><i class="bi bi-heart-fill"></i></div><h3>Caixinha geral da equipe</h3><p>Contribuições voluntárias e repasses.</p><span>Abrir caixinha →</span></a>
     {% if empresa.financeiro_simplificado %}
     <a class="relatorio-card {% if not pode_financeiro %}bloqueado{% endif %}" href="/painel/financeiro">
       <div class="relatorio-icone"><i class="bi bi-cash-coin"></i></div>

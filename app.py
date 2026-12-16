@@ -1,7 +1,8 @@
 import os
 import logging
-from models import LancamentoOrganiza, ParceriaOperacional
+from models import LancamentoOrganiza, ParceriaOperacional, AvaliacaoContrato, CaixinhaRepasse
 from datetime import datetime, date, time, timedelta, timezone
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from typing import Optional
 from pathlib import Path
@@ -2336,7 +2337,7 @@ def montar_mensagem_whatsapp_saldo_operacao(request: Request, empresa: Empresa, 
     return (
         f"Olá, {cliente}.\n\n"
         f"Sua reserva possui um saldo restante de *R$ {moeda_br(saldo)}*.\n\n"
-        "Para efetuar o pagamento, acesse o link abaixo:\n"
+        "Para efetuar o pagamento, acesse o link abaixo. Se desejar, você poderá avaliar nosso atendimento e contribuir com a caixinha da equipe:\n"
         f"{link}\n\n"
         f"Equipe {empresa.nome}"
     )
@@ -4748,6 +4749,29 @@ def _garantir_schema_idempotencia_infinitepay(bind):
         """))
 
 
+def _garantir_schema_avaliacao_caixinha(bind):
+    """Migração pequena e idempotente no startup leve; nenhum histórico é alterado."""
+    with bind.begin() as conn:
+        if bind.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812274)"))
+        AvaliacaoContrato.__table__.create(bind=conn, checkfirst=True)
+        CaixinhaRepasse.__table__.create(bind=conn, checkfirst=True)
+        existentes = {c["name"] for c in inspect(conn).get_columns("infinitepay_cobrancas")}
+        campos = {
+            "caixinha_centavos": "INTEGER NOT NULL DEFAULT 0",
+            "caixinha_empresa_id": "INTEGER REFERENCES empresas(id)",
+            "caixinha_lancamento_id": "INTEGER REFERENCES lancamentos_manuais_financeiros(id)",
+            "caixinha_repasse_id": "INTEGER REFERENCES caixinha_repasses(id)",
+        }
+        for nome, definicao in campos.items():
+            if nome not in existentes:
+                conn.execute(text(f"ALTER TABLE infinitepay_cobrancas ADD COLUMN {nome} {definicao}"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_infinitepay_caixinha_lancamento ON infinitepay_cobrancas (caixinha_lancamento_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_infinitepay_caixinha_repasse ON infinitepay_cobrancas (caixinha_repasse_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_infinitepay_caixinha_empresa ON infinitepay_cobrancas (caixinha_empresa_id) WHERE caixinha_centavos > 0"))
+
+
 def _garantir_schema_financeiro_simplificado(bind):
     """Acrescenta o modo por empresa, sem alterar o financeiro existente."""
     with bind.begin() as conn:
@@ -4895,6 +4919,7 @@ def startup():
             _garantir_schema_parceria_operacional(engine)
             _garantir_schema_financeiro_simplificado(engine)
             _garantir_schema_idempotencia_infinitepay(engine)
+            _garantir_schema_avaliacao_caixinha(engine)
             _garantir_schema_recursos_compartilhados(engine)
             _garantir_schema_combos_periodo(engine)
             break
@@ -5550,6 +5575,8 @@ def _empresa_cache_obter(db: Session, empresa_id: int) -> Empresa | None:
 
 
 def _rota_financeiro_completo(path: str, method: str) -> bool:
+    if path in {"/painel/financeiro/caixinha", "/painel/financeiro/caixinha/repasse"}:
+        return False
     if path == "/painel/financeiro" and method in {"GET", "HEAD"}:
         return False
     return (
@@ -14226,6 +14253,9 @@ def preparar_reservas(
         if a.solicitacao_id not in dia["contratos"]:
             dia["equipamentos"] += mapa_qtd.get(a.solicitacao_id, 0)
         dia["contratos"].add(a.solicitacao_id)
+    ids_avaliacoes = {a.solicitacao_id for a in itens + compartilhadas if a.solicitacao_id}
+    avaliacoes_operacao = dict(db.query(AvaliacaoContrato.solicitacao_id, AvaliacaoContrato.nota)
+                              .filter(AvaliacaoContrato.solicitacao_id.in_(ids_avaliacoes)).all()) if ids_avaliacoes else {}
     return templates.TemplateResponse("admin/preparar.html", {
         "mapa_equipamentos": mapa_qtd, "resumo_dias": resumo_dias,
         "total_equipamentos": sum(mapa_qtd.values()), "total_contratos": len(mapa_qtd),
@@ -14235,6 +14265,7 @@ def preparar_reservas(
         "empresa": empresa,
         "itens": itens,
         "itens_timeline": itens_timeline,
+        "avaliacoes_operacao": avaliacoes_operacao,
         "lista_opcionais": _lista_opcionais_operacao(itens_timeline),
         "parceiros_operacionais": parceiros if pode_gerir_parcerias else [],
         "pode_ver_parcerias": pode_ver_parcerias,
@@ -14360,6 +14391,38 @@ def roteirizar_operacao_parceira(agenda_id: int, request: Request,
     item.observacoes_operacionais = ((item.observacoes_operacionais or "") + "\n" + registro).strip()
     db.commit()
     return _retorno_operacao_parceria(item, equipe_id=equipe_id, foco="recebida")
+
+
+@app.post("/painel/reservas/{agenda_id}/solicitar-avaliacao")
+def solicitar_avaliacao_operacao(agenda_id: int, request: Request, db: Session = Depends(get_db),
+                                 empresa: Empresa = Depends(empresa_logada)):
+    agenda = db.query(Agenda).filter_by(id=agenda_id, empresa_id=empresa.id,
+                                       empresa_parceira_id=None).first()
+    if agenda:
+        sol = agenda.solicitacao
+        if (not empresa.ativa or not contrato_aprovado_para_operacao(sol)
+                or sol.empresa_id != empresa.id or not sol.cliente or sol.cliente.empresa_id != empresa.id):
+            raise HTTPException(404)
+        gestor = _pode_operar_parceria(request, db)
+        if not gestor and (not agenda.roteirizado or agenda.equipe_id not in {
+                e.id for e in equipes_visiveis_usuario(request, db, empresa.id)}):
+            raise HTTPException(403)
+        origem = empresa
+    else:
+        agenda, origem = _agenda_parceria_comunicacao_autorizada(db, request, empresa, agenda_id)
+        sol = agenda.solicitacao
+    if db.query(AvaliacaoContrato.id).filter_by(solicitacao_id=sol.id, empresa_id=origem.id).first():
+        raise HTTPException(409, "Este contrato já foi avaliado.")
+    telefone = re.sub(r"\D", "", str(sol.cliente.telefone or ""))
+    if len(telefone) in (10, 11):
+        telefone = "55" + telefone
+    if len(telefone) not in (12, 13) or not telefone.startswith("55"):
+        raise HTTPException(400, "O contrato não possui WhatsApp válido.")
+    link = _link_absoluto(request, "avaliacao_cliente", slug=origem.slug, solicitacao_id=_ref_publica(db, sol))
+    mensagem = (f"Olá, {sol.cliente.nome or 'cliente'}! Gostaríamos de saber como foi seu atendimento. "
+                f"Sua avaliação nos ajuda a melhorar.\n\n{link}\n\nEquipe {origem.nome}")
+    return JSONResponse({"ok": True, "telefone": telefone, "mensagem": mensagem},
+                        headers={"Cache-Control": "no-store, private"})
 
 
 @app.post("/painel/reservas/parceria/{agenda_id}/solicitar-saldo")
@@ -19530,6 +19593,110 @@ def financeiro_pagar_repasses_lote(
     return RedirectResponse(destino, status_code=303)
 
 
+def _consulta_caixinhas(db, empresa_id, custodia=False):
+    c = InfinitePayCobranca
+    return db.query(c, LancamentoManualFinanceiro.data).join(
+        LancamentoManualFinanceiro, LancamentoManualFinanceiro.id == c.caixinha_lancamento_id
+    ).filter(
+        c.status == "PAGO", c.caixinha_centavos > 0,
+        c.empresa_id == empresa_id if custodia else
+        or_(c.empresa_id == empresa_id, c.caixinha_empresa_id == empresa_id)
+    )
+
+
+def _saldo_caixinha_custodia(db, empresa_id, hoje):
+    c = InfinitePayCobranca
+    return float(db.query(func.coalesce(func.sum(c.caixinha_centavos), 0)).join(
+        LancamentoManualFinanceiro, LancamentoManualFinanceiro.id == c.caixinha_lancamento_id
+    ).filter(c.empresa_id == empresa_id, c.status == "PAGO", c.caixinha_centavos > 0,
+             c.caixinha_repasse_id.is_(None), LancamentoManualFinanceiro.data <= hoje
+    ).scalar() or 0) / 100
+
+
+@app.get("/painel/financeiro/caixinha", response_class=HTMLResponse)
+def financeiro_caixinha(request: Request, db: Session = Depends(get_db),
+                        empresa: Empresa = Depends(empresa_logada)):
+    if not usuario_pode_financeiro(request, empresa, db):
+        raise HTTPException(403, "Usuário sem permissão para visualizar o financeiro.")
+    hoje = hoje_financeiro_brasil()
+    registros = _consulta_caixinhas(db, empresa.id).order_by(InfinitePayCobranca.pago_em.desc()).all()
+    grupos = {}
+    historico = []
+    for c, credito in registros:
+        chave = (c.empresa_id, c.caixinha_empresa_id)
+        g = grupos.setdefault(chave, {"origem": chave[0], "destino": chave[1], "disponivel": 0, "futuro": 0, "repassado": 0})
+        campo = "repassado" if c.caixinha_repasse_id else ("disponivel" if credito <= hoje else "futuro")
+        g[campo] += c.caixinha_centavos
+        historico.append({"contrato": c.solicitacao_id, "data": credito, "valor": c.caixinha_centavos,
+                          "origem": chave[0], "destino": chave[1], "status": campo})
+    ids = {i for chave in grupos for i in chave if i}
+    nomes = {e.id: e.nome for e in db.query(Empresa).filter(Empresa.id.in_(ids)).all()} if ids else {}
+    contas = db.query(ContaFinanceira).filter_by(empresa_id=empresa.id, ativa=True).order_by(ContaFinanceira.id).all()
+    return templates.TemplateResponse("admin/caixinha.html", {
+        "request": request, "empresa": empresa, "grupos": list(grupos.values()), "nomes": nomes,
+        "historico": historico, "contas": contas,
+        "total_equipe": sum(g["disponivel"] for g in grupos.values() if g["destino"] == empresa.id),
+        "total_custodia": sum(g["disponivel"] for g in grupos.values() if g["origem"] == empresa.id),
+        "total_futuro": sum(g["futuro"] for g in grupos.values() if g["origem"] == empresa.id or g["destino"] == empresa.id),
+    })
+
+
+@app.post("/painel/financeiro/caixinha/repasse")
+def financeiro_caixinha_repasse(request: Request, destino_id: int = Form(...), conta_id: int = Form(...),
+                                total_centavos: int = Form(...), confirmado: str = Form(""),
+                                db: Session = Depends(get_db), empresa: Empresa = Depends(empresa_logada)):
+    if not usuario_pode_financeiro(request, empresa, db):
+        raise HTTPException(403, "Usuário sem permissão para visualizar o financeiro.")
+    if confirmado != "1" or total_centavos <= 0:
+        raise HTTPException(400, "Confirme a saída interna da caixinha.")
+    conta = db.query(ContaFinanceira).filter_by(id=conta_id, empresa_id=empresa.id, ativa=True).with_for_update().first()
+    if not conta:
+        raise HTTPException(404, "Conta indisponível.")
+    hoje = hoje_financeiro_brasil()
+    c = InfinitePayCobranca
+    linhas = _consulta_caixinhas(db, empresa.id, custodia=True).filter(
+        c.caixinha_empresa_id == destino_id, c.caixinha_repasse_id.is_(None),
+        LancamentoManualFinanceiro.data <= hoje
+    ).order_by(c.id).with_for_update(of=c).all()
+    total = sum(x.caixinha_centavos for x, _ in linhas)
+    if not linhas or total != total_centavos:
+        raise HTTPException(409, "O saldo mudou ou já foi repassado. Atualize a caixinha.")
+    destino = db.get(Empresa, destino_id)
+    ordem = int(db.query(func.coalesce(func.max(LancamentoManualFinanceiro.ordem), 0)).filter_by(
+        empresa_id=empresa.id, conta_id=conta.id).scalar() or 0) + 1
+    lanc = LancamentoManualFinanceiro(empresa_id=empresa.id, conta_id=conta.id, data=hoje,
+        descricao=f"Repasse da caixinha · {destino.nome if destino else destino_id} · {len(linhas)} contribuição(ões)",
+        categoria="caixinha", tipo="real", recebido=True, valor=-total / 100, ordem=ordem)
+    db.add(lanc)
+    db.flush()
+    repasse = CaixinhaRepasse(empresa_id=empresa.id, empresa_entrega_id=destino_id, lancamento_id=lanc.id,
+        valor_centavos=total, data=hoje, registrado_por=request.session.get("usuario_nome") or "Financeiro")
+    db.add(repasse)
+    db.flush()
+    for x, _ in linhas:
+        x.caixinha_repasse_id = repasse.id
+    db.commit()
+    return RedirectResponse("/painel/financeiro/caixinha?repasse_ok=1", status_code=303)
+
+
+@app.get("/painel/relatorios/avaliacoes", response_class=HTMLResponse)
+def relatorio_avaliacoes(request: Request, data_inicial: str = "", data_final: str = "",
+                         db: Session = Depends(get_db), empresa: Empresa = Depends(empresa_logada)):
+    inicio, fim = _periodo_recebimentos_contratos(data_inicial, data_final, hoje_financeiro_brasil())
+    a = AvaliacaoContrato
+    linhas = db.query(a).filter(
+        or_(a.empresa_id == empresa.id, a.empresa_entrega_id == empresa.id),
+        a.criado_em >= limite_importacao_banco_utc(inicio - timedelta(days=1)),
+        a.criado_em < limite_importacao_banco_utc(fim)
+    ).order_by(a.criado_em.desc()).all()
+    distribuicao = {n: sum(l.nota == n for l in linhas) for n in range(5, 0, -1)}
+    return templates.TemplateResponse("admin/avaliacoes.html", {
+        "request": request, "empresa": empresa, "inicio": inicio, "fim": fim,
+        "linhas": linhas, "distribuicao": distribuicao,
+        "media": sum(l.nota for l in linhas) / len(linhas) if linhas else 0,
+    })
+
+
 @app.get("/painel/financeiro", response_class=HTMLResponse)
 def financeiro(
         request: Request,
@@ -19902,10 +20069,10 @@ def financeiro(
     ids_creditos_pendentes = {l.id for l in creditos_pendentes}
     total_creditos_pendentes = sum(float(l.valor or 0) for l in creditos_pendentes)
     entradas = sum(float(l.valor or 0) for l in banco_cards if (l.valor or 0) > 0) + sum(
-        float(l.valor or 0) for l in manuais_cards if l.tipo == "real" and (l.valor or 0) > 0
+        float(l.valor or 0) for l in manuais_cards if l.tipo == "real" and l.categoria != "caixinha" and (l.valor or 0) > 0
         and l.id not in ids_creditos_pendentes)
     saidas = sum(abs(float(l.valor or 0)) for l in banco_cards if (l.valor or 0) < 0) + sum(
-        abs(float(l.valor or 0)) for l in manuais_cards if l.tipo == "real" and (l.valor or 0) < 0)
+        abs(float(l.valor or 0)) for l in manuais_cards if l.tipo == "real" and l.categoria != "caixinha" and (l.valor or 0) < 0)
     saldo_real = entradas - saidas
     total_receber = sum(
         saldo_titulo(l) for l in manuais_cards if l.tipo == "receber" and not l.recebido)
@@ -20369,7 +20536,8 @@ def financeiro(
         total_manual_pagar_posicao + total_repasses_pagar_posicao
         + total_organiza_pagar_posicao
     )
-    saldo_projetado_posicao = saldo_todos + total_receber_posicao - total_pagar_posicao
+    caixinha_custodia = _saldo_caixinha_custodia(db, empresa.id, hoje)
+    saldo_projetado_posicao = saldo_todos - caixinha_custodia + total_receber_posicao - total_pagar_posicao
 
     return templates.TemplateResponse("admin/financeiro.html", {
         "request": request, "empresa": empresa, "contas": contas, "conta": conta,
@@ -20417,6 +20585,7 @@ def financeiro(
         "limite_importacao_utc": limite_importacao_banco_utc(hoje),
         "total_receber_posicao": total_receber_posicao, "total_pagar_posicao": total_pagar_posicao,
         "saldo_projetado_posicao": saldo_projetado_posicao,
+        "caixinha_custodia": caixinha_custodia, "saldo_livre": saldo_todos - caixinha_custodia,
         "relatorio_semanal": relatorio_semanal, "relatorio_total": relatorio_total,
         "candidatos_vinculo": candidatos_vinculo,
         "candidatos_manual": candidatos_manual,
@@ -20492,6 +20661,7 @@ def _dados_relatorio_financeiro_categoria(
     q_manual = db.query(LancamentoManualFinanceiro).options(joinedload(LancamentoManualFinanceiro.conta)).filter(
         LancamentoManualFinanceiro.empresa_id == empresa_id,
         LancamentoManualFinanceiro.tipo == "real",
+        func.coalesce(LancamentoManualFinanceiro.categoria, "") != "caixinha",
         LancamentoManualFinanceiro.data >= inicio,
         LancamentoManualFinanceiro.data <= fim,
         ~_filtro_credito_infinitepay_pendente(hoje_financeiro_brasil()),
@@ -20687,7 +20857,7 @@ async def relatorio_financeiro_salvar_categorias(
             continue
 
         lanc = db.get(LancamentoManualFinanceiro, lancamento_id)
-        if not lanc or lanc.empresa_id != empresa.id or lanc.tipo != "real":
+        if not lanc or lanc.empresa_id != empresa.id or lanc.tipo != "real" or lanc.categoria == "caixinha":
             bloqueados += 1
             continue
         if nova_categoria == str(lanc.categoria or ""):
@@ -21221,6 +21391,8 @@ def financeiro_vincular_titulo_manual(
     titulo = db.get(LancamentoManualFinanceiro, titulo_id)
     if not lanc or lanc.empresa_id != empresa.id or lanc.tipo != "real" or not titulo or titulo.empresa_id != empresa.id or titulo.tipo not in ("receber", "pagar"):
         raise HTTPException(404)
+    if lanc.categoria == "caixinha":
+        raise HTTPException(409, "Movimento de caixinha: consulte a área exclusiva da equipe.")
     if (lanc.pagamento_id or lanc.organiza_lancamento_id or lanc.repasse_solicitacao_id
             or db.query(VinculoOrganizaFinanceiro).filter(VinculoOrganizaFinanceiro.lancamento_manual_id == lanc.id).first()):
         raise HTTPException(400, "Este movimento já possui outro tipo de vínculo. Desvincule-o primeiro.")
@@ -22097,6 +22269,8 @@ def financeiro_editar_manual(
     lanc = db.get(LancamentoManualFinanceiro, lancamento_id)
     if not lanc or lanc.empresa_id != empresa.id:
         raise HTTPException(404)
+    if lanc.categoria == "caixinha":
+        raise HTTPException(409, "Movimento de caixinha: consulte a área exclusiva da equipe.")
     if lanc.tipo == "real" and (
         db.query(VinculoTituloFinanceiro).filter(VinculoTituloFinanceiro.lancamento_manual_id == lanc.id).first()
         or db.query(VinculoOrganizaFinanceiro).filter(VinculoOrganizaFinanceiro.lancamento_manual_id == lanc.id).first()
@@ -22145,6 +22319,8 @@ def financeiro_vincular_manual_organiza(
     lanc = db.get(LancamentoManualFinanceiro, lancamento_id)
     if not lanc or lanc.empresa_id != empresa.id or lanc.tipo != "real":
         raise HTTPException(404)
+    if lanc.categoria == "caixinha":
+        raise HTTPException(409, "Movimento de caixinha: consulte a área exclusiva da equipe.")
     if not organiza_id:
         raise HTTPException(400, "Selecione pelo menos um lançamento para vincular.")
     if (lanc.valor or 0) <= 0 or lanc.categoria not in ("venda", "manutencao"):
@@ -22209,6 +22385,8 @@ def financeiro_desvincular_manual_organiza(
     lanc = db.get(LancamentoManualFinanceiro, lancamento_id)
     if not lanc or lanc.empresa_id != empresa.id:
         raise HTTPException(404)
+    if lanc.categoria == "caixinha":
+        raise HTTPException(409, "Movimento de caixinha: consulte a área exclusiva da equipe.")
     lanc.organiza_lancamento_id = None
     db.commit()
     return RedirectResponse(
@@ -22229,6 +22407,8 @@ def financeiro_vincular_manual(
     pagamento = db.get(Pagamento, pagamento_id)
     if not lanc or lanc.empresa_id != empresa.id or lanc.tipo != "real" or not pagamento or pagamento.empresa_id != empresa.id:
         raise HTTPException(404)
+    if lanc.categoria == "caixinha":
+        raise HTTPException(409, "Movimento de caixinha: consulte a área exclusiva da equipe.")
     if db.query(VinculoTituloFinanceiro).filter(VinculoTituloFinanceiro.lancamento_manual_id == lanc.id).first():
         raise HTTPException(400, "Este movimento possui baixa de conta vinculada. Desvincule-a primeiro.")
     if db.query(VinculoOrganizaFinanceiro).filter(VinculoOrganizaFinanceiro.lancamento_manual_id == lanc.id).first():
@@ -22252,6 +22432,8 @@ def financeiro_desvincular_manual(
     lanc = db.get(LancamentoManualFinanceiro, lancamento_id)
     if not lanc or lanc.empresa_id != empresa.id or lanc.tipo != "real":
         raise HTTPException(404)
+    if lanc.categoria == "caixinha":
+        raise HTTPException(409, "Movimento de caixinha: consulte a área exclusiva da equipe.")
     if lanc.pagamento:
         lanc.pagamento.conciliado_em = None
         lanc.pagamento.conciliado_por = None
@@ -22271,6 +22453,8 @@ def financeiro_excluir_manual(
     lanc = db.get(LancamentoManualFinanceiro, lancamento_id)
     if not lanc or lanc.empresa_id != empresa.id or lanc.tipo != "real":
         raise HTTPException(404)
+    if lanc.categoria == "caixinha":
+        raise HTTPException(409, "Movimento de caixinha: consulte a área exclusiva da equipe.")
     if (lanc.pagamento_id or lanc.organiza_lancamento_id or lanc.repasse_solicitacao_id
             or db.query(VinculoTituloFinanceiro).filter(VinculoTituloFinanceiro.lancamento_manual_id == lanc.id).first()
             or db.query(VinculoOrganizaFinanceiro).filter(VinculoOrganizaFinanceiro.lancamento_manual_id == lanc.id).first()):
@@ -25092,7 +25276,32 @@ def _pagamento_suficiente_para_confirmar(item: Solicitacao, empresa: Empresa | N
     return minimo <= 0.009 or recebido + 0.009 >= minimo
 
 
-def _infinitepay_cobranca_pendente_ativa(db: Session, empresa_id: int, solicitacao_id: int) -> InfinitePayCobranca | None:
+def _centavos_caixinha(valor) -> int:
+    """Valor digitado em reais, sem arredondar frações de centavo."""
+    if not isinstance(valor, str) or not valor.strip():
+        return 0
+    valor = valor.strip().replace(",", ".")
+    if not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,2})?", valor):
+        raise ValueError("Informe um valor de caixinha válido, com até duas casas decimais.")
+    return int(Decimal(valor) * 100)
+
+
+def _empresa_caixinha_entrega(db, item):
+    entrega = db.query(Agenda).filter_by(empresa_id=item.empresa_id, solicitacao_id=item.id,
+                                         tipo_evento="entrega").first()
+    parceiro_id = getattr(entrega, "empresa_parceira_id", None) if entrega else None
+    if parceiro_id:
+        parceira = db.get(Empresa, parceiro_id)
+        if parceira and parceira.ativa:
+            return parceira.id
+    return item.empresa_id
+
+
+def _principal_cobranca_centavos(cobranca) -> int:
+    return int(cobranca.valor_centavos or 0) - int(getattr(cobranca, "caixinha_centavos", 0) or 0)
+
+
+def _infinitepay_cobranca_pendente_ativa(db: Session, empresa_id: int, solicitacao_id: int, *, confirmar=True) -> InfinitePayCobranca | None:
     """Retorna a única cobrança InfinitePay ainda reutilizável do contrato.
 
     Uma cobrança em aberto deixa de bloquear o contrato após o TTL local. O
@@ -25133,7 +25342,10 @@ def _infinitepay_cobranca_pendente_ativa(db: Session, empresa_id: int, solicitac
             alterou = True
 
     if alterou:
-        db.commit()
+        if confirmar:
+            db.commit()
+        else:
+            db.flush()
     return ativa
 
 
@@ -25370,7 +25582,7 @@ def _duplicado_infinitepay_exato(cobranca, principal, candidato):
         if (p.empresa_id != cobranca.empresa_id or p.solicitacao_id != cobranca.solicitacao_id
                 or p.observacoes != observacao or p.usuario_registro != "InfinitePay"
                 or p.infinitepay_order_nsu not in (None, cobranca.order_nsu)
-                or int(round(float(p.valor or 0) * 100)) != int(cobranca.valor_centavos or 0)):
+                or int(round(float(p.valor or 0) * 100)) != int(cobranca.valor_centavos or 0) - int(getattr(cobranca, "caixinha_centavos", 0) or 0)):
             return False
     return all(getattr(principal, campo) == getattr(candidato, campo) for campo in (
         "data_pagamento", "forma_pagamento", "valor", "comprovante_no_nome_cliente",
@@ -25560,63 +25772,93 @@ def _registrar_pagamento_infinitepay(
         db.rollback()
         return False
 
-    pagamento = db.get(Pagamento, cobranca.pagamento_id) if cobranca.pagamento_id else None
-    if not pagamento:
-        pagamento = db.query(Pagamento).filter_by(infinitepay_order_nsu=cobranca.order_nsu).first()
-    if pagamento and (pagamento.empresa_id != empresa.id or pagamento.solicitacao_id != item.id
-                      or pagamento.infinitepay_order_nsu not in (None, cobranca.order_nsu)
-                      or int(round(float(pagamento.valor or 0) * 100)) != int(cobranca.valor_centavos or 0)):
+    total_centavos = int(cobranca.valor_centavos or 0)
+    caixinha_centavos = int(getattr(cobranca, "caixinha_centavos", 0) or 0)
+    principal_centavos = total_centavos - caixinha_centavos
+    if not (total_centavos > 0 and 0 <= caixinha_centavos <= total_centavos):
         db.rollback()
         return False
-    if not pagamento:
-        pagamento = Pagamento(
-            empresa_id=empresa.id,
-            solicitacao_id=item.id,
-            infinitepay_order_nsu=cobranca.order_nsu,
-            data_pagamento=hoje_financeiro_brasil(),
-            valor=float(cobranca.valor_centavos or 0) / 100.0,
-            forma_pagamento=_forma_pagamento_infinitepay(capture_method),
-            comprovante_no_nome_cliente=True,
-            nome_comprovante=item.cliente.nome if item.cliente else "Cliente",
-            observacoes=f"InfinitePay • {cobranca.tipo_pagamento} • {cobranca.order_nsu}",
-            usuario_registro="InfinitePay",
-            conciliado_por="InfinitePay",
-            conciliado_em=agora_utc(),
-        )
-        db.add(pagamento)
-        # Índice único protege também contra escritores concorrentes que não
-        # respeitem o lock. A transação inteira é revertida em caso de conflito.
-        db.flush()
-    else:
-        pagamento.infinitepay_order_nsu = cobranca.order_nsu
-    cobranca.pagamento_id = pagamento.id
+    if caixinha_centavos and not getattr(cobranca, "caixinha_empresa_id", None):
+        db.rollback()
+        return False
+    if principal_centavos > 0:
+        pagamento = db.get(Pagamento, cobranca.pagamento_id) if cobranca.pagamento_id else None
+        if not pagamento:
+            pagamento = db.query(Pagamento).filter_by(infinitepay_order_nsu=cobranca.order_nsu).first()
+        if pagamento and (pagamento.empresa_id != empresa.id or pagamento.solicitacao_id != item.id
+                          or pagamento.infinitepay_order_nsu not in (None, cobranca.order_nsu)
+                          or int(round(float(pagamento.valor or 0) * 100)) != principal_centavos):
+            db.rollback()
+            return False
+        if not pagamento:
+            pagamento = Pagamento(
+                empresa_id=empresa.id,
+                solicitacao_id=item.id,
+                infinitepay_order_nsu=cobranca.order_nsu,
+                data_pagamento=hoje_financeiro_brasil(),
+                valor=principal_centavos / 100.0,
+                forma_pagamento=_forma_pagamento_infinitepay(capture_method),
+                comprovante_no_nome_cliente=True,
+                nome_comprovante=item.cliente.nome if item.cliente else "Cliente",
+                observacoes=f"InfinitePay • {cobranca.tipo_pagamento} • {cobranca.order_nsu}",
+                usuario_registro="InfinitePay",
+                conciliado_por="InfinitePay",
+                conciliado_em=agora_utc(),
+            )
+            db.add(pagamento)
+            # Índice único protege também contra escritores concorrentes que não
+            # respeitem o lock. A transação inteira é revertida em caso de conflito.
+            db.flush()
+        else:
+            pagamento.infinitepay_order_nsu = cobranca.order_nsu
+        cobranca.pagamento_id = pagamento.id
 
-    conta = _conta_infinitepay(db, empresa.id)
-    lancamento = db.query(LancamentoManualFinanceiro).filter_by(
-        empresa_id=empresa.id,
-        pagamento_id=pagamento.id,
-        tipo="real",
-    ).first()
-    if not lancamento:
-        proxima_ordem = int(db.query(func.coalesce(func.max(LancamentoManualFinanceiro.ordem), 0)).filter_by(
-            empresa_id=empresa.id, conta_id=conta.id).scalar() or 0) + 1
-        cliente_nome = item.cliente.nome if item.cliente else "Cliente"
-        db.add(LancamentoManualFinanceiro(
+        conta = _conta_infinitepay(db, empresa.id)
+        lancamento = db.query(LancamentoManualFinanceiro).filter_by(
             empresa_id=empresa.id,
-            conta_id=conta.id if conta else None,
-            data=_data_credito_infinitepay(pagamento.data_pagamento, pagamento.forma_pagamento),
-            descricao=f"{cliente_nome} - InfinitePay - contrato #{item.id}",
-            valor=pagamento.valor or 0,
-            categoria="aluguel",
-            tipo="real",
-            recebido=True,
             pagamento_id=pagamento.id,
-            ordem=proxima_ordem,
-        ))
+            tipo="real",
+        ).first()
+        if not lancamento:
+            proxima_ordem = int(db.query(func.coalesce(func.max(LancamentoManualFinanceiro.ordem), 0)).filter_by(
+                empresa_id=empresa.id, conta_id=conta.id).scalar() or 0) + 1
+            cliente_nome = item.cliente.nome if item.cliente else "Cliente"
+            db.add(LancamentoManualFinanceiro(
+                empresa_id=empresa.id,
+                conta_id=conta.id if conta else None,
+                data=_data_credito_infinitepay(pagamento.data_pagamento, pagamento.forma_pagamento),
+                descricao=f"{cliente_nome} - InfinitePay - contrato #{item.id}",
+                valor=pagamento.valor or 0,
+                categoria="aluguel",
+                tipo="real",
+                recebido=True,
+                pagamento_id=pagamento.id,
+                ordem=proxima_ordem,
+            ))
 
-    recalcular_pagamento_solicitacao(db, item)
-    if _pagamento_suficiente_para_confirmar(item, empresa):
-        _aprovar_contrato_apos_pagamento(db, empresa, item)
+        recalcular_pagamento_solicitacao(db, item)
+        if _pagamento_suficiente_para_confirmar(item, empresa):
+            _aprovar_contrato_apos_pagamento(db, empresa, item)
+    elif cobranca.pagamento_id:
+        # A contribuição avulsa nunca pode estar vinculada a um pagamento do aluguel.
+        db.rollback()
+        return False
+
+    if caixinha_centavos and not cobranca.caixinha_lancamento_id:
+        conta = _conta_infinitepay(db, empresa.id)
+        ordem = int(db.query(func.coalesce(func.max(LancamentoManualFinanceiro.ordem), 0)).filter_by(
+            empresa_id=empresa.id, conta_id=conta.id).scalar() or 0) + 1
+        movimento = LancamentoManualFinanceiro(
+            empresa_id=empresa.id, conta_id=conta.id,
+            data=_data_credito_infinitepay(hoje_financeiro_brasil(), _forma_pagamento_infinitepay(capture_method)),
+            descricao=f"Caixinha da equipe - contrato #{item.id} - {cobranca.order_nsu}",
+            valor=caixinha_centavos / 100.0, categoria="caixinha", tipo="real",
+            recebido=True, ordem=ordem,
+        )
+        db.add(movimento)
+        db.flush()
+        cobranca.caixinha_lancamento_id = movimento.id
+
     cobranca.status = "PAGO"
     cobranca.transaction_nsu = nsu
     cobranca.invoice_slug = str(invoice_slug or "")[:180]
@@ -25637,6 +25879,8 @@ def _registrar_pagamento_infinitepay(
               .all())
     agora_fechamento = agora_utc()
     for outra in outras:
+        if principal_centavos == 0 and int(outra.valor_centavos or 0) > int(getattr(outra, "caixinha_centavos", 0) or 0):
+            continue
         outra.status = "ENCERRADA_APOS_PAGAMENTO"
         outra.cancelado_em = outra.cancelado_em or agora_fechamento
         outra.cancelado_por = outra.cancelado_por or "Sistema"
@@ -26900,6 +27144,71 @@ def nova_reserva_pelo_contrato(slug: str, referencia: str, request: Request, db:
     return _lembrar_resposta(RedirectResponse(f"/e/{slug}", status_code=303), db, empresa, item)
 
 
+def _dados_publicos_avaliacao(db, slug, referencia):
+    if str(referencia).isdigit():
+        raise HTTPException(404)
+    empresa = db.query(Empresa).filter_by(slug=slug, ativa=True).first()
+    item = _solicitacao_publica_por_ref(db, empresa, referencia)
+    if not empresa or not item or item.empresa_id != empresa.id:
+        raise HTTPException(404)
+    copia = _copia_repasse_validada(db, item)
+    if copia:
+        destino = db.get(Empresa, copia.empresa_id)
+        if not destino or not destino.ativa:
+            raise HTTPException(404)
+        return empresa, item, f"/e/{destino.slug}/contrato/{_ref_publica(db, copia)}/avaliacao"
+    if not contrato_aprovado_para_operacao(item):
+        raise HTTPException(409, "Esta reserva ainda não está disponível para avaliação.")
+    return empresa, item, None
+
+
+@app.get("/e/{slug}/contrato/{solicitacao_id}/avaliacao", response_class=HTMLResponse, name="avaliacao_cliente")
+def avaliacao_cliente(slug: str, solicitacao_id: str, request: Request, etapa: str = "",
+                      db: Session = Depends(get_db)):
+    empresa, item, destino = _dados_publicos_avaliacao(db, slug, solicitacao_id)
+    if destino:
+        return RedirectResponse(destino, status_code=303)
+    avaliacao = db.query(AvaliacaoContrato).filter_by(empresa_id=empresa.id, solicitacao_id=item.id).first()
+    saldo = _saldo_contrato(item)
+    ref = _ref_publica(db, item)
+    pagina = f"/e/{slug}/contrato/{ref}"
+    caixa_paga = db.query(InfinitePayCobranca.id).filter(
+        InfinitePayCobranca.empresa_id == empresa.id, InfinitePayCobranca.solicitacao_id == item.id,
+        InfinitePayCobranca.status == "PAGO", InfinitePayCobranca.caixinha_centavos > 0).first() is not None
+    habilitada = _infinitepay_habilitada(empresa)
+    pendente = _infinitepay_cobranca_pendente_ativa(db, empresa.id, item.id) if habilitada else None
+    entrega = db.query(Agenda).filter_by(empresa_id=empresa.id, solicitacao_id=item.id, tipo_evento="entrega").first()
+    return templates.TemplateResponse("publico/avaliacao_caixinha.html", {
+        "request": request, "empresa": empresa, "item": item, "pagina": pagina,
+        "avaliacao": avaliacao, "mostrar_avaliacao": avaliacao is None and etapa != "caixinha",
+        "entregue": bool(entrega and entrega.status_operacional == "concluido"),
+        "saldo": saldo, "habilitada": habilitada, "caixa_paga": caixa_paga, "pendente": pendente,
+        "saldo_pendente": _principal_cobranca_centavos(pendente) / 100.0 if pendente else 0,
+        "caixinha_pendente": int(pendente.caixinha_centavos or 0) / 100.0 if pendente else 0,
+    }, headers={"Cache-Control": "no-store, private"})
+
+
+@app.post("/e/{slug}/contrato/{solicitacao_id}/avaliacao")
+def salvar_avaliacao_cliente(slug: str, solicitacao_id: str, request: Request,
+                            nota: int = Form(...), comentario: str = Form(""),
+                            db: Session = Depends(get_db)):
+    empresa, item, destino = _dados_publicos_avaliacao(db, slug, solicitacao_id)
+    if destino:
+        return RedirectResponse(destino, status_code=303)
+    if nota not in range(1, 6):
+        raise HTTPException(400, "Escolha uma avaliação de 1 a 5 estrelas.")
+    db.refresh(item, with_for_update=True)
+    if not contrato_aprovado_para_operacao(item):
+        raise HTTPException(409)
+    existente = db.query(AvaliacaoContrato).filter_by(solicitacao_id=item.id).first()
+    if not existente:
+        db.add(AvaliacaoContrato(empresa_id=empresa.id, solicitacao_id=item.id,
+                                empresa_entrega_id=_empresa_caixinha_entrega(db, item),
+                                nota=nota, comentario=(comentario or "").strip()[:2000]))
+    db.commit()
+    return RedirectResponse(f"/e/{slug}/contrato/{_ref_publica(db, item)}/avaliacao?etapa=caixinha", status_code=303)
+
+
 @app.get("/e/{slug}/contrato/{solicitacao_id}", response_class=HTMLResponse)
 def contrato_cliente(slug: str, solicitacao_id: str, request: Request, db: Session = Depends(get_db)):
     if solicitacao_id.isdigit():
@@ -26915,6 +27224,9 @@ def contrato_cliente(slug: str, solicitacao_id: str, request: Request, db: Sessi
             raise HTTPException(409, "Empresa executora indisponível. Contate o responsável.")
         return RedirectResponse(f"/e/{executora.slug}/contrato/{_ref_publica(db, copia_repasse)}#etapa-pagamento", status_code=303)
 
+
+    if request.query_params.get("pagamento") == "1" and contrato_aprovado_para_operacao(item):
+        return RedirectResponse(f"/e/{slug}/contrato/{_ref_publica(db, item)}/avaliacao", status_code=303)
 
     # Contrato em crédito continua existindo, porém o aceite fica indisponível
     # até o responsável reativá-lo e revisar o novo rascunho.
@@ -26979,7 +27291,11 @@ def contrato_cliente(slug: str, solicitacao_id: str, request: Request, db: Sessi
     titulo_cobranca_pendente = "Pagamento"
     if cobranca_pendente:
         tipo_pendente = str(cobranca_pendente.tipo_pagamento or "").strip().lower()
-        if pagamento_parcial or tipo_pendente == "restante":
+        if tipo_pendente == "caixinha":
+            titulo_cobranca_pendente = "Caixinha da equipe"
+        elif cobranca_pendente.caixinha_centavos:
+            titulo_cobranca_pendente = "Saldo + caixinha"
+        elif pagamento_parcial or tipo_pendente == "restante":
             titulo_cobranca_pendente = "Saldo restante"
         elif tipo_pendente == "sinal":
             titulo_cobranca_pendente = "Sinal"
@@ -27441,10 +27757,10 @@ def _processar_retorno_infinitepay(
         # Primeiro pagamento = antes desta cobrança não havia valor recebido.
         # Evita depender da quantidade de lançamentos, que pode conter ajustes
         # manuais ou registros legados.
-        valor_pago_agora = max(float(cobranca.valor_centavos or 0) / 100.0, 0.0)
+        valor_pago_agora = max(_principal_cobranca_centavos(cobranca) / 100.0, 0.0)
         valor_pago_total = max(float(item.valor_pago or 0), 0.0)
         valor_antes_desta_cobranca = max(valor_pago_total - valor_pago_agora, 0.0)
-        primeiro_pagamento = valor_antes_desta_cobranca <= 0.009
+        primeiro_pagamento = valor_pago_agora > 0.009 and valor_antes_desta_cobranca <= 0.009
 
         # O retorno da InfinitePay é apenas confirmação para o cliente. O envio
         # do contrato não depende mais de nenhuma ação do navegador/cliente: após
@@ -27525,10 +27841,14 @@ def infinitepay_abrir_checkout(slug: str, solicitacao_id: str, request: Request,
         return RedirectResponse(f"/e/{executora.slug}/contrato/{_ref_publica(db, copia_repasse)}#etapa-pagamento", status_code=303)
 
     contrato_url = f"/e/{slug}/contrato/{_ref_publica(db, item)}#etapa-pagamento"
-    if not _infinitepay_habilitada(empresa) or not status_contrato_aceito(item.status) or _saldo_contrato(item) <= 0.009:
+    if not _infinitepay_habilitada(empresa) or not status_contrato_aceito(item.status) :
         return RedirectResponse(contrato_url, status_code=303)
     cobranca = _infinitepay_cobranca_pendente_ativa(db, empresa.id, item.id)
     if not cobranca or not str(cobranca.checkout_url or "").strip().startswith("https://"):
+        return RedirectResponse(contrato_url, status_code=303)
+    saldo_centavos = int(round(_saldo_contrato(item) * 100))
+    principal = _principal_cobranca_centavos(cobranca)
+    if principal > saldo_centavos or (saldo_centavos <= 0 and not int(getattr(cobranca, "caixinha_centavos", 0) or 0)):
         return RedirectResponse(contrato_url, status_code=303)
     return templates.TemplateResponse("publico/pagamento_abrir.html", {
         "request": request, "empresa": empresa, "item": item,
@@ -27542,6 +27862,7 @@ def _identificacao_checkout_contrato(empresa_id: int, contrato_id: int, tipo_reg
         "sinal": ("SINAL", "Pagamento de sinal"),
         "integral": ("INTEGRAL", "Pagamento integral"),
         "restante": ("COMPLEMENTO", "Complemento de pagamento (saldo restante)"),
+        "caixinha": ("CAIXINHA", "Caixinha da equipe"),
     }[tipo_registro]
     nsu = f"CONECT-{empresa_id}-{contrato_id}-{codigo}-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8].upper()}"
     return nsu, titulo
@@ -27554,6 +27875,8 @@ def infinitepay_criar_checkout(
     request: Request,
     tipo_pagamento: str = Form(...),
     db: Session = Depends(get_db),
+    fluxo_avaliacao: str = Form(""),
+    caixinha_valor: str = Form(""),
 ):
     empresa = db.query(Empresa).filter_by(slug=slug, ativa=True).first()
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
@@ -27569,43 +27892,65 @@ def infinitepay_criar_checkout(
     if not _infinitepay_habilitada(empresa):
         raise HTTPException(400, "InfinitePay não está habilitada para esta empresa.")
 
+    # Serializa a escolha e a criação com webhook e outros checkouts do contrato.
+    db.refresh(item, with_for_update=True)
     saldo = _saldo_contrato(item)
-    if saldo <= 0.009:
-        return RedirectResponse(f"/e/{slug}/contrato/{_ref_publica(db, item)}#etapa-pagamento", status_code=303)
+    fluxo = fluxo_avaliacao == "1"
+    ref = _ref_publica(db, item)
+    pagina = f"/e/{slug}/contrato/{ref}"
+    if fluxo and not contrato_aprovado_para_operacao(item):
+        raise HTTPException(409, "Esta reserva não está disponível para avaliação ou caixinha.")
+    try:
+        caixinha_centavos = _centavos_caixinha(caixinha_valor) if fluxo else 0
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if saldo <= 0.009 and not caixinha_centavos:
+        return RedirectResponse(pagina + "#etapa-pagamento", status_code=303)
     if item.status not in {"aceite_pagamento_pendente", "aguardando_pagamento", "reserva_confirmada"}:
-        return RedirectResponse(f"/e/{slug}/contrato/{_ref_publica(db, item)}#etapa-pagamento", status_code=303)
+        return RedirectResponse(pagina + "#etapa-pagamento", status_code=303)
 
-    # Regra de idempotência do checkout: enquanto existir uma cobrança ativa,
-    # abrir o link novamente sempre retorna à mesma InfinitePay.
-    pendente = _infinitepay_cobranca_pendente_ativa(db, empresa.id, item.id)
+    # Idempotência: uma cobrança ativa mantém o mesmo valor e a mesma divisão.
+    pendente = _infinitepay_cobranca_pendente_ativa(db, empresa.id, item.id, confirmar=False)
     if pendente:
-        valor_pendente = float(pendente.valor_centavos or 0) / 100.0
+        valor_pendente = _principal_cobranca_centavos(pendente) / 100.0
         ja_pagou = float(item.valor_pago or 0) > 0.009
+        caixinha_pendente = int(getattr(pendente, "caixinha_centavos", 0) or 0)
+        if fluxo:
+            # Não abrir outra cobrança nem acrescentar uma contribuição sem consentimento.
+            return RedirectResponse(pagina + "/avaliacao?etapa=caixinha", status_code=303)
+        if caixinha_pendente:
+            return RedirectResponse(pagina + "/avaliacao?etapa=caixinha", status_code=303)
         if (not ja_pagou) or abs(valor_pendente - saldo) <= 0.009:
-            return RedirectResponse(
-                f"/e/{slug}/pagamento/{_ref_publica(db, item)}/abrir", status_code=303
-            )
+            return RedirectResponse(f"/e/{slug}/pagamento/{ref}/abrir", status_code=303)
         return templates.TemplateResponse("publico/pagamento_erro.html", {
             "request": request, "empresa": empresa, "item": item,
             "erro": "Já existe uma cobrança InfinitePay ativa para este contrato.",
             "detalhe": "Para evitar cobrança em duplicidade, desabilite a cobrança anterior antes de gerar outra para o saldo restante.",
         }, status_code=409, headers={"Cache-Control": "no-store"})
 
+    if caixinha_centavos and db.query(InfinitePayCobranca.id).filter(
+            InfinitePayCobranca.empresa_id == empresa.id,
+            InfinitePayCobranca.solicitacao_id == item.id,
+            InfinitePayCobranca.status == "PAGO", InfinitePayCobranca.caixinha_centavos > 0).first():
+        raise HTTPException(409, "Já existe uma caixinha paga neste contrato. Não é necessário contribuir novamente.")
+
     tipo = str(tipo_pagamento or "").strip().lower()
     if tipo not in {"sinal", "integral"}:
         raise HTTPException(400, "Escolha Sinal ou Valor do contrato.")
-
     ja_pagou = float(item.valor_pago or 0) > 0.009
-    if ja_pagou and tipo != "integral":
-        raise HTTPException(400, "Este contrato já possui pagamento. Só é permitido cobrar o saldo restante.")
-
+    if (ja_pagou or fluxo) and tipo != "integral":
+        raise HTTPException(400, "Este pagamento deve corresponder ao saldo devedor.")
     sinal_restante = min(_sinal_infinitepay_contrato(empresa, item), saldo)
     valor = saldo if ja_pagou or tipo == "integral" else sinal_restante
-    if valor <= 0.009:
+    valor_principal_centavos = int(round(valor * 100))
+    valor_centavos = valor_principal_centavos + caixinha_centavos
+    if valor_centavos <= 0:
         raise HTTPException(400, "Não há valor disponível para esta opção de pagamento.")
-    valor_centavos = int(round(valor * 100))
-
     tipo_registro = "restante" if ja_pagou else tipo
+    if valor_principal_centavos == 0:
+        tipo_registro = "caixinha"
+    elif fluxo:
+        tipo_registro = "restante"
     # A InfinitePay inclui order_nsu no assunto do e-mail. O título padrão
     # (Novo pedido recebido) pertence à plataforma; identificamos o tipo no
     # código sem modificar nenhum NSU já emitido nem perder sua unicidade.
@@ -27618,6 +27963,8 @@ def infinitepay_criar_checkout(
         order_nsu=order_nsu,
         tipo_pagamento=tipo_registro,
         valor_centavos=valor_centavos,
+        caixinha_centavos=caixinha_centavos,
+        caixinha_empresa_id=_empresa_caixinha_entrega(db, item) if caixinha_centavos else None,
         status="AGUARDANDO_PAGAMENTO",
     )
     db.add(cobranca)
@@ -27644,6 +27991,11 @@ def infinitepay_criar_checkout(
         "items": [{"quantity": 1, "price": valor_centavos, "description": descricao}],
     }
 
+    if caixinha_centavos:
+        payload["items"] = ([{"quantity": 1, "price": valor_principal_centavos, "description": descricao}]
+                            if valor_principal_centavos else [])
+        payload["items"].append({"quantity": 1, "price": caixinha_centavos,
+                                 "description": f"Caixinha voluntária da equipe - contrato #{item.id}"})
     # O endereço do checkout é o endereço congelado no contrato/reserva. Isso
     # evita pedir novamente ao cliente um dado que o Conect já possui e impede
     # que alterações posteriores no cadastro geral troquem o endereço da cobrança.
@@ -27744,6 +28096,26 @@ async def infinitepay_webhook(request: Request, db: Session = Depends(get_db)):
         return JSONResponse({"success": False, "message": "Cobrança não encontrada"}, status_code=400)
     if amount != int(cobranca.valor_centavos or 0):
         return JSONResponse({"success": False, "message": "Valor não confere"}, status_code=400)
+    if int(getattr(cobranca, "caixinha_centavos", 0) or 0) > 0 and cobranca.status != "PAGO":
+        # Não creditar dinheiro de terceiros só com o JSON recebido no webhook.
+        empresa_cobranca = db.get(Empresa, cobranca.empresa_id)
+        invoice = str(payload.get("invoice_slug") or payload.get("slug") or "").strip()
+        if not empresa_cobranca or not invoice:
+            return JSONResponse({"success": False, "message": "Dados para confirmar a cobrança ausentes"}, status_code=400)
+        try:
+            check = _infinitepay_post(INFINITEPAY_PAYMENT_CHECK_URL, {
+                "handle": _infinitepay_handle(empresa_cobranca), "order_nsu": order_nsu,
+                "transaction_nsu": transaction_nsu, "slug": invoice,
+            })
+            if not (check.get("success") and check.get("paid") and int(check.get("amount") or 0) == amount):
+                return JSONResponse({"success": False, "message": "Pagamento ainda não confirmado"}, status_code=409)
+            payload["invoice_slug"] = invoice
+            payload["capture_method"] = check.get("capture_method") or payload.get("capture_method")
+            payload["paid_amount"] = check.get("paid_amount") or amount
+            payload["installments"] = check.get("installments") or payload.get("installments")
+        except Exception:
+            logger.exception("Falha ao confirmar pagamento com caixinha %s", order_nsu)
+            return JSONResponse({"success": False, "message": "Pagamento aguardando confirmação"}, status_code=503)
     # Até um objeto inicialmente PAGO passa pela verificação do NSU central.
     ok = _registrar_pagamento_infinitepay(
         db,

@@ -65,6 +65,7 @@
     <h1>Reserva concluída</h1>
     <p>Seu contrato está aceito e o pagamento está totalmente quitado.</p>
     <p><b>Obrigado! Sua reserva está confirmada.</b></p>
+    {% if item.status == 'reserva_confirmada' %}<a class="botao largura-total" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}/avaliacao">Avaliar atendimento e caixinha opcional</a>{% endif %}
     {{ resumo_opcionais(opcionais_contrato_view, comp.opcionais) }}
     <div class="acoes-duplas">
       <a class="botao secundario" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}.pdf" target="_blank">Ver contrato</a>
@@ -268,7 +269,9 @@
           {% endif %}
         </div>
 
-        {% if cobranca_pendente %}
+        {% if pagamento_parcial and item.status == 'reserva_confirmada' and not cobranca_pendente %}
+          <a class="botao largura-total" href="/e/{{ empresa.slug }}/contrato/{{ item.public_token }}/avaliacao">Continuar para pagamento do saldo</a>
+        {% elif cobranca_pendente %}
           <div class="opcao-pagamento opcao-pagamento-pendente">
             <div class="opcao-pagamento-linha">
               <div><b>{{ titulo_cobranca_pendente }}</b><br><strong>R$ {{ valor_cobranca_pendente|moeda_br }}</strong></div>
@@ -288,6 +291,7 @@
               </details>
             {% endif %}
           </div>
+          {% if cobranca_pendente.caixinha_centavos|default(0) %}<p class="texto-discreto">Total inclui R$ {{ (cobranca_pendente.caixinha_centavos / 100)|moeda_br }} de caixinha.</p>{% endif %}
           <div class="aviso-pagamento-iniciado"><b>Pagamento em andamento</b><p class="texto-discreto">Continuaremos na mesma cobrança para evitar duplicidade.</p></div>
           {% if (item.valor_pago or 0) <= 0.009 %}
           {% endif %}
