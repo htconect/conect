@@ -1056,13 +1056,14 @@ def _aplicar_total_pagamento_solicitacao(item: Solicitacao, total_pago: float):
 
 
 def _copia_repasse_validada(db, item):
+    # O vínculo de titularidade não depende do status da reserva: cancelar no
+    # destino não devolve automaticamente o contrato, estoque ou sinal à origem.
     if not item.transferencia_copia_id:
         return None
     copia = db.get(Solicitacao, item.transferencia_copia_id)
     if (copia and copia.transferencia_origem_id == item.id
             and copia.empresa_id == item.empresa_transferida_id
-            and copia.humiat_status == "transferencia_estoque_validado"
-            and not copia.cancelado_em):
+            and copia.humiat_status == "transferencia_estoque_validado"):
         return copia
     return None
 
@@ -1204,7 +1205,6 @@ def _filtro_reserva_fisica():
         copia.transferencia_origem_id == Solicitacao.id,
         copia.empresa_id == Solicitacao.empresa_transferida_id,
         copia.humiat_status == "transferencia_estoque_validado",
-        copia.cancelado_em.is_(None),
     ).correlate(Solicitacao).exists())
     return and_(Solicitacao.cancelado_em.is_(None), ~transferida)
 
@@ -1219,9 +1219,30 @@ def _reserva_fisica_local(item):
 
 
 def _proteger_edicao_repasse(item):
-    if (getattr(item, "transferencia_copia_id", None) and not _reserva_fisica_local(item)) or (
-            getattr(item, "transferencia_origem_id", None) and item.humiat_status == "transferencia_estoque_validado"):
-        raise HTTPException(409, "Contrato repassado: remova a transferência no contrato original antes de alterar datas, itens ou status.")
+    """A empresa que recebeu o repasse total é titular da reserva editável."""
+    db = object_session(item)
+    if getattr(item, "transferencia_copia_id", None) and db is not None and _copia_repasse_validada(db, item):
+        raise HTTPException(409, "Contrato transferido: altere os dados na empresa que recebeu o repasse.")
+    if getattr(item, "transferencia_origem_id", None):
+        origem = db.get(Solicitacao, item.transferencia_origem_id) if db is not None else None
+        if not origem or _copia_repasse_validada(db, origem) != item:
+            raise HTTPException(409, "Esta cópia de repasse não é o contrato atual da empresa de destino.")
+        # Cópia vigente: todas as regras normais de edição continuam aplicáveis.
+
+
+def _assinatura_estoque_edicao(db, item):
+    """Identifica mudanças físicas, sem confundir alteração cadastral com nova reserva."""
+    db.flush()
+    partes = []
+    for modelo, campos in (
+        (ReservaItem, ("produto_id", "quantidade")),
+        (SolicitacaoOpcional, ("item_estoque_id", "quantidade")),
+        (SolicitacaoRecurso, ("item_estoque_id", "quantidade")),
+    ):
+        linhas = db.query(*[getattr(modelo, c) for c in campos]).filter_by(
+            empresa_id=item.empresa_id, solicitacao_id=item.id).all()
+        partes.append(tuple(sorted((int(r[0] or 0), int(r[1] or 0)) for r in linhas)))
+    return (item.data_evento, item.retirada_data, item.produto_id, *partes)
 
 
 def _filtro_agenda_empresa_executora():
@@ -15137,7 +15158,7 @@ def salvar_recursos_solicitacao(
             item_estoque_id=item_estoque_id,
             quantidade=max(0, qtd) if ativo else 0,
         ))
-    if item.status in STATUS_ESTOQUE_RESERVANTES and _vinculos_recursos_compartilhados(db, empresa.id):
+    if item.status in STATUS_ESTOQUE_RESERVANTES and (item.transferencia_origem_id or _vinculos_recursos_compartilhados(db, empresa.id)):
         _validar_estoque_antes_de_confirmar(db, empresa, item)
     db.commit()
     return RedirectResponse(
@@ -15161,7 +15182,7 @@ def restaurar_recursos_solicitacao(
     db.query(SolicitacaoRecurso).filter_by(
         empresa_id=empresa.id, solicitacao_id=item.id
     ).delete(synchronize_session=False)
-    if item.status in STATUS_ESTOQUE_RESERVANTES and _vinculos_recursos_compartilhados(db, empresa.id):
+    if item.status in STATUS_ESTOQUE_RESERVANTES and (item.transferencia_origem_id or _vinculos_recursos_compartilhados(db, empresa.id)):
         _validar_estoque_antes_de_confirmar(db, empresa, item)
     db.commit()
     return RedirectResponse(
@@ -15785,6 +15806,11 @@ def transferir_solicitacao_empresa(
             return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote('Existem várias cópias ativas deste repasse. Revise os contratos antes de continuar.')}#transferencia-contrato", status_code=303)
         if legadas:
             item.transferencia_copia_id = legadas[0].id
+    # Salvar o mesmo repasse não pode sobrescrever o contrato já pertencente
+    # à empresa de destino, nem reabrir um cancelamento ou resetar sua operação.
+    if empresa_destino_id == item.empresa_transferida_id and _copia_repasse_validada(db, item):
+        db.commit()
+        return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?repasse_validado=1", status_code=303)
     # Conversão de parceria pendente para repasse total à MESMA executora.
     # Trava os cards antes de validar; nenhuma alteração é feita até o estoque
     # de destino ser aprovado. Parceria com terceiro ou etapa em curso continua
@@ -16241,6 +16267,7 @@ def personalizar_horario_solicitacao(
     item = db.query(Solicitacao).filter_by(id=solicitacao_id, empresa_id=empresa.id).with_for_update().first()
     if not item:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     url = f"/painel/solicitacao/{item.id}"
     if not item.contrato_id or not item.itens or item.status in {"cancelado_cliente", "cancelada", "rejeitada", "aguardando_nova_data"}:
         return RedirectResponse(url+"?erro="+quote("Este contrato não permite editar a retirada."), status_code=303)
@@ -16260,6 +16287,7 @@ def personalizar_horario_solicitacao(
     valor_novo = round(totais[1] + plano["valor_horas"] - float(item.valor_horas_adicionais or 0), 2)
     pago = float(db.query(func.coalesce(func.sum(Pagamento.valor), 0)).filter_by(
         empresa_id=empresa.id, solicitacao_id=item.id).scalar() or 0)
+    pago = _total_pagamentos_com_repasse(db, item, pago)
     if valor_novo + 0.009 < pago:
         return RedirectResponse(url+"?erro="+quote("O novo valor seria menor que o total já recebido."), status_code=303)
     if _infinitepay_habilitada(empresa) and _infinitepay_cobranca_pendente_ativa(db, empresa.id, item.id):
@@ -16267,7 +16295,7 @@ def personalizar_horario_solicitacao(
     anterior = float(item.valor or 0)
     item.valor = valor_novo
     descricao = _aplicar_retirada_apos_aceite(db, item, plano)
-    if item.status in STATUS_ESTOQUE_RESERVANTES and _vinculos_recursos_compartilhados(db, empresa.id):
+    if item.status in STATUS_ESTOQUE_RESERVANTES and (item.transferencia_origem_id or _vinculos_recursos_compartilhados(db, empresa.id)):
         try:
             _validar_estoque_antes_de_confirmar(db, empresa, item)
         except HTTPException as exc:
@@ -16402,7 +16430,7 @@ def salvar_edicao_solicitacao(
     sincronizar_datas_operacao_com_contrato(db, item, data_anterior_contrato)
     if (item.status in STATUS_ESTOQUE_RESERVANTES
             and (item.data_evento != data_anterior_contrato or status_anterior_contrato not in STATUS_ESTOQUE_RESERVANTES)
-            and _vinculos_recursos_compartilhados(db, empresa.id)):
+            and (item.transferencia_origem_id or _vinculos_recursos_compartilhados(db, empresa.id))):
         _validar_estoque_antes_de_confirmar(db, empresa, item)
     db.commit()
     _sincronizar_cliente_aluguel_organiza(db, empresa, item)
@@ -16423,6 +16451,7 @@ def reativar_solicitacao_em_credito(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
 
     if item.status != "aguardando_nova_data":
         return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}", status_code=303)
@@ -16456,6 +16485,7 @@ def colocar_solicitacao_em_credito(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
 
     item.status = "aguardando_nova_data"
     retirar_solicitacao_da_operacao(db, item)
@@ -16535,6 +16565,7 @@ def salvar_cliente_local_solicitacao(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     data_anterior_contrato = item.data_evento
     status_anterior_contrato = item.status
 
@@ -16585,7 +16616,7 @@ def salvar_cliente_local_solicitacao(
     sincronizar_datas_operacao_com_contrato(db, item, data_anterior_contrato)
     if (item.status in STATUS_ESTOQUE_RESERVANTES
             and (item.data_evento != data_anterior_contrato or status_anterior_contrato not in STATUS_ESTOQUE_RESERVANTES)
-            and _vinculos_recursos_compartilhados(db, empresa.id)):
+            and (item.transferencia_origem_id or _vinculos_recursos_compartilhados(db, empresa.id))):
         _validar_estoque_antes_de_confirmar(db, empresa, item)
     db.commit()
     _tentar_geocodificar_solicitacao(db, item)
@@ -16617,6 +16648,7 @@ async def preparar_contrato(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     data_anterior_contrato = item.data_evento
     if item.status in ["cancelada", "cancelado_cliente"]:
         return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}", status_code=303)
@@ -16907,6 +16939,7 @@ def aceite_manual_solicitacao(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
 
     tem_itens = db.query(ReservaItem).filter_by(empresa_id=empresa.id, solicitacao_id=item.id).count() > 0
     if not item.contrato_id or not tem_itens:
@@ -16955,13 +16988,15 @@ def excluir_aceite_manual_solicitacao(
     item = db.get(Solicitacao, solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     if not aceite_manual_ativo(item):
         return RedirectResponse(
             f"/painel/solicitacao/{solicitacao_id}?erro=Este contrato não possui um aceite manual ativo para excluir.",
             status_code=303,
         )
 
-    if db.query(Pagamento).filter_by(empresa_id=empresa.id, solicitacao_id=item.id).count() > 0:
+    if (_credito_sinal_repasse(db, item) > 0.009
+            or db.query(Pagamento).filter_by(empresa_id=empresa.id, solicitacao_id=item.id).count() > 0):
         return RedirectResponse(
             f"/painel/solicitacao/{solicitacao_id}?erro=Não é possível excluir o aceite manual porque já existe pagamento registrado.",
             status_code=303,
@@ -17000,7 +17035,7 @@ def excluir_aceite_manual_solicitacao(
 
     # Estorna o Humiat sem apagar o extrato. Gratuitos e pendentes apenas voltam
     # a ficar disponíveis; se houve débito comprado, registramos movimento positivo.
-    if item.humiat_processado:
+    if item.humiat_processado and not item.transferencia_origem_id:
         custo = max(0, int(item.humiat_custo or 0))
         if item.humiat_status == "debitado" and custo > 0:
             estorno_existente = db.query(HumiatMovimento).filter(
@@ -17762,6 +17797,10 @@ def salvar_solicitacao_completa(
         raise HTTPException(404)
     _proteger_edicao_repasse(item)
     data_anterior_contrato = item.data_evento
+    assinatura_anterior = None
+    if item.transferencia_origem_id and item.status in STATUS_ESTOQUE_RESERVANTES:
+        _bloquear_estoque_antes_de_reservar(db, empresa.id)
+        assinatura_anterior = _assinatura_estoque_edicao(db, item)
 
     produtos = db.query(ProdutoServico).filter_by(empresa_id=empresa.id, ativo=True).order_by(ProdutoServico.nome).all()
     contratos = db.query(Contrato).filter_by(empresa_id=empresa.id, ativo=True).order_by(Contrato.nome).all()
@@ -17955,6 +17994,9 @@ def salvar_solicitacao_completa(
             except (TypeError, ValueError):
                 qtd = 0
             db.add(SolicitacaoRecurso(empresa_id=empresa.id, solicitacao_id=item.id, item_estoque_id=rid, quantidade=max(0, qtd) if ativo else 0))
+
+    if assinatura_anterior is not None and assinatura_anterior != _assinatura_estoque_edicao(db, item):
+        _validar_estoque_antes_de_confirmar(db, empresa, item)
 
     if item.status == "aguardando_nova_data":
         retirar_solicitacao_da_operacao(db, item)
@@ -26996,6 +27038,7 @@ def opcionais_cliente(slug: str, solicitacao_id: str, request: Request,
     catalogo = _catalogo_opcionais_contrato(db, empresa, item)
     pago = float(db.query(func.coalesce(func.sum(Pagamento.valor), 0)).filter_by(
         empresa_id=empresa.id, solicitacao_id=item.id).scalar() or 0)
+    pago = _total_pagamentos_com_repasse(db, item, pago)
     return templates.TemplateResponse("publico/opcionais_contrato.html", {
         "request": request, "empresa": empresa, "item": item, **catalogo,
         "pode_alterar_retirada": _pode_mudar_retirada_apos_aceite(item),
@@ -27049,6 +27092,7 @@ async def salvar_opcionais_cliente(slug: str, solicitacao_id: str, request: Requ
             return RedirectResponse(base_url+"?erro=retirada_concluida", status_code=303)
     pago = float(db.query(func.coalesce(func.sum(Pagamento.valor), 0)).filter_by(
         empresa_id=empresa.id, solicitacao_id=item.id).scalar() or 0)
+    pago = _total_pagamentos_com_repasse(db, item, pago)
     subtrair = sum(float(x.valor_total or 0) for x in retirar)
     adicionar = sum(float(o.valor or 0) * max(1, int(o.quantidade or 1)) for o in acrescentar)
     # Só altera a parcela equipamentos/opcionais, sem recalcular o frete nem
@@ -27497,6 +27541,8 @@ def cancelar_contrato(slug: str, solicitacao_id: str, db: Session = Depends(get_
     if item.status != "cancelado_cliente":
         item.status = "cancelado_cliente"
         item.cancelado_em = agora_utc()
+        if item.transferencia_origem_id:
+            retirar_solicitacao_da_operacao(db, item)
         db.commit()
     return RedirectResponse(f"/e/{slug}/obrigado/{_ref_publica(db, item)}", status_code=303)
 
@@ -27513,6 +27559,7 @@ def aceitar_contrato(
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
     if not empresa or not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     if aceite != "sim":
         return RedirectResponse(f"/e/{slug}/contrato/{_ref_publica(db, item)}?erro=aceite", status_code=303)
 

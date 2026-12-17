@@ -142,6 +142,12 @@
   </div>
 </section>
 
+{% if item.transferencia_origem_id %}
+<div class="box" id="transferencia-contrato">
+  <b>Contrato recebido por repasse total</b>
+  <p class="texto-discreto">O contrato vigente pode ser editado pela empresa de destino. O vínculo financeiro com a origem permanece registrado.</p>
+</div>
+{% else %}
 <details id="transferencia-contrato" class="accordion transferencia-contrato" {% if diagnostico_repasse or request.query_params.get("repasse_validado") or request.query_params.get("erro") %}open{% endif %}>
   <summary>
     <span>Transferência para outra empresa</span>
@@ -232,6 +238,7 @@
     </p>
   {% endif %}
 </details>
+{% endif %}
 
 {% if pre_reserva_vitrine or pre_reserva_vitrine_aprovada %}
 {# A ação da pré-reserva já foi exibida acima. #}
