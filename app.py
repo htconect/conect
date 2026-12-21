@@ -27371,6 +27371,45 @@ def nova_reserva_pelo_contrato(slug: str, referencia: str, request: Request, db:
     return _lembrar_resposta(RedirectResponse(f"/e/{slug}", status_code=303), db, empresa, item)
 
 
+def _opcoes_caixinha_arredondada(saldo_centavos):
+    """Sugere totais arredondados; somente a diferença é contribuição voluntária."""
+    saldo_centavos = max(0, int(saldo_centavos or 0))
+    if not saldo_centavos:
+        totais = [500, 1000, 2000]
+    else:
+        arredondado = (saldo_centavos // 500 + 1) * 500
+        primeiro_inteiro = (saldo_centavos // 100 + 1) * 100
+        totais = list(range(primeiro_inteiro, arredondado + 1, 100))
+        # Perto do múltiplo de cinco, use também meios/quartos de real
+        # para oferecer alternativas menores quando existirem.
+        for passo in (50, 25, 10):
+            if len(totais) >= 3:
+                break
+            primeiro = (saldo_centavos // passo + 1) * passo
+            totais = sorted(set(totais).union(range(primeiro, arredondado + 1, passo)))
+        if len(totais) > 3:
+            totais = [totais[0], totais[len(totais) // 2], totais[-1]]
+    return [{
+        "total_centavos": total,
+        "caixinha_centavos": total - saldo_centavos,
+        "arredondado": bool(saldo_centavos and total == totais[-1]),
+    } for total in totais if total > saldo_centavos]
+
+
+def _caixinha_contrato_ja_paga(db, empresa_id, solicitacao_id):
+    online = db.query(InfinitePayCobranca.id).filter(
+        InfinitePayCobranca.empresa_id == empresa_id,
+        InfinitePayCobranca.solicitacao_id == solicitacao_id,
+        InfinitePayCobranca.status == "PAGO", InfinitePayCobranca.caixinha_centavos > 0,
+    ).first()
+    if online:
+        return True
+    return db.query(Pagamento.id).filter(
+        Pagamento.empresa_id == empresa_id, Pagamento.solicitacao_id == solicitacao_id,
+        Pagamento.caixinha_centavos > 0,
+    ).first() is not None
+
+
 def _dados_publicos_avaliacao(db, slug, referencia):
     if str(referencia).isdigit():
         raise HTTPException(404)
@@ -27399,9 +27438,8 @@ def avaliacao_cliente(slug: str, solicitacao_id: str, request: Request, etapa: s
     saldo = _saldo_contrato(item)
     ref = _ref_publica(db, item)
     pagina = f"/e/{slug}/contrato/{ref}"
-    caixa_paga = db.query(InfinitePayCobranca.id).filter(
-        InfinitePayCobranca.empresa_id == empresa.id, InfinitePayCobranca.solicitacao_id == item.id,
-        InfinitePayCobranca.status == "PAGO", InfinitePayCobranca.caixinha_centavos > 0).first() is not None
+    caixa_paga = _caixinha_contrato_ja_paga(db, empresa.id, item.id)
+    saldo_centavos = _centavos_pagamento(saldo)
     habilitada = _infinitepay_habilitada(empresa)
     pendente = _infinitepay_cobranca_pendente_ativa(db, empresa.id, item.id) if habilitada else None
     entrega = db.query(Agenda).filter_by(empresa_id=empresa.id, solicitacao_id=item.id, tipo_evento="entrega").first()
@@ -27410,6 +27448,8 @@ def avaliacao_cliente(slug: str, solicitacao_id: str, request: Request, etapa: s
         "avaliacao": avaliacao, "mostrar_avaliacao": avaliacao is None and etapa != "caixinha",
         "entregue": bool(entrega and entrega.status_operacional == "concluido"),
         "saldo": saldo, "habilitada": habilitada, "caixa_paga": caixa_paga, "pendente": pendente,
+        "saldo_centavos": saldo_centavos,
+        "opcoes_caixinha": _opcoes_caixinha_arredondada(saldo_centavos),
         "saldo_pendente": _principal_cobranca_centavos(pendente) / 100.0 if pendente else 0,
         "caixinha_pendente": int(pendente.caixinha_centavos or 0) / 100.0 if pendente else 0,
     }, headers={"Cache-Control": "no-store, private"})
@@ -28107,6 +28147,7 @@ def infinitepay_criar_checkout(
     db: Session = Depends(get_db),
     fluxo_avaliacao: str = Form(""),
     caixinha_valor: str = Form(""),
+    saldo_exibido_centavos: str = Form(""),
 ):
     empresa = db.query(Empresa).filter_by(slug=slug, ativa=True).first()
     item = _solicitacao_publica_por_ref(db, empresa, solicitacao_id)
@@ -28130,6 +28171,10 @@ def infinitepay_criar_checkout(
     pagina = f"/e/{slug}/contrato/{ref}"
     if fluxo and not contrato_aprovado_para_operacao(item):
         raise HTTPException(409, "Esta reserva não está disponível para avaliação ou caixinha.")
+    if fluxo and isinstance(saldo_exibido_centavos, str) and saldo_exibido_centavos:
+        if (not saldo_exibido_centavos.isdigit()
+                or int(saldo_exibido_centavos) != _centavos_pagamento(saldo)):
+            return RedirectResponse(pagina + "/avaliacao?etapa=caixinha&saldo_atualizado=1", status_code=303)
     try:
         caixinha_centavos = _centavos_caixinha(caixinha_valor) if fluxo else 0
     except ValueError as exc:
@@ -28158,10 +28203,7 @@ def infinitepay_criar_checkout(
             "detalhe": "Para evitar cobrança em duplicidade, desabilite a cobrança anterior antes de gerar outra para o saldo restante.",
         }, status_code=409, headers={"Cache-Control": "no-store"})
 
-    if caixinha_centavos and db.query(InfinitePayCobranca.id).filter(
-            InfinitePayCobranca.empresa_id == empresa.id,
-            InfinitePayCobranca.solicitacao_id == item.id,
-            InfinitePayCobranca.status == "PAGO", InfinitePayCobranca.caixinha_centavos > 0).first():
+    if caixinha_centavos and _caixinha_contrato_ja_paga(db, empresa.id, item.id):
         raise HTTPException(409, "Já existe uma caixinha paga neste contrato. Não é necessário contribuir novamente.")
 
     tipo = str(tipo_pagamento or "").strip().lower()

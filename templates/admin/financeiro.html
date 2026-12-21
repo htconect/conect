@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body_class %}tela-financeiro-desktop{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="/static/css/financeiro.css?v=20261213-1270">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="/static/css/financeiro.css?v=20261221-1280">{% endblock %}
 {% block conteudo %}
 <section class="financeiro-novo">
   <div class="financeiro-cabecalho">
@@ -12,7 +12,9 @@
       </div>
     </div>
     <div class="financeiro-topo-acoes">
-      <a href="/painel/financeiro/caixinha" class="btn-evolucao-financeira"><i class="bi bi-heart-fill"></i> Caixinha da equipe</a>
+      <a href="/painel/financeiro/caixinha" class="btn-evolucao-financeira btn-caixinha-topo" title="Caixinha reservada da equipe · Saldo livre dos bancos: R$ {{ saldo_livre|moeda_br }}">
+        <i class="bi bi-heart-fill" aria-hidden="true"></i><span>Caixinha da equipe</span><b class="caixinha-valor-topo">R$ {{ caixinha_custodia|moeda_br }}</b>
+      </a>
       <a href="/painel/evolucao-financeira" class="btn-evolucao-financeira"><i class="bi bi-graph-up-arrow"></i> Evolução</a>
       <div class="relatorio-topo">
         <span>Relatório {{ mes_cards_inicio.strftime('%m/%Y') }}</span>
@@ -71,10 +73,9 @@
         <span class="indicador-icone"><i class="bi bi-bank" aria-hidden="true"></i></span>
         <div><small>Total de todos os bancos</small><b>R$ {{ saldo_todos|moeda_br }}</b><em>Soma de todas as contas</em></div>
       </div>
-      <div class="indicador-card indicador-contas"><span class="indicador-icone"><i class="bi bi-heart"></i></span><div><small>Caixinha reservada</small><b>R$ {{ caixinha_custodia|moeda_br }}</b><em>Saldo livre dos bancos: R$ {{ saldo_livre|moeda_br }}</em></div><a href="/painel/financeiro/caixinha" title="Consultar caixinha"><i class="bi bi-eye"></i></a></div>
-      <div class="indicador-card indicador-contas">
+      <div class="indicador-card indicador-contas indicador-saldo-projetado" title="Saldo livre de todos os bancos (R$ {{ saldo_livre|moeda_br }}) + a receber (R$ {{ total_receber_posicao|moeda_br }}) − a pagar (R$ {{ total_pagar_posicao|moeda_br }})">
         <span class="indicador-icone"><i class="bi bi-graph-up-arrow" aria-hidden="true"></i></span>
-        <div><small>Saldo projetado</small><b>R$ {{ saldo_projetado_posicao|moeda_br }}</b><em>Banco livre + receber − pagar</em></div>
+        <div><small>Saldo projetado</small><b class="{{ 'positivo' if saldo_projetado_posicao >= 0 else 'negativo' }}">R$ {{ saldo_projetado_posicao|moeda_br }}</b><em>Banco livre + receber − pagar</em></div>
       </div>
     </div>
   </div>

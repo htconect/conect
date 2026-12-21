@@ -7,7 +7,12 @@
 .avaliacao-estrelas span{display:block;color:#cbd5e1;font-size:2.8rem;line-height:1;padding:4px}.avaliacao-estrelas .marcada span{color:#e6a400}
 .avaliacao-estrelas input:focus-visible+span{outline:2px solid #2563eb;border-radius:8px}
 .caixinha-opcoes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
-.caixinha-opcoes button{padding:12px 6px;min-height:42px}.caixinha-resumo{border-top:1px solid #dbe3ee;margin:18px 0;padding-top:10px}
+ .caixinha-opcoes button{padding:9px 5px;min-height:70px;height:auto!important;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;white-space:normal;line-height:1.25}
+.caixinha-opcoes button small{font-size:.72rem;font-weight:500;color:inherit}
+.caixinha-opcoes button[aria-pressed="true"],#formCaixinha [data-caixinha-valor="0"][aria-pressed="true"]{border:2px solid #2563eb!important;background:#eaf2ff!important;color:#154b9a!important}
+.caixinha-opcoes button b{font-size:1rem}
+@media(max-width:360px){.caixinha-opcoes{grid-template-columns:1fr}.caixinha-opcoes button{min-height:46px;flex-direction:row;flex-wrap:wrap;gap:8px}}
+.caixinha-resumo{border-top:1px solid #dbe3ee;margin:18px 0;padding-top:10px}
 .caixinha-resumo div{display:flex;justify-content:space-between;gap:12px;margin:7px 0}.caixinha-total{font-size:1.2rem;font-weight:800}
 .avaliacao-wrap .largura-total{display:block;width:100%;text-align:center;margin:10px 0}
 </style>
@@ -31,6 +36,7 @@
     {% else %}
       {% if avaliacao %}<p class="texto-discreto">⭐ {{ avaliacao.nota }}/5 · Obrigado pela sua avaliação!</p>{% endif %}
       <h1>{% if saldo > 0.009 %}Pagamento do saldo{% else %}Caixinha da equipe{% endif %}</h1>
+      {% if request.query_params.get('saldo_atualizado') == '1' %}<div class="aviso" role="status">O saldo mudou. Confira as novas opções antes de continuar.</div>{% endif %}
       {% if pendente %}
         <div class="aviso"><b>Pagamento em andamento</b><p>Continue a cobrança existente para evitar duplicidade.</p></div>
         <div class="caixinha-resumo">
@@ -46,18 +52,26 @@
       {% elif caixa_paga and saldo <= 0.009 %}
         <p>Seu contrato está quitado e sua contribuição já foi registrada. Muito obrigado!</p>
       {% else %}
-        <form method="post" action="/e/{{ empresa.slug }}/pagamento/{{ item.public_token }}/infinitepay" id="formCaixinha" data-saldo-centavos="{{ (saldo * 100)|round|int }}">
+        <form method="post" action="/e/{{ empresa.slug }}/pagamento/{{ item.public_token }}/infinitepay" id="formCaixinha" data-saldo-centavos="{{ saldo_centavos }}">
           <input type="hidden" name="tipo_pagamento" value="integral">
           <input type="hidden" name="fluxo_avaliacao" value="1">
+          <input type="hidden" name="saldo_exibido_centavos" value="{{ saldo_centavos }}">
           {% if not caixa_paga %}
           <h2>Gostou do atendimento? Valorize nossa equipe!</h2>
           <p class="texto-discreto">A caixinha é voluntária e destinada à equipe de entrega. Pague somente o saldo, se preferir.</p>
+          {% if saldo_centavos > 0 %}<p><b>Escolha um total arredondado</b></p>{% endif %}
           <div class="caixinha-opcoes">
-            {% for v in [5,10,20] %}<button type="button" class="botao secundario" data-caixinha-valor="{{ v }}">R$ {{ v }},00</button>{% endfor %}
+            {% for opcao in opcoes_caixinha %}
+            <button type="button" class="botao secundario" aria-pressed="false" data-caixinha-valor="{{ '%.2f'|format(opcao.caixinha_centavos / 100) }}">
+              {% if opcao.arredondado %}<small>Arredondar para</small>{% endif %}
+              <b>R$ {{ (opcao.total_centavos / 100)|moeda_br }}</b>
+              {% if saldo_centavos > 0 %}<small>+ R$ {{ (opcao.caixinha_centavos / 100)|moeda_br }} de caixinha</small>{% endif %}
+            </button>
+            {% endfor %}
           </div>
           <label for="valorCaixinha">Valor da caixinha (R$)</label>
           <input name="caixinha_valor" id="valorCaixinha" type="number" min="0" max="9999999.99" step="0.01" inputmode="decimal" value="0" required>
-          <button type="button" class="botao secundario largura-total" data-caixinha-valor="0">Sem caixinha</button>
+          <button type="button" class="botao secundario largura-total" aria-pressed="true" data-caixinha-valor="0">{% if saldo_centavos > 0 %}Sem caixinha · R$ {{ saldo|moeda_br }}{% else %}Sem caixinha{% endif %}</button>
           {% else %}<p>Obrigado! Sua caixinha já foi registrada.</p><input type="hidden" name="caixinha_valor" value="0">{% endif %}
           <div class="caixinha-resumo">
             <div><span>Saldo do contrato</span><b>R$ {{ saldo|moeda_br }}</b></div>
@@ -85,6 +99,9 @@
  function atualizar(){
    const valor=Number(campo.value), valido=campo.validity.valid && Number.isFinite(valor) && valor>=0;
    const centavos=valido?Math.round(valor*100):0;
+   form.querySelectorAll('[data-caixinha-valor]').forEach(b=>{
+     b.setAttribute('aria-pressed', String(valido && Math.round(Number(b.dataset.caixinhaValor)*100)===centavos));
+   });
    document.getElementById('resumoCaixinha').textContent=brl(centavos);
    document.getElementById('totalCaixinha').textContent=brl(saldo+centavos);
    document.getElementById('continuarCaixinha').disabled=!valido||saldo+centavos<=0;

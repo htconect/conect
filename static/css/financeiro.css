@@ -2132,3 +2132,58 @@ body.tela-financeiro-desktop{overflow:hidden!important}
 .financeiro-novo .contrato-card .repasse-card-acoes{display:flex;flex:0 0 auto;flex-direction:column;gap:4px;margin-left:auto}
 .financeiro-novo .contrato-card .repasse-card-acoes .btn-ver-agenda-icone{width:27px!important;height:27px!important;min-width:27px!important;flex:0 0 27px!important}
 .financeiro-novo .contrato-card .repasse-card-acoes .btn-pagar-repasses{color:#067a35;border-color:#a7edba;background:#f0fdf4}
+
+/* 1.0.280 — Caixinha no topo e oito indicadores principais sem corte. */
+body.painel-interno.humiat-system-shell.tela-financeiro-desktop .financeiro-cabecalho{
+  height:auto!important;
+  min-height:52px!important;
+  flex:0 0 auto!important;
+  flex-wrap:wrap;
+}
+.financeiro-topo-acoes{flex-wrap:wrap;min-width:0}
+.btn-caixinha-topo .caixinha-valor-topo{
+  border-left:1px solid #cbdcf6;
+  padding-left:7px;
+  font-size:12px;
+  font-weight:750;
+  white-space:nowrap;
+  color:inherit;
+}
+.financeiro-resumo-linha{container-type:inline-size}
+body.painel-interno.humiat-system-shell.tela-financeiro-desktop .financeiro-resumo-linha{
+  height:auto!important;
+  overflow:visible!important;
+  flex:0 0 auto!important;
+}
+.financeiro-resumo{
+  min-width:0!important;
+  grid-template-columns:repeat(8,minmax(0,1fr))!important;
+}
+.financeiro-resumo .indicador-card>div{min-width:0;flex:1}
+body.painel-interno.humiat-system-shell.tela-financeiro-desktop .indicador-saldo-projetado{
+  background:#f0f9ff!important;
+  border-color:#92c5fa!important;
+}
+body.painel-interno.humiat-system-shell.tela-financeiro-desktop .indicador-saldo-projetado small{
+  font-weight:750!important;
+  color:#174b89!important;
+}
+@container (max-width:1300px){
+  .financeiro-resumo{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+}
+@container (max-width:675px){
+  .financeiro-resumo{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}
+@media(max-width:700px){
+  body.painel-interno.humiat-system-shell.tela-financeiro-desktop .financeiro-cabecalho{
+    display:flex!important;
+    gap:6px!important;
+    min-height:0!important;
+  }
+  .financeiro-cabecalho .financeiro-titulo{display:none}
+  .financeiro-topo-acoes{justify-content:flex-start}
+  body.painel-interno.humiat-system-shell.tela-financeiro-desktop .financeiro-resumo-linha{
+    grid-template-columns:minmax(0,1fr)!important;
+  }
+  .financeiro-resumo{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}
