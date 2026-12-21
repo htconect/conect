@@ -560,14 +560,16 @@
             {% set comp_pag = composicao_valores_contrato(a.solicitacao) %}
             <div class="box" style="margin:10px 0;padding:10px">
                 <div class="linha-local"><span>Equipamentos</span><b>R$ {{ comp_pag.equipamentos|moeda_br }}</b></div>
-                {% if comp_pag.cupom_codigo and comp_pag.desconto > 0 %}
-                <div class="linha-local"><span>Cupom {{ comp_pag.cupom_codigo }} ({{ comp_pag.cupom_rotulo }})</span><b>- R$ {{ comp_pag.desconto|moeda_br }}</b></div>
+                {% if comp_pag.cupom_codigo and comp_pag.desconto_cupom|default(comp_pag.desconto) > 0 %}
+                <div class="linha-local"><span>Cupom {{ comp_pag.cupom_codigo }} ({{ comp_pag.cupom_rotulo }})</span><b>- R$ {{ comp_pag.desconto_cupom|default(comp_pag.desconto)|moeda_br }}</b></div>
                 {% endif %}
+                {% if comp_pag.desconto_quitacao|default(0) > 0 %}<div class="linha-local"><span>Desconto de quitação</span><b>- R$ {{ comp_pag.desconto_quitacao|moeda_br }}</b></div>{% endif %}
                 <div class="linha-local"><span>Frete</span><b>R$ {{ comp_pag.frete|moeda_br }}</b></div>
                 <div class="linha-local"><span>Total</span><b>R$ {{ comp_pag.total|moeda_br }}</b></div>
             </div>
             <form method="post" action="/painel/solicitacao/{{ a.solicitacao_id }}/pagamento"
                   class="form-pagamento-operacao">
+                <small>PIX ou dinheiro: até R$ 5,00 de diferença na quitação vira desconto; excedente vai para a caixinha.</small>
                 <input type="hidden" name="retorno" value="{{ request.url }}">
                 <div class="linha">
                     <div>

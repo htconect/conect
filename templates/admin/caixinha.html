@@ -28,8 +28,8 @@
     </div>
   {% else %}<p>Não há contribuições registradas.</p>{% endfor %}
   </section>
-  <section class="box"><h2>Contribuições</h2><div style="overflow:auto"><table class="caixinha-tabela"><thead><tr><th>Crédito</th><th>Contrato</th><th>Recebida por</th><th>Equipe</th><th>Valor</th><th>Situação</th></tr></thead><tbody>
-  {% for h in historico %}<tr><td>{{ h.data.strftime('%d/%m/%Y') }}</td><td>#{{ h.contrato }}</td><td>{{ nomes.get(h.origem, 'Empresa') }}</td><td>{{ nomes.get(h.destino, 'Equipe') }}</td><td>R$ {{ (h.valor / 100)|moeda_br }}</td><td>{{ {'disponivel':'A repassar','futuro':'Aguardando crédito','repassado':'Repassado'}[h.status] }}</td></tr>{% else %}<tr><td colspan="6">Nenhuma contribuição.</td></tr>{% endfor %}
+  <section class="box"><h2>Contribuições</h2><div style="overflow:auto"><table class="caixinha-tabela"><thead><tr><th>Crédito</th><th>Contrato</th><th>Forma</th><th>Recebida por</th><th>Equipe</th><th>Valor</th><th>Situação</th></tr></thead><tbody>
+  {% for h in historico %}<tr><td>{{ h.data.strftime('%d/%m/%Y') }}</td><td>#{{ h.contrato }}</td><td>{{ h.forma|default("InfinitePay") }}</td><td>{{ nomes.get(h.origem, 'Empresa') }}</td><td>{{ nomes.get(h.destino, 'Equipe') }}</td><td>R$ {{ (h.valor / 100)|moeda_br }}</td><td>{{ {'disponivel':'A repassar','futuro':'Aguardando crédito','repassado':'Repassado'}[h.status] }}</td></tr>{% else %}<tr><td colspan="7">Nenhuma contribuição.</td></tr>{% endfor %}
   </tbody></table></div></section>
 </div>
 {% endblock %}

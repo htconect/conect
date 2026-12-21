@@ -877,6 +877,8 @@ def composicao_valores_contrato(item: Solicitacao) -> dict:
         else:
             desconto_manual = desconto_total
 
+    desconto_quitacao = max(float(getattr(item, "valor_desconto_quitacao", 0) or 0), 0.0)
+    desconto_total += desconto_quitacao
     frete = max(float(getattr(item, "valor_frete", 0) or 0), 0.0)
     horas_adicionais_valor = max(float(getattr(item, "valor_horas_adicionais", 0) or 0), 0.0)
     equipamentos = max(float(getattr(item, "valor_equipamentos", 0) or 0), 0.0)
@@ -891,7 +893,7 @@ def composicao_valores_contrato(item: Solicitacao) -> dict:
             equipamentos = max(float(getattr(item, "valor", 0) or 0) + desconto_total - frete - horas_adicionais_valor, 0.0)
     total = max(float(getattr(item, "valor", 0) or 0), 0.0)
     calculado = max(equipamentos - desconto_total + horas_adicionais_valor + frete, 0.0)
-    if total <= 0.009 and calculado > 0.009:
+    if total <= 0.009 and calculado > 0.009 and desconto_quitacao <= 0.009:
         total = calculado
     cupom_bruto = float(getattr(item, "cupom_percentual", 0) or 0)
     tipo = "fixo" if cupom_bruto < 0 else "percentual"
@@ -911,6 +913,7 @@ def composicao_valores_contrato(item: Solicitacao) -> dict:
         "desconto_cupom": round(desconto_cupom, 2),
         "desconto_manual": round(desconto_manual, 2),
         "desconto": round(desconto_total, 2),
+        "desconto_quitacao": round(desconto_quitacao, 2),
         "horas_adicionais": round(horas_adicionais_valor, 2),
         "frete": round(frete, 2),
         "total": round(total, 2),
@@ -1026,7 +1029,7 @@ def _aplicar_composicao_comercial(
     item.valor_desconto = desconto_total
     item.valor_frete = round(valor_frete, 2)
     item.valor_horas_adicionais = round(valor_horas, 2)
-    item.valor = total
+    item.valor = round(max(total - float(getattr(item, "valor_desconto_quitacao", 0) or 0), 0), 2)
 
 
 def pagamento_sem_conciliar(item) -> bool:
@@ -1402,7 +1405,7 @@ def recalcular_valores_reservas(db: Session):
         desconto_cupom = _calcular_desconto_cupom(subtotal, cupom_snapshot)
         desconto_manual = min(max(float(getattr(item, "valor_desconto_manual", 0) or 0), 0.0), max(subtotal - desconto_cupom, 0.0))
         desconto = round(min(subtotal, desconto_cupom + desconto_manual), 2)
-        total_final = _total_pedido_frete_unico(subtotal, desconto, horas, frete)
+        total_final = round(max(_total_pedido_frete_unico(subtotal, desconto, horas, frete) - float(getattr(item, "valor_desconto_quitacao", 0) or 0), 0), 2)
         antes = (
             round(float(getattr(item, "valor_equipamentos", 0) or 0), 2),
             round(float(getattr(item, "valor_desconto", 0) or 0), 2),
@@ -2104,9 +2107,13 @@ def linhas_informacoes_preenchidas_contrato(item: Solicitacao, formato: str = "t
     add(linhas, "Equipamentos", f"R$ {moeda_br(comp['equipamentos_sem_opcionais'])}")
     if comp["opcionais"] > 0:
         add(linhas, "Opcionais", f"R$ {moeda_br(comp['opcionais'])}")
-    if comp["cupom_codigo"] and comp["desconto"] > 0:
+    if comp["cupom_codigo"] and comp["desconto_cupom"] > 0:
         add(linhas, "Cupom", f"{comp['cupom_codigo']} ({comp['cupom_rotulo']})")
-        add(linhas, "Desconto", f"- R$ {moeda_br(comp['desconto'])}")
+        add(linhas, "Desconto cupom", f"- R$ {moeda_br(comp['desconto_cupom'])}")
+    if comp["desconto_manual"] > 0:
+        add(linhas, "Desconto manual", f"- R$ {moeda_br(comp['desconto_manual'])}")
+    if comp.get("desconto_quitacao", 0) > 0:
+        add(linhas, "Desconto de quitação", f"- R$ {moeda_br(comp['desconto_quitacao'])}")
     add(linhas, "Frete", f"R$ {moeda_br(comp['frete'])}")
     add(linhas, "Valor total", f"R$ {moeda_br(comp['total'])}")
     add(linhas, "Valor recebido", f"R$ {moeda_br(item.valor_pago or 0)}")
@@ -2201,7 +2208,9 @@ def _resumo_reserva_whatsapp(empresa: Empresa, item: Solicitacao, itens_reserva)
             desconto.append(f"*Desconto manual:* - R$ {moeda_br(comp['desconto_manual'])}")
         if comp['desconto_cupom'] > 0.009:
             desconto.append(f"*Desconto cupom:* - R$ {moeda_br(comp['desconto_cupom'])}")
-        if not (comp['desconto_cupom'] > 0.009 or comp['desconto_manual'] > 0.009):
+        if comp.get('desconto_quitacao', 0) > 0.009:
+            desconto.append(f"*Desconto de quitação:* - R$ {moeda_br(comp['desconto_quitacao'])}")
+        if not (comp['desconto_cupom'] > 0.009 or comp['desconto_manual'] > 0.009 or comp.get('desconto_quitacao', 0) > 0.009):
             desconto.append(f"*Desconto:* - R$ {moeda_br(comp['desconto'])}")
         linhas.append(' | '.join(desconto))
 
@@ -4793,6 +4802,29 @@ def _garantir_schema_avaliacao_caixinha(bind):
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_infinitepay_caixinha_empresa ON infinitepay_cobrancas (caixinha_empresa_id) WHERE caixinha_centavos > 0"))
 
 
+def _garantir_schema_pagamento_quitacao(bind):
+    with bind.begin() as conn:
+        if bind.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812279)"))
+        campos = {
+            "solicitacoes": {"valor_desconto_quitacao": "FLOAT NOT NULL DEFAULT 0"},
+            "pagamentos": {
+                "desconto_quitacao_centavos": "INTEGER NOT NULL DEFAULT 0",
+                "caixinha_centavos": "INTEGER NOT NULL DEFAULT 0",
+                "caixinha_empresa_id": "INTEGER REFERENCES empresas(id)",
+                "caixinha_repasse_id": "INTEGER REFERENCES caixinha_repasses(id)",
+            },
+        }
+        for tabela, definicoes in campos.items():
+            existentes = {c["name"] for c in inspect(conn).get_columns(tabela)}
+            for nome, definicao in definicoes.items():
+                if nome not in existentes:
+                    conn.execute(text(f"ALTER TABLE {tabela} ADD COLUMN {nome} {definicao}"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pagamentos_caixinha_repasse ON pagamentos (caixinha_repasse_id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pagamentos_caixinha_empresa ON pagamentos (caixinha_empresa_id) WHERE caixinha_centavos > 0"))
+
+
 def _garantir_schema_financeiro_simplificado(bind):
     """Acrescenta o modo por empresa, sem alterar o financeiro existente."""
     with bind.begin() as conn:
@@ -4941,6 +4973,7 @@ def startup():
             _garantir_schema_financeiro_simplificado(engine)
             _garantir_schema_idempotencia_infinitepay(engine)
             _garantir_schema_avaliacao_caixinha(engine)
+            _garantir_schema_pagamento_quitacao(engine)
             _garantir_schema_recursos_compartilhados(engine)
             _garantir_schema_combos_periodo(engine)
             break
@@ -10398,7 +10431,7 @@ def _erro_bloqueio_produto(db: Session, empresa_id: int, produto: ProdutoServico
     bloqueio = bloqueios.get(produto_id)
     if bloqueio:
         detalhe = f" ({bloqueio.descricao})" if bloqueio.descricao else ""
-        return f"{produto.nome} está bloqueado para aluguel em {data_consulta:%d/%m/%Y}{detalhe}."
+        return f"{produto.nome} está bloqueado para aluguel em {data_consulta:%d/%m/%Y}{detalhe}. Consulte Bloqueios > Por equipamento (bloqueio #{bloqueio.id})."
     return None
 
 
@@ -12055,15 +12088,29 @@ def painel_bloqueios(request: Request, db: Session = Depends(get_db), empresa: E
     pode_equipamentos = acesso_total or bool(acessos.get("cadastros"))
     if not (pode_geral or pode_equipamentos):
         raise HTTPException(403, "Sem permissão para gerenciar bloqueios.")
-    hoje = date.today()
-    bloqueios_gerais = (db.query(BloqueioData)
-        .filter(BloqueioData.empresa_id == empresa.id,
-                BloqueioData.ativo.is_(True), BloqueioData.data_fim >= hoje)
+    hoje = hoje_financeiro_brasil()
+    filtro = request.query_params.get("periodo", "todos")
+    if filtro not in {"todos", "vigentes", "passados"}:
+        filtro = "todos"
+    data_busca = request.query_params.get("data", "")
+    try:
+        dia = date.fromisoformat(data_busca) if data_busca else None
+    except ValueError:
+        dia = None
+    def aplicar_filtro(query, modelo):
+        if filtro == "vigentes":
+            query = query.filter(modelo.data_fim >= hoje)
+        elif filtro == "passados":
+            query = query.filter(modelo.data_fim < hoje)
+        if dia:
+            query = query.filter(modelo.data_inicio <= dia, modelo.data_fim >= dia)
+        return query
+    bloqueios_gerais = (aplicar_filtro(db.query(BloqueioData)
+        .filter(BloqueioData.empresa_id == empresa.id, BloqueioData.ativo.is_(True)), BloqueioData)
         .order_by(BloqueioData.data_inicio.asc(), BloqueioData.id.asc()).all()) if pode_geral else []
-    bloqueios_produtos = (db.query(BloqueioProduto)
+    bloqueios_produtos = (aplicar_filtro(db.query(BloqueioProduto)
         .options(selectinload(BloqueioProduto.produto))
-        .filter(BloqueioProduto.empresa_id == empresa.id,
-                BloqueioProduto.ativo.is_(True), BloqueioProduto.data_fim >= hoje)
+        .filter(BloqueioProduto.empresa_id == empresa.id, BloqueioProduto.ativo.is_(True)), BloqueioProduto)
         .order_by(BloqueioProduto.data_inicio.asc(), BloqueioProduto.id.asc()).all()) if pode_equipamentos else []
     produtos = (db.query(ProdutoServico)
         .filter(ProdutoServico.empresa_id == empresa.id, ProdutoServico.ativo.is_(True))
@@ -12072,7 +12119,8 @@ def painel_bloqueios(request: Request, db: Session = Depends(get_db), empresa: E
         "request": request, "empresa": empresa,
         "pode_geral": pode_geral, "pode_equipamentos": pode_equipamentos,
         "bloqueios_gerais": bloqueios_gerais, "bloqueios_produtos": bloqueios_produtos,
-        "produtos": produtos, "hoje_iso": hoje.isoformat(),
+        "produtos": produtos, "hoje_iso": hoje.isoformat(), "hoje": hoje,
+        "filtro_periodo": filtro, "data_busca": dia.isoformat() if dia else "",
         "salvo": request.query_params.get("salvo", ""),
         "erro": request.query_params.get("erro", ""),
     })
@@ -15589,7 +15637,7 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
         "local_cidade", "local_estado", "local_cep", "local_nome", "local_responsavel_nome",
         "local_responsavel_telefone", "retirada_responsavel_nome", "retirada_responsavel_telefone",
         "acesso_local", "valor", "valor_equipamentos", "cupom_codigo", "cupom_percentual",
-        "valor_desconto", "valor_frete", "sinal", "valor_pago", "sinal_recebido", "pagamento_confirmado_em",
+        "valor_desconto", "valor_desconto_manual", "valor_desconto_cupom", "valor_desconto_quitacao", "valor_frete", "sinal", "valor_pago", "sinal_recebido", "pagamento_confirmado_em",
         "observacoes", "status", "aceite_em", "aprovado_em", "contrato_enviado_em",
         "responsavel_contrato", "responsavel_operacao", "duracao_contratada_minutos", "tipo_evento_comercial",
     )
@@ -16690,7 +16738,7 @@ async def preparar_contrato(
         if pid in bloqueios_dia and (item.data_evento != data_anterior_contrato or pid not in ids_anteriores):
             produto_bloqueado = db.get(ProdutoServico, pid)
             nome = produto_bloqueado.nome if produto_bloqueado else "Equipamento"
-            raise HTTPException(409, f"{nome} está bloqueado para aluguel em {item.data_evento:%d/%m/%Y}.")
+            raise HTTPException(409, f"{nome} está bloqueado para aluguel em {item.data_evento:%d/%m/%Y}. Consulte Bloqueios e filtre essa data.")
     assinatura_nova = []
 
     # Regrava os itens da reserva para permitir vários produtos/serviços.
@@ -18538,7 +18586,7 @@ def melhores_vinculos_financeiros(data_lanc, texto_lanc, valor_lanc, pagamentos,
     for p in pagamentos:
         nome = texto_normalizado_financeiro(
             getattr(p.solicitacao.cliente, "nome", "")) if p.solicitacao and p.solicitacao.cliente else ""
-        diff_valor = abs(float(valor_lanc or 0) - float(p.valor or 0))
+        diff_valor = abs(float(valor_lanc or 0) - _valor_recebido_pagamento(p))
         diff_dias = abs((data_lanc - p.data_pagamento).days) if data_lanc and p.data_pagamento else 99
         nome_score = SequenceMatcher(None, hist, nome).ratio() if nome else 0
         if nome and nome in hist:
@@ -19646,13 +19694,35 @@ def _consulta_caixinhas(db, empresa_id, custodia=False):
     )
 
 
-def _saldo_caixinha_custodia(db, empresa_id, hoje):
+def _consulta_caixinhas_manuais(db, empresa_id, custodia=False):
+    p = Pagamento
+    return db.query(p, p.data_pagamento).filter(
+        p.caixinha_centavos > 0,
+        p.empresa_id == empresa_id if custodia else
+        or_(p.empresa_id == empresa_id, p.caixinha_empresa_id == empresa_id)
+    )
+
+
+def _saldo_caixinha_custodia(db, empresa_id, hoje, somente_em_conta=False):
     c = InfinitePayCobranca
-    return float(db.query(func.coalesce(func.sum(c.caixinha_centavos), 0)).join(
+    online = float(db.query(func.coalesce(func.sum(c.caixinha_centavos), 0)).join(
         LancamentoManualFinanceiro, LancamentoManualFinanceiro.id == c.caixinha_lancamento_id
     ).filter(c.empresa_id == empresa_id, c.status == "PAGO", c.caixinha_centavos > 0,
              c.caixinha_repasse_id.is_(None), LancamentoManualFinanceiro.data <= hoje
     ).scalar() or 0) / 100
+    manuais = db.query(func.coalesce(func.sum(Pagamento.caixinha_centavos), 0)).filter(
+        Pagamento.empresa_id == empresa_id, Pagamento.caixinha_centavos > 0,
+        Pagamento.caixinha_repasse_id.is_(None), Pagamento.data_pagamento <= hoje
+    )
+    if somente_em_conta:
+        manuais = manuais.filter(or_(
+            select(LancamentoBanco.id).where(LancamentoBanco.empresa_id == empresa_id,
+                LancamentoBanco.pagamento_id == Pagamento.id, LancamentoBanco.data <= hoje).exists(),
+            select(LancamentoManualFinanceiro.id).where(LancamentoManualFinanceiro.empresa_id == empresa_id,
+                LancamentoManualFinanceiro.pagamento_id == Pagamento.id, LancamentoManualFinanceiro.tipo == "real",
+                LancamentoManualFinanceiro.data <= hoje).exists(),
+        ))
+    return online + float(manuais.scalar() or 0) / 100
 
 
 @app.get("/painel/financeiro/caixinha", response_class=HTMLResponse)
@@ -19662,6 +19732,8 @@ def financeiro_caixinha(request: Request, db: Session = Depends(get_db),
         raise HTTPException(403, "Usuário sem permissão para visualizar o financeiro.")
     hoje = hoje_financeiro_brasil()
     registros = _consulta_caixinhas(db, empresa.id).order_by(InfinitePayCobranca.pago_em.desc()).all()
+    registros += _consulta_caixinhas_manuais(db, empresa.id).all()
+    registros.sort(key=lambda linha: linha[1], reverse=True)
     grupos = {}
     historico = []
     for c, credito in registros:
@@ -19670,7 +19742,8 @@ def financeiro_caixinha(request: Request, db: Session = Depends(get_db),
         campo = "repassado" if c.caixinha_repasse_id else ("disponivel" if credito <= hoje else "futuro")
         g[campo] += c.caixinha_centavos
         historico.append({"contrato": c.solicitacao_id, "data": credito, "valor": c.caixinha_centavos,
-                          "origem": chave[0], "destino": chave[1], "status": campo})
+                          "origem": chave[0], "destino": chave[1], "status": campo,
+                          "forma": c.forma_pagamento if isinstance(c, Pagamento) else "InfinitePay"})
     ids = {i for chave in grupos for i in chave if i}
     nomes = {e.id: e.nome for e in db.query(Empresa).filter(Empresa.id.in_(ids)).all()} if ids else {}
     contas = db.query(ContaFinanceira).filter_by(empresa_id=empresa.id, ativa=True).order_by(ContaFinanceira.id).all()
@@ -19700,6 +19773,11 @@ def financeiro_caixinha_repasse(request: Request, destino_id: int = Form(...), c
         c.caixinha_empresa_id == destino_id, c.caixinha_repasse_id.is_(None),
         LancamentoManualFinanceiro.data <= hoje
     ).order_by(c.id).with_for_update(of=c).all()
+    p = Pagamento
+    linhas += _consulta_caixinhas_manuais(db, empresa.id, custodia=True).filter(
+        p.caixinha_empresa_id == destino_id, p.caixinha_repasse_id.is_(None),
+        p.data_pagamento <= hoje
+    ).order_by(p.id).with_for_update(of=p).all()
     total = sum(x.caixinha_centavos for x, _ in linhas)
     if not linhas or total != total_centavos:
         raise HTTPException(409, "O saldo mudou ou já foi repassado. Atualize a caixinha.")
@@ -20110,8 +20188,15 @@ def financeiro(
     creditos_pendentes = _creditos_infinitepay_pendentes(db, empresa.id, hoje, [c.id for c in contas])
     ids_creditos_pendentes = {l.id for l in creditos_pendentes}
     total_creditos_pendentes = sum(float(l.valor or 0) for l in creditos_pendentes)
-    entradas = sum(float(l.valor or 0) for l in banco_cards if (l.valor or 0) > 0) + sum(
-        float(l.valor or 0) for l in manuais_cards if l.tipo == "real" and l.categoria != "caixinha" and (l.valor or 0) > 0
+    ids_pagamentos_movimentos = {l.pagamento_id for l in banco_cards + manuais_cards if l.pagamento_id}
+    gorjetas_movimentos = dict(db.query(Pagamento.id, Pagamento.caixinha_centavos).filter(
+        Pagamento.empresa_id == empresa.id, Pagamento.id.in_(ids_pagamentos_movimentos),
+        Pagamento.caixinha_centavos > 0
+    ).all()) if ids_pagamentos_movimentos else {}
+    def entrada_sem_caixinha(l):
+        return max(float(l.valor or 0) - int(gorjetas_movimentos.get(l.pagamento_id, 0) or 0) / 100, 0)
+    entradas = sum(entrada_sem_caixinha(l) for l in banco_cards if (l.valor or 0) > 0) + sum(
+        entrada_sem_caixinha(l) for l in manuais_cards if l.tipo == "real" and l.categoria != "caixinha" and (l.valor or 0) > 0
         and l.id not in ids_creditos_pendentes)
     saidas = sum(abs(float(l.valor or 0)) for l in banco_cards if (l.valor or 0) < 0) + sum(
         abs(float(l.valor or 0)) for l in manuais_cards if l.tipo == "real" and l.categoria != "caixinha" and (l.valor or 0) < 0)
@@ -20579,7 +20664,8 @@ def financeiro(
         + total_organiza_pagar_posicao
     )
     caixinha_custodia = _saldo_caixinha_custodia(db, empresa.id, hoje)
-    saldo_projetado_posicao = saldo_todos - caixinha_custodia + total_receber_posicao - total_pagar_posicao
+    caixinha_em_conta = _saldo_caixinha_custodia(db, empresa.id, hoje, somente_em_conta=True)
+    saldo_projetado_posicao = saldo_todos - caixinha_em_conta + total_receber_posicao - total_pagar_posicao
 
     return templates.TemplateResponse("admin/financeiro.html", {
         "request": request, "empresa": empresa, "contas": contas, "conta": conta,
@@ -20627,7 +20713,7 @@ def financeiro(
         "limite_importacao_utc": limite_importacao_banco_utc(hoje),
         "total_receber_posicao": total_receber_posicao, "total_pagar_posicao": total_pagar_posicao,
         "saldo_projetado_posicao": saldo_projetado_posicao,
-        "caixinha_custodia": caixinha_custodia, "saldo_livre": saldo_todos - caixinha_custodia,
+        "caixinha_custodia": caixinha_custodia, "saldo_livre": saldo_todos - caixinha_em_conta,
         "relatorio_semanal": relatorio_semanal, "relatorio_total": relatorio_total,
         "candidatos_vinculo": candidatos_vinculo,
         "candidatos_manual": candidatos_manual,
@@ -20721,9 +20807,16 @@ def _dados_relatorio_financeiro_categoria(
     banco = q_banco.order_by(LancamentoBanco.data.desc(), LancamentoBanco.ordem.asc(), LancamentoBanco.id.asc()).all()
     manuais = q_manual.order_by(LancamentoManualFinanceiro.data.desc(), LancamentoManualFinanceiro.ordem.asc(), LancamentoManualFinanceiro.id.asc()).all()
 
+    pagamentos_ids = {l.pagamento_id for l in banco + manuais if l.pagamento_id}
+    gorjetas = dict(db.query(Pagamento.id, Pagamento.caixinha_centavos).filter(
+        Pagamento.empresa_id == empresa_id, Pagamento.id.in_(pagamentos_ids), Pagamento.caixinha_centavos > 0
+    ).all()) if pagamentos_ids else {}
+    def valor_empresa(item):
+        valor = float(item.valor or 0)
+        return max(valor - int(gorjetas.get(item.pagamento_id, 0) or 0) / 100, 0) if valor > 0 else valor
     movimentos = []
     for item in banco:
-        valor = float(item.valor or 0)
+        valor = valor_empresa(item)
         origem = "Banco"
         if item.pagamento_id:
             origem = "Online / sistema"
@@ -20741,7 +20834,7 @@ def _dados_relatorio_financeiro_categoria(
             "saida": abs(valor) if valor < 0 else 0.0,
         })
     for item in manuais:
-        valor = float(item.valor or 0)
+        valor = valor_empresa(item)
         origem = "Lançamento manual"
         if item.pagamento_id:
             origem = "Pagamento / sistema"
@@ -22074,6 +22167,22 @@ def financeiro_desvincular_organiza_rateio(
     return RedirectResponse(request.headers.get("referer") or "/painel/financeiro", status_code=303)
 
 
+def _validar_vinculo_pagamento_caixinha(db, pagamento, lancamento, modelo):
+    if not int(getattr(pagamento, "caixinha_centavos", 0) or 0):
+        return
+    db.refresh(pagamento, with_for_update=True)
+    if lancamento.pagamento_id not in (None, pagamento.id):
+        raise HTTPException(409, "Desvincule o pagamento anterior do movimento.")
+    if _centavos_pagamento(lancamento.valor) != _centavos_pagamento(_valor_recebido_pagamento(pagamento)):
+        raise HTTPException(409, "Vincule o valor total recebido, incluindo aluguel e caixinha.")
+    for tipo in (LancamentoBanco, LancamentoManualFinanceiro):
+        q = db.query(tipo.id).filter(tipo.empresa_id == pagamento.empresa_id, tipo.pagamento_id == pagamento.id)
+        if tipo is modelo:
+            q = q.filter(tipo.id != lancamento.id)
+        if q.first():
+            raise HTTPException(409, "Este pagamento já está vinculado a outro movimento.")
+
+
 @app.post("/painel/financeiro/banco/{lancamento_id}/vincular")
 def financeiro_vincular_banco(
         request: Request,
@@ -22090,6 +22199,7 @@ def financeiro_vincular_banco(
         raise HTTPException(400, "Este movimento possui baixa de conta vinculada. Desvincule-a primeiro.")
     if db.query(VinculoOrganizaFinanceiro).filter(VinculoOrganizaFinanceiro.lancamento_banco_id == lanc.id).first():
         raise HTTPException(400, "Este movimento possui venda/manutenção vinculada. Desvincule-a primeiro.")
+    _validar_vinculo_pagamento_caixinha(db, pagamento, lanc, LancamentoBanco)
     lanc.pagamento_id = pagamento.id
     lanc.categoria = "aluguel"
     pagamento.conciliado_em = agora_utc()
@@ -22167,6 +22277,7 @@ def financeiro_lancar_pagamento_sistema(
     if not conta or conta.empresa_id != empresa.id or not pagamento or pagamento.empresa_id != empresa.id:
         raise HTTPException(404)
 
+    db.refresh(pagamento, with_for_update=True)
     existente_banco = db.query(LancamentoBanco).filter_by(empresa_id=empresa.id, pagamento_id=pagamento.id).first()
     existente_manual = db.query(LancamentoManualFinanceiro).filter_by(empresa_id=empresa.id, pagamento_id=pagamento.id, tipo="real").first()
     if not existente_banco and not existente_manual:
@@ -22180,7 +22291,7 @@ def financeiro_lancar_pagamento_sistema(
             data=(_data_credito_infinitepay(pagamento.data_pagamento, pagamento.forma_pagamento)
                   if _pagamento_origem_infinitepay(pagamento) else pagamento.data_pagamento),
             descricao=f"{cliente_nome} - {forma}",
-            valor=pagamento.valor or 0,
+            valor=_valor_recebido_pagamento(pagamento),
             categoria="aluguel",
             tipo="real",
             recebido=False,
@@ -22455,6 +22566,7 @@ def financeiro_vincular_manual(
         raise HTTPException(400, "Este movimento possui baixa de conta vinculada. Desvincule-a primeiro.")
     if db.query(VinculoOrganizaFinanceiro).filter(VinculoOrganizaFinanceiro.lancamento_manual_id == lanc.id).first():
         raise HTTPException(400, "Este movimento possui venda/manutenção vinculada. Desvincule-a primeiro.")
+    _validar_vinculo_pagamento_caixinha(db, pagamento, lanc, LancamentoManualFinanceiro)
     lanc.pagamento_id = pagamento.id
     lanc.categoria = "aluguel"
     pagamento.conciliado_em = agora_utc()
@@ -22533,6 +22645,37 @@ def financeiro_marcar_recebido(
     return redirect_preservando_filtros(request, f"/painel/financeiro?conta_id={lanc.conta_id}")
 
 
+def _centavos_pagamento(valor):
+    from decimal import ROUND_HALF_UP
+    return int((Decimal(str(valor or 0)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _separar_pagamento_manual(valor_centavos, saldo_centavos, forma):
+    """Aluguel, desconto de quitação e caixinha: valores reais em centavos."""
+    if valor_centavos <= 0 or saldo_centavos <= 0:
+        raise HTTPException(400, "Informe um pagamento positivo para um contrato com saldo.")
+    automatico = str(forma or "").strip().lower() in {"pix", "dinheiro"}
+    diferenca = saldo_centavos - valor_centavos
+    if diferenca < 0:
+        if not automatico:
+            raise HTTPException(400, "O pagamento não pode ser maior que o saldo do contrato.")
+        return saldo_centavos, 0, -diferenca
+    return valor_centavos, diferenca if automatico and 0 < diferenca <= 500 else 0, 0
+
+
+def _atualizar_desconto_quitacao(item, anterior_centavos, novo_centavos):
+    delta = int(novo_centavos or 0) - int(anterior_centavos or 0)
+    item.valor_desconto_quitacao = (_centavos_pagamento(getattr(item, "valor_desconto_quitacao", 0)) + delta) / 100
+    item.valor = (_centavos_pagamento(item.valor) - delta) / 100
+
+
+def _valor_recebido_pagamento(p):
+    return round(float(p.valor or 0) + int(getattr(p, "caixinha_centavos", 0) or 0) / 100, 2)
+
+
+templates.env.globals["valor_recebido_pagamento"] = _valor_recebido_pagamento
+
+
 @app.post("/painel/solicitacao/{solicitacao_id}/pagamento")
 def confirmar_pagamento(
         request: Request,
@@ -22553,7 +22696,7 @@ def confirmar_pagamento(
     ).filter(
         Solicitacao.id == solicitacao_id,
         Solicitacao.empresa_id == empresa.id,
-    ).first())
+    ).with_for_update(of=Solicitacao).first())
     if not item:
         raise HTTPException(404)
     # Pagamento pode ser informado antes ou depois do aceite.
@@ -22565,15 +22708,21 @@ def confirmar_pagamento(
     if _copia_repasse_validada(db, item):
         raise HTTPException(409, "O saldo deve ser recebido pela empresa executora do contrato.")
     total_atual = _total_pagamentos_com_repasse(db, item, sum(float(p.valor or 0) for p in (item.pagamentos or [])))
-    novo_total = total_atual + valor
+    principal, desconto, caixinha = _separar_pagamento_manual(
+        _centavos_pagamento(valor), _centavos_pagamento(item.valor) - _centavos_pagamento(total_atual), forma_pagamento)
+    _atualizar_desconto_quitacao(item, 0, desconto)
+    novo_total = round(total_atual + principal / 100, 2)
     validar_total_pagamentos(item, novo_total)
-    data_ref = datetime.strptime(data_pagamento, "%Y-%m-%d").date() if data_pagamento else date.today()
+    data_ref = datetime.strptime(data_pagamento, "%Y-%m-%d").date() if data_pagamento else hoje_financeiro_brasil()
     no_nome = comprovante_no_nome_cliente == "sim"
     pagamento = Pagamento(
         empresa_id=empresa.id,
         solicitacao=item,
         data_pagamento=data_ref,
-        valor=valor,
+        valor=principal / 100,
+        desconto_quitacao_centavos=desconto,
+        caixinha_centavos=caixinha,
+        caixinha_empresa_id=_empresa_caixinha_entrega(db, item) if caixinha else None,
         forma_pagamento=forma_pagamento,
         comprovante_no_nome_cliente=no_nome,
         nome_comprovante=(item.cliente.nome if item.cliente else "") if no_nome else nome_comprovante.strip(),
@@ -22675,8 +22824,13 @@ def excluir_pagamento_solicitacao(
     if not pagamento or pagamento.empresa_id != empresa.id or pagamento.solicitacao_id != item.id:
         raise HTTPException(404)
 
+    db.refresh(item, with_for_update=True)
+    db.refresh(pagamento, with_for_update=True)
     if _copia_repasse_validada(db, item):
         raise HTTPException(409, "Desfaça o repasse antes de excluir o pagamento original.")
+    if pagamento.caixinha_repasse_id:
+        raise HTTPException(409, "A caixinha deste pagamento já foi repassada. Regularize o repasse antes de excluir.")
+    _atualizar_desconto_quitacao(item, pagamento.desconto_quitacao_centavos, 0)
     _desfazer_vinculo_pagamento(db, pagamento)
     db.delete(pagamento)
     db.flush()
@@ -22708,6 +22862,8 @@ def editar_pagamento_financeiro(
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
 
+    db.refresh(item, with_for_update=True)
+    db.refresh(pagamento, with_for_update=True)
     valor = texto_para_float(valor_pago)
     if valor <= 0:
         raise HTTPException(400, "O valor do pagamento precisa ser maior que zero.")
@@ -22719,11 +22875,32 @@ def editar_pagamento_financeiro(
     ).scalar() or 0))
     if _copia_repasse_validada(db, item):
         raise HTTPException(409, "Desfaça o repasse antes de alterar o pagamento original.")
+    desconto_anterior = int(pagamento.desconto_quitacao_centavos or 0)
+    caixinha_anterior = int(pagamento.caixinha_centavos or 0)
+    ajustado = desconto_anterior > 0 or caixinha_anterior > 0
+    mudou = (_centavos_pagamento(valor) != _centavos_pagamento(_valor_recebido_pagamento(pagamento))
+             or forma_pagamento != pagamento.forma_pagamento)
+    if ajustado and mudou:
+        if pagamento.caixinha_repasse_id or pagamento.conciliado_em:
+            raise HTTPException(409, "Desvincule a conciliação e regularize o repasse da caixinha antes de alterar o valor.")
+        saldo = (_centavos_pagamento(item.valor) + desconto_anterior
+                 - _centavos_pagamento(_total_pagamentos_com_repasse(db, item, total_sem_este)))
+        principal, desconto, caixinha = _separar_pagamento_manual(_centavos_pagamento(valor), saldo, forma_pagamento)
+        _atualizar_desconto_quitacao(item, desconto_anterior, desconto)
+        pagamento.desconto_quitacao_centavos = desconto
+        pagamento.caixinha_centavos = caixinha
+        pagamento.caixinha_empresa_id = _empresa_caixinha_entrega(db, item) if caixinha else None
+        valor = principal / 100
+    elif ajustado:
+        valor = float(pagamento.valor or 0)
     novo_total = _total_pagamentos_com_repasse(db, item, total_sem_este + valor)
     validar_total_pagamentos(item, novo_total)
 
     data_anterior, forma_anterior = pagamento.data_pagamento, pagamento.forma_pagamento
-    pagamento.data_pagamento = datetime.strptime(data_pagamento, "%Y-%m-%d").date() if data_pagamento else date.today()
+    nova_data = datetime.strptime(data_pagamento, "%Y-%m-%d").date() if data_pagamento else hoje_financeiro_brasil()
+    if pagamento.caixinha_repasse_id and nova_data != pagamento.data_pagamento:
+        raise HTTPException(409, "A caixinha deste pagamento já foi repassada; não altere sua data.")
+    pagamento.data_pagamento = nova_data
     pagamento.valor = valor
     pagamento.forma_pagamento = forma_pagamento
     if comprovante_no_nome_cliente in {"sim", "nao"}:
@@ -22758,8 +22935,13 @@ def excluir_pagamento_financeiro(
     item = db.get(Solicitacao, pagamento.solicitacao_id)
     if not item or item.empresa_id != empresa.id:
         raise HTTPException(404)
+    db.refresh(item, with_for_update=True)
+    db.refresh(pagamento, with_for_update=True)
     if _copia_repasse_validada(db, item):
         raise HTTPException(409, "Desfaça o repasse antes de excluir o pagamento original.")
+    if pagamento.caixinha_repasse_id:
+        raise HTTPException(409, "A caixinha deste pagamento já foi repassada. Regularize o repasse antes de excluir.")
+    _atualizar_desconto_quitacao(item, pagamento.desconto_quitacao_centavos, 0)
     _desfazer_vinculo_pagamento(db, pagamento)
     db.delete(pagamento)
     db.flush()
@@ -26896,14 +27078,15 @@ def _totais_alteracao_opcionais(item: Solicitacao, adicionar: float, subtrair: f
     desconto = round(float(item.valor_desconto or 0), 2)
     horas = round(float(item.valor_horas_adicionais or 0), 2)
     total_atual = round(float(item.valor or 0), 2)
-    total_composicao = _total_pedido_frete_unico(equipamentos, desconto, horas, frete)
+    desconto_quitacao = float(getattr(item, "valor_desconto_quitacao", 0) or 0)
+    total_composicao = round(max(_total_pedido_frete_unico(equipamentos, desconto, horas, frete) - desconto_quitacao, 0), 2)
     if equipamentos < -0.009 or abs(total_atual - total_composicao) > 0.011:
         return None
     novos_equipamentos = round(equipamentos + adicionar - subtrair, 2)
     if novos_equipamentos < -0.009 or novos_equipamentos + 0.009 < desconto:
         return None
     novo_total = round(total_atual + adicionar - subtrair, 2)
-    if abs(novo_total - _total_pedido_frete_unico(novos_equipamentos, desconto, horas, frete)) > 0.011:
+    if abs(novo_total - max(_total_pedido_frete_unico(novos_equipamentos, desconto, horas, frete) - desconto_quitacao, 0)) > 0.011:
         return None
     return novos_equipamentos, novo_total
 

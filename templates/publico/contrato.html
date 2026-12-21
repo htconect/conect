@@ -152,6 +152,7 @@
       {% if comp.desconto > 0 %}
         {% if comp.cupom_codigo and comp.desconto_cupom > 0 %}<p><b>Cupom {{ comp.cupom_codigo }}:</b> - R$ {{ comp.desconto_cupom|moeda_br }}</p>{% endif %}
         {% if comp.desconto_manual > 0 %}<p><b>Desconto:</b> - R$ {{ comp.desconto_manual|moeda_br }}</p>{% endif %}
+        {% if comp.desconto_quitacao|default(0) > 0 %}<p><b>Desconto de quitação:</b> - R$ {{ comp.desconto_quitacao|moeda_br }}</p>{% endif %}
       {% endif %}
       {% if comp.horas_adicionais > 0 %}<p><b>Horas adicionais:</b> R$ {{ comp.horas_adicionais|moeda_br }}</p>{% endif %}
       <p><b>Frete:</b> R$ {{ comp.frete|moeda_br }}</p>

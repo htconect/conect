@@ -562,6 +562,7 @@
       <div class="linha-local"><span>Cupom {{ comp.cupom_codigo }} ({{ comp.cupom_rotulo }})</span><b>- R$ {{ comp.desconto_cupom|moeda_br }}</b></div>
     {% endif %}
     {% if comp.desconto_manual > 0 %}<div class="linha-local"><span>Desconto manual</span><b>- R$ {{ comp.desconto_manual|moeda_br }}</b></div>{% endif %}
+    {% if comp.desconto_quitacao|default(0) > 0 %}<div class="linha-local"><span>Desconto automático de quitação</span><b>- R$ {{ comp.desconto_quitacao|moeda_br }}</b></div>{% endif %}
     <div class="linha-local"><span>Frete</span><b>R$ {{ comp.frete|moeda_br }}</b></div>
   </div>
   <div class="resumo-financeiro-mobile">
@@ -628,6 +629,8 @@
       <option value="dinheiro">Dinheiro</option>
       <option value="cartao">Cartão</option>
     </select>
+    <small>PIX ou dinheiro: diferença de até R$ 5,00 para quitar vira desconto. Valor acima do saldo vai para a caixinha da equipe.</small>
+    <div id="avisoAjustePagamento" role="status" aria-live="polite"></div>
     <details class="accordion interno">
       <summary>Detalhes opcionais</summary>
       <label>Data do pagamento</label><input type="date" name="data_pagamento" value="{{ hoje_iso }}">
@@ -651,7 +654,9 @@
     {% for p in item.pagamentos %}
     <div class="linha-item-mobile pagamento-consulta">
       <div>
-        <b>R$ {{ p.valor|moeda_br }} · {{ p.forma_pagamento }}</b>
+        <b>R$ {{ valor_recebido_pagamento(p)|moeda_br }} · {{ p.forma_pagamento }}</b>
+        {% if p.desconto_quitacao_centavos %}<small style="color:#087443">Desconto de quitação: R$ {{ (p.desconto_quitacao_centavos / 100)|moeda_br }}</small>{% endif %}
+        {% if p.caixinha_centavos %}<small style="color:#087443">Aluguel R$ {{ p.valor|moeda_br }} · Caixinha R$ {{ (p.caixinha_centavos / 100)|moeda_br }}</small>{% endif %}
         <small>{{ p.data_pagamento.strftime('%d/%m/%Y') }} · {{ "Registrado" if empresa.financeiro_simplificado else ("Conciliado" if p.conciliado_em else "Pendente") }}</small>
         <div class="pagamento-detalhes-consulta">
           <span><strong>Data:</strong> {{ p.data_pagamento.strftime('%d/%m/%Y') }}</span>
@@ -670,7 +675,7 @@
           <form method="post" action="/painel/pagamento/{{ p.id }}/editar" class="form-editar-pagamento" onsubmit="return confirm('Salvar a correção deste pagamento sem remover os vínculos existentes?')">
             <input type="hidden" name="retorno" value="/painel/solicitacao/{{ item.id }}#pagamento">
             <label>Valor recebido
-              <input name="valor_pago" value="{{ p.valor|moeda_br }}" inputmode="decimal" required>
+              <input name="valor_pago" value="{{ valor_recebido_pagamento(p)|moeda_br }}" inputmode="decimal" required>
             </label>
             <label>Data
               <input type="date" name="data_pagamento" value="{{ p.data_pagamento.isoformat() }}" required>
@@ -1044,7 +1049,7 @@ function recalcularResumoComercial(){
   const descontoCupom = tipoCupom === 'fixo' ? Math.min(baseDesconto, valorCupom) : Math.min(baseDesconto, baseDesconto * valorCupom / 100);
   const manualBruto = moedaParaNumero(document.getElementById('descontoManual')?.value || '0');
   const descontoManual = Math.min(Math.max(manualBruto,0), Math.max(baseDesconto-descontoCupom,0));
-  const desconto = descontoCupom + descontoManual;
+  const desconto = descontoCupom + descontoManual + {{ comp.desconto_quitacao|default(0)|tojson }};
   const frete = moedaParaNumero(document.getElementById('valorFrete')?.value || '0');
   const total = Math.max(baseDesconto - desconto + frete, 0);
   const mapa = {resumoEquipamentos:equipamentosBase,resumoOpcionais:opcionais,resumoDesconto:desconto,resumoFrete:frete,resumoTotalComercial:total};
@@ -1071,13 +1076,30 @@ function validarPagamentoReserva(form){
     alert('Informe um valor maior que zero.');
     return false;
   }
-  if(maximo > 0 && valor > maximo){
+  const forma = form.querySelector('[name="forma_pagamento"]').value;
+  if(maximo > 0 && valor > maximo && !['pix','dinheiro'].includes(forma)){
     alert('O pagamento não pode ser maior que o saldo do contrato.');
     campo.value = maximo.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     return false;
   }
   return true;
 }
+function mostrarAjustePagamento(){
+  const form=document.getElementById('formPagamento');
+  const aviso=document.getElementById('avisoAjustePagamento');
+  if(!form || !aviso) return;
+  const campo=form.querySelector('[name="valor_pago"]');
+  const forma=form.querySelector('[name="forma_pagamento"]').value;
+  const diferenca=Math.round((Number(campo.dataset.max || 0)-moedaParaNumero(campo.value))*100);
+  const reais=(c)=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+  aviso.textContent='';
+  if(!['pix','dinheiro'].includes(forma) || moedaParaNumero(campo.value)<=0) return;
+  if(diferenca>0 && diferenca<=500) aviso.textContent='Quitação com desconto automático de '+reais(diferenca)+'.';
+  else if(diferenca<0) aviso.textContent='Caixinha da equipe: '+reais(-diferenca)+'.';
+  aviso.style.color='#087443';
+}
+document.getElementById('formPagamento')?.addEventListener('input',mostrarAjustePagamento);
+document.getElementById('formPagamento')?.addEventListener('change',mostrarAjustePagamento);
 
 // Opcionais: checkbox (0/1) e controle por data e recurso compartilhado.
 let SALDOS_OPCIONAIS_ADMIN = null, SEQUENCIA_ESTOQUE_OPCIONAIS = 0;

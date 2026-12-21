@@ -47,6 +47,19 @@
     {% if pode_geral %}<a class="bloqueios-atalho" href="#gerais"><i class="bi bi-calendar-week"></i><div><strong>Bloqueio geral</strong><span>Para todos os equipamentos, em uma ou mais datas</span></div></a>{% endif %}
     {% if pode_equipamentos %}<a class="bloqueios-atalho" href="#equipamentos"><i class="bi bi-box-seam"></i><div><strong>Por equipamento</strong><span>Opcional, somente para o modelo escolhido</span></div></a>{% endif %}
   </div>
+  <form class="box" action="/painel/bloqueios" method="get">
+    <div class="bloqueio-campos">
+      <label>Consultar bloqueios na data <input type="date" name="data" value="{{ data_busca }}"></label>
+      <label>Período
+        <select name="periodo">
+          <option value="todos" {% if filtro_periodo == 'todos' %}selected{% endif %}>Todos, inclusive passados</option>
+          <option value="vigentes" {% if filtro_periodo == 'vigentes' %}selected{% endif %}>Vigentes e futuros</option>
+          <option value="passados" {% if filtro_periodo == 'passados' %}selected{% endif %}>Datas passadas</option>
+        </select>
+      </label>
+    </div>
+    <div class="bloqueio-form-acoes"><a href="/painel/bloqueios" class="botao btn-krj-ghost">Limpar</a> <button type="submit" class="botao"><i class="bi bi-search"></i> Consultar</button></div>
+  </form>
   {% if pode_geral %}
   <section class="bloqueio-card" id="gerais">
     <header><h2>1. Bloquear todas as locações</h2><p>Mesmo bloqueio geral de datas que já existia na Agenda. Nenhum equipamento fica disponível para novas reservas comuns no intervalo definido.</p></header>
@@ -60,17 +73,17 @@
         <div class="bloqueio-form-acoes"><button class="botao" type="submit"><i class="bi bi-calendar-x"></i> Bloquear todas as locações</button></div>
       </form>
       <p class="bloqueios-nota">Afeta toda a empresa. Não altera ou cancela contratos já existentes. Links especiais por período mantêm a exceção já existente para bloqueios gerais.</p>
-      <h3>Bloqueios gerais ativos e futuros</h3>
+      <h3>Bloqueios gerais encontrados</h3>
       {% if bloqueios_gerais %}
       <div class="bloqueio-lista">
         {% for b in bloqueios_gerais %}
         <div class="bloqueio-item">
-          <div><strong>{{ b.data_inicio.strftime('%d/%m/%Y') }} a {{ b.data_fim.strftime('%d/%m/%Y') }}</strong><span class="bloqueio-selo">Todos os equipamentos</span>{% if b.descricao %}<small>{{ b.descricao }}</small>{% endif %}</div>
+          <div><strong>{{ b.data_inicio.strftime('%d/%m/%Y') }} a {{ b.data_fim.strftime('%d/%m/%Y') }}</strong><span class="bloqueio-selo">Todos os equipamentos</span><small>Bloqueio #{{ b.id }} · {% if b.data_fim < hoje %}Data passada{% elif b.data_inicio > hoje %}Futuro{% else %}Vigente{% endif %}</small>{% if b.descricao %}<small>{{ b.descricao }}</small>{% endif %}</div>
           <form method="post" action="/painel/agenda/bloqueios/{{ b.id }}/excluir" onsubmit="return confirm('Remover este bloqueio geral?')"><button type="submit" class="botao btn-krj-ghost">Remover bloqueio</button></form>
         </div>
         {% endfor %}
       </div>
-      {% else %}<p class="bloqueios-vazio">Nenhum bloqueio geral ativo ou futuro.</p>{% endif %}
+      {% else %}<p class="bloqueios-vazio">Nenhum bloqueio geral neste filtro.</p>{% endif %}
     </div>
   </section>
   {% endif %}
@@ -95,17 +108,17 @@
         <div class="bloqueio-form-acoes"><button class="botao" type="submit" {% if not produtos %}disabled{% endif %}><i class="bi bi-box-seam"></i> Bloquear equipamento</button></div>
       </form>
       <p class="bloqueios-nota">Os dias inicial e final ficam bloqueados. Locações por vários dias verificam o saldo em cada dia de uso. A data da retirada não é considerada dia ocupado, salvo se houver outra locação iniciando nesse dia.</p>
-      <h3>Equipamentos bloqueados — ativos e futuros</h3>
+      <h3>Bloqueios de equipamento encontrados</h3>
       {% if bloqueios_produtos %}
       <div class="bloqueio-lista">
         {% for b in bloqueios_produtos %}
         <div class="bloqueio-item">
-          <div><strong>{{ b.produto.nome if b.produto else 'Equipamento excluído' }}</strong><span class="bloqueio-selo">{% if b.quantidade is not none %}{{ b.quantidade }} un. bloqueada(s){% else %}Bloqueio total{% endif %}</span><span>{{ b.data_inicio.strftime('%d/%m/%Y') }} a {{ b.data_fim.strftime('%d/%m/%Y') }}</span>{% if b.descricao %}<small>{{ b.descricao }}</small>{% endif %}</div>
+          <div><strong>{{ b.produto.nome if b.produto else 'Equipamento excluído' }}</strong><span class="bloqueio-selo">{% if b.quantidade is not none %}{{ b.quantidade }} un. bloqueada(s){% else %}Bloqueio total{% endif %}</span><span>{{ b.data_inicio.strftime('%d/%m/%Y') }} a {{ b.data_fim.strftime('%d/%m/%Y') }}</span><small>Bloqueio #{{ b.id }} · {% if b.data_fim < hoje %}Data passada{% elif b.data_inicio > hoje %}Futuro{% else %}Vigente{% endif %}</small>{% if b.descricao %}<small>{{ b.descricao }}</small>{% endif %}</div>
           <form method="post" action="/painel/vitrine/bloqueios-produtos/{{ b.id }}/excluir" onsubmit="return confirm('Liberar novamente este equipamento para as datas informadas?')"><button type="submit" class="botao btn-krj-ghost">Remover bloqueio</button></form>
         </div>
         {% endfor %}
       </div>
-      {% else %}<p class="bloqueios-vazio">Nenhum equipamento com bloqueio ativo ou futuro.</p>{% endif %}
+      {% else %}<p class="bloqueios-vazio">Nenhum equipamento bloqueado neste filtro.</p>{% endif %}
     </div>
   </section>
   {% endif %}

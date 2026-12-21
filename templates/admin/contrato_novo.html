@@ -295,7 +295,7 @@ function recalcularValoresContratoManual(){
   const descontoCupom = tipoCupom === 'fixo' ? Math.min(base, valorCupom) : Math.min(base, base * valorCupom / 100);
   const descontoManualBruto = moedaNumeroContrato(document.getElementById('descontoManualContrato')?.value || '0');
   const descontoManual = Math.min(Math.max(descontoManualBruto,0), Math.max(base-descontoCupom,0));
-  const desconto = descontoCupom + descontoManual;
+  const desconto = descontoCupom + descontoManual + {{ (item.valor_desconto_quitacao|default(0))|tojson if modo_edicao and item else 0 }};
   const frete = moedaNumeroContrato(document.getElementById('freteManual')?.value || '0');
   const horas = valorHorasContratoManual();
   const total = Math.max(base - desconto + frete + horas, 0);

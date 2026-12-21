@@ -667,6 +667,8 @@ class Solicitacao(Base):
     valor_desconto = Column(Float, default=0)
     valor_desconto_cupom = Column(Float, default=0)
     valor_desconto_manual = Column(Float, default=0)
+    # Desconto de quitação, separado de cupom e desconto comercial.
+    valor_desconto_quitacao = Column(Float, nullable=False, default=0, server_default="0")
     valor_frete = Column(Float, default=0)
     # Snapshot da duração/horas extras do contrato. A duração base vem da empresa/tipo
     # de evento; cada item pode apenas acrescentar tempo à regra da empresa.
@@ -837,7 +839,12 @@ class Pagamento(Base):
     empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=False)
     solicitacao_id = Column(Integer, ForeignKey("solicitacoes.id"), nullable=False)
     data_pagamento = Column(Date, nullable=False)
-    valor = Column(Float, default=0)
+    valor = Column(Float, default=0)  # somente o aluguel efetivamente recebido
+    desconto_quitacao_centavos = Column(Integer, nullable=False, default=0, server_default="0")
+    caixinha_centavos = Column(Integer, nullable=False, default=0, server_default="0")
+    caixinha_empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=True)
+    caixinha_repasse_id = Column(Integer, ForeignKey("caixinha_repasses.id"), nullable=True, index=True)
+
     forma_pagamento = Column(String(30))
     comprovante_no_nome_cliente = Column(Boolean, default=True)
     nome_comprovante = Column(String(160))
