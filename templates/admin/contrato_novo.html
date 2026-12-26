@@ -102,6 +102,9 @@
          data-produto-original="{{ item.produto_id or '' }}"
          data-tipo-original="{{ item.tipo_evento_comercial or form.tipo_evento_comercial }}"
          data-duracao-original="{{ item.duracao_contratada_minutos or 0 }}"
+         data-inicio-original="{{ item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '' }}"
+         data-hora-retirada-original="{{ item.retirada_hora.strftime('%H:%M') if item.retirada_hora else '' }}"
+         data-extras-original="{{ item.horas_adicionais or 0 }}"
          {% endif %}
          data-base-res="{{ duracoes_tipo_evento.get('residencial', empresa.duracao_padrao_minutos or 240) }}"
          data-base-emp="{{ duracoes_tipo_evento.get('empresa', empresa.duracao_padrao_minutos or 240) }}"
@@ -115,6 +118,7 @@
       <div style="margin-top:12px">
         <label for="retiradaDataPeriodo">Data da retirada obrigatória (opcional)</label>
         <input id="retiradaDataPeriodo" type="date" name="retirada_data" value="{{ form.retirada_data or '' }}">
+        {% if modo_edicao %}<input type="hidden" id="retiradaDataEditada" name="retirada_data_editada" value="{{ form.retirada_data_editada or '' }}">{% endif %}
         <small class="texto-discreto">Para vários dias, informe a data da busca. O estoque fica reservado até o dia anterior; a data da retirada volta a ficar disponível.</small>
       </div>
       <div id="horasExtrasManual" style="margin-top:10px" {% if empresa.retirada_cortesia_proximo_dia and not form.retirada_mesmo_dia %}hidden{% endif %}>
@@ -353,7 +357,12 @@ function atualizarHorarioContratoManual(){
     const h=Math.floor((fimMin%1440)/60),m=fimMin%60;
     const fimTexto=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
     if(fimTxt) fimTxt.textContent=fimTexto;
-    if(campoHora && mesmoDia && valido) campoHora.min=fimTexto;
+    const mesmaHoraAcordada=mesmaConfiguracao && inicioEl.value===box.dataset.inicioOriginal
+      && String(extras)===box.dataset.extrasOriginal && campoHora?.value===box.dataset.horaRetiradaOriginal;
+    if(campoHora){
+      campoHora.max=mesmaHoraAcordada ? '' : (box.dataset.limite||'22:00');
+      if(mesmoDia && valido && !mesmaHoraAcordada) campoHora.min=fimTexto;
+    }
     if(ajudaHora && mesmoDia && valido) ajudaHora.textContent='Retirada automática às '+fimTexto+' (deixe a hora em branco). Preencha somente para definir outro horário.';
 
     if(mais) mais.disabled=mesmoDia && ((inicioMin+duracao+(extras+1)*60)>limiteMin || (inicioMin+duracao+(extras+1)*60)>=1440);
@@ -398,6 +407,18 @@ async function buscarCEP(){
     const local=document.querySelector('input[name="local"]'); if(local) local.value=d.logradouro||'';
   }catch(e){ alert('Não foi possível buscar o CEP agora.'); }
 }
+let ultimaDataEventoContrato=document.querySelector('input[name="data_evento"]')?.value||'';
+function acompanharDataRetiradaContrato(novaData){
+  const campo=document.getElementById('retiradaDataPeriodo');
+  const editada=document.getElementById('retiradaDataEditada');
+  if(editada && editada.value!=='1' && campo && campo.value && ultimaDataEventoContrato && novaData && campo.value>ultimaDataEventoContrato){
+    // UTC evita que horário de verão/timezone altere o intervalo de dias.
+    const delta=Date.parse(novaData+'T00:00:00Z')-Date.parse(ultimaDataEventoContrato+'T00:00:00Z');
+    const destino=Date.parse(campo.value+'T00:00:00Z')+delta;
+    if(Number.isFinite(destino)) campo.value=new Date(destino).toISOString().slice(0,10);
+  }
+  ultimaDataEventoContrato=novaData;
+}
 document.addEventListener('change', function(ev){
   if(ev.target?.name === 'produto_id'){ aplicarContratoPadrao(ev.target); aplicarValorBaseContrato(ev.target); atualizarOpcionaisNovoContrato(); atualizarRecursosNovoContrato(); consultarEstoqueProduto(); atualizarHorarioContratoManual(); }
   if(ev.target?.name === 'cupom_codigo') recalcularValoresContratoManual();
@@ -406,8 +427,13 @@ document.addEventListener('change', function(ev){
   if(ev.target?.name === 'tipo_evento_comercial' || ev.target?.name === 'hora_inicio') atualizarHorarioContratoManual();
   if(ev.target?.id === 'retiradaMesmoDiaManual'){ if(!ev.target.checked){const h=document.getElementById('horasAdicionaisManual');if(h)h.value='0';} atualizarHorarioContratoManual(); }
   if(ev.target?.name === 'modo_criacao'){ alternarEtapas(); atualizarHorarioContratoManual(); }
-  if(ev.target?.name === 'retirada_data') atualizarHorarioContratoManual();
+  if(ev.target?.name === 'retirada_data'){
+    const editada=document.getElementById('retiradaDataEditada');
+    if(editada) editada.value='1';
+    atualizarHorarioContratoManual();
+  }
   if(ev.target?.name === 'data_evento'){
+    acompanharDataRetiradaContrato(ev.target.value);
     atualizarHorarioContratoManual();
     consultarEstoqueProduto();
   }

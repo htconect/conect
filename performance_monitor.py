@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import time
+import threading
 import uuid
 from collections import deque
 from contextlib import contextmanager
@@ -16,7 +17,11 @@ PERFORMANCE_MONITORING = os.getenv("PERFORMANCE_MONITORING", "true").strip().low
 PERFORMANCE_DETAIL = os.getenv("PERFORMANCE_DETAIL", "slow").strip().lower()
 PERFORMANCE_SLOW_REQUEST_MS = float(os.getenv("PERFORMANCE_SLOW_REQUEST_MS", "500"))
 PERFORMANCE_SLOW_SQL_MS = float(os.getenv("PERFORMANCE_SLOW_SQL_MS", "300"))
-PERFORMANCE_MAX_RECORDS = max(20, int(os.getenv("PERFORMANCE_MAX_RECORDS", "300")))
+PERFORMANCE_MAX_RECORDS = max(20, min(300, int(os.getenv("PERFORMANCE_MAX_RECORDS", "300"))))
+# Totais e contadores continuam completos; apenas o detalhe armazenado é limitado.
+PERFORMANCE_MAX_DETAILS = max(20, min(200, int(os.getenv("PERFORMANCE_MAX_DETAILS", "100"))))
+PERFORMANCE_MEMORY_MONITORING = os.getenv("PERFORMANCE_MEMORY_MONITORING", "true").strip().lower() in {"1", "true", "yes", "on"}
+PERFORMANCE_MEMORY_JUMP_MB = max(1.0, float(os.getenv("PERFORMANCE_MEMORY_JUMP_MB", "8")))
 PERFORMANCE_ROUTES = [p.strip() for p in os.getenv("PERFORMANCE_ROUTES", "all").split(",") if p.strip()]
 
 logger = logging.getLogger("conect.performance")
@@ -30,6 +35,61 @@ logger.propagate = False
 _current_metrics: ContextVar[dict[str, Any] | None] = ContextVar("performance_metrics", default=None)
 _recent_records: deque[dict[str, Any]] = deque(maxlen=PERFORMANCE_MAX_RECORDS)
 _sql_listener_installed = False
+_ativas_monitoradas = 0
+_ultimo_log_memoria = None
+
+
+def _memoria_processo_mb() -> dict[str, float]:
+    """RSS atual/pico do processo Linux; não é o total da instância Render."""
+    resultado = {}
+    try:
+        with open("/proc/self/status", encoding="ascii") as arquivo:
+            for linha in arquivo:
+                campo, _, valor = linha.partition(":")
+                if campo in {"VmRSS", "VmHWM"}:
+                    resultado["rss_mb" if campo == "VmRSS" else "rss_peak_mb"] = round(int(valor.split()[0]) / 1024, 1)
+    except (OSError, ValueError, IndexError):
+        pass
+    return resultado
+
+
+def _registrar_memoria_periodica(dados):
+    global _ultimo_log_memoria
+    if not PERFORMANCE_MEMORY_MONITORING:
+        return
+    agora = time.monotonic()
+    if _ultimo_log_memoria is not None and agora - _ultimo_log_memoria < 60.0:
+        return
+    _ultimo_log_memoria = agora
+    if dados:
+        logger.info("MEM %s", json.dumps({
+            **dados, "requisicoes_monitoradas_ativas": _ativas_monitoradas,
+            "threads_python": threading.active_count(),
+        }, separators=(",", ":")))
+
+def _registrar_salto_memoria(scope, antes, depois, metrics):
+    if "rss_mb" not in antes or "rss_mb" not in depois:
+        return
+    delta = round(depois["rss_mb"] - antes["rss_mb"], 1)
+    if delta < PERFORMANCE_MEMORY_JUMP_MB:
+        return
+    # O caminho do roteador contém parâmetros simbólicos, nunca tokens/clientes.
+    rota = getattr(scope.get("route"), "path", None) or "(rota sem modelo)"
+    logger.info("MEM_JUMP %s", json.dumps({
+        "request_id": metrics.get("request_id"), "method": metrics.get("method"),
+        "route": rota, "delta_rss_mb": delta, **depois,
+        "requisicoes_monitoradas_ativas": _ativas_monitoradas,
+        "total_ms": metrics.get("total_ms"), "status": metrics.get("status"),
+    }, separators=(",", ":")))
+
+
+def _adicionar_detalhe(metrics, nome, dado):
+    lista = metrics.setdefault(nome, [])
+    if len(lista) < PERFORMANCE_MAX_DETAILS:
+        lista.append(dado)
+    else:
+        chave = nome + "_omitidos"
+        metrics[chave] = metrics.get(chave, 0) + 1
 
 
 def _sql_signature(statement: str) -> tuple[str, str, list[str]]:
@@ -80,7 +140,7 @@ def perf_stage(name: str):
         yield
     finally:
         elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
-        metrics.setdefault("stages", []).append({"name": name, "ms": elapsed_ms})
+        _adicionar_detalhe(metrics, "stages", {"name": name, "ms": elapsed_ms})
 
 
 def install_sql_monitor(engine) -> None:
@@ -108,16 +168,21 @@ def install_sql_monitor(engine) -> None:
 
         verb, signature, tables = _sql_signature(statement or "")
         groups = metrics.setdefault("sql_groups_map", {})
-        group = groups.setdefault(signature, {
-            "verb": verb, "signature": signature, "tables": tables,
-            "count": 0, "total_ms": 0.0, "max_ms": 0.0,
-        })
-        group["count"] += 1
-        group["total_ms"] = round(group["total_ms"] + elapsed_ms, 2)
-        group["max_ms"] = max(group["max_ms"], elapsed_ms)
+        group = groups.get(signature)
+        if group is None and len(groups) < PERFORMANCE_MAX_DETAILS:
+            group = groups[signature] = {
+                "verb": verb, "signature": signature, "tables": tables,
+                "count": 0, "total_ms": 0.0, "max_ms": 0.0,
+            }
+        if group is not None:
+            group["count"] += 1
+            group["total_ms"] = round(group["total_ms"] + elapsed_ms, 2)
+            group["max_ms"] = max(group["max_ms"], elapsed_ms)
+        else:
+            metrics["sql_grupos_omitidos"] = metrics.get("sql_grupos_omitidos", 0) + 1
 
         if PERFORMANCE_DETAIL == "full" or elapsed_ms >= PERFORMANCE_SLOW_SQL_MS:
-            metrics.setdefault("slow_sql", []).append({
+            _adicionar_detalhe(metrics, "slow_sql", {
                 "verb": verb,
                 "ms": elapsed_ms,
                 "tables": tables,
@@ -134,6 +199,8 @@ class PerformanceMiddleware:
             await self.app(scope, receive, send)
             return
 
+        global _ativas_monitoradas
+        _ativas_monitoradas += 1
         started = time.perf_counter()
         request_id = uuid.uuid4().hex[:12]
         metrics: dict[str, Any] = {
@@ -159,13 +226,20 @@ class PerformanceMiddleware:
                 message["headers"] = headers
             await send(message)
 
+        memoria_antes = {}
         try:
+            if PERFORMANCE_MEMORY_MONITORING:
+                memoria_antes = _memoria_processo_mb()
+                _registrar_memoria_periodica(memoria_antes)
             await self.app(scope, receive, send_wrapper)
         except Exception as exc:
             metrics["error"] = type(exc).__name__
             raise
         finally:
+            _ativas_monitoradas -= 1
             metrics["total_ms"] = round((time.perf_counter() - started) * 1000, 2)
+            if memoria_antes:
+                _registrar_salto_memoria(scope, memoria_antes, _memoria_processo_mb(), metrics)
             groups = []
             for group in metrics.pop("sql_groups_map", {}).values():
                 count = max(1, int(group.get("count") or 0))
@@ -244,4 +318,6 @@ def monitor_status() -> dict[str, Any]:
         "slow_sql_ms": PERFORMANCE_SLOW_SQL_MS,
         "routes": PERFORMANCE_ROUTES,
         "records_in_memory": len(_recent_records),
+        "requisicoes_monitoradas_ativas": _ativas_monitoradas,
+        **_memoria_processo_mb(),
     }

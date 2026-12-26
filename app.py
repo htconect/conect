@@ -38,7 +38,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
-from sqlalchemy.orm import Session, joinedload, selectinload, make_transient_to_detached, aliased, object_session
+from sqlalchemy.orm import Session, joinedload, selectinload, make_transient_to_detached, aliased, object_session, load_only
 from sqlalchemy import func, text, inspect, or_, and_, case, select
 from sqlalchemy.exc import IntegrityError
 
@@ -146,6 +146,29 @@ class ScannerNoiseMiddleware:
 
 _RATE_LIMIT_BUCKETS: dict[str, list[float]] = {}
 _RATE_LIMIT_LOCK = threading.Lock()
+_RATE_LIMIT_ULTIMA_LIMPEZA = 0.0
+_RATE_LIMIT_MAX_CHAVES = 10000
+
+
+def _rate_limit_consumir(chave: str, agora: float, janela: float, limite: int) -> bool:
+    """Limita a retenção de IPs/rotas sem liberar um limite ainda ativo."""
+    global _RATE_LIMIT_ULTIMA_LIMPEZA
+    with _RATE_LIMIT_LOCK:
+        if agora - _RATE_LIMIT_ULTIMA_LIMPEZA >= 60:
+            # Todas as regras usam a janela de 600 segundos. Remova somente
+            # chaves cuja última tentativa já expirou; nunca evite a proteção.
+            expiradas = [k for k, v in _RATE_LIMIT_BUCKETS.items() if not v or agora - v[-1] >= 600.0]
+            for k in expiradas:
+                _RATE_LIMIT_BUCKETS.pop(k, None)
+            _RATE_LIMIT_ULTIMA_LIMPEZA = agora
+        if chave not in _RATE_LIMIT_BUCKETS and len(_RATE_LIMIT_BUCKETS) >= _RATE_LIMIT_MAX_CHAVES:
+            return False
+        historico = [t for t in _RATE_LIMIT_BUCKETS.get(chave, []) if agora - t < janela]
+        if len(historico) >= limite:
+            return False
+        historico.append(agora)
+        _RATE_LIMIT_BUCKETS[chave] = historico
+        return True
 
 
 class BasicRateLimitMiddleware:
@@ -178,19 +201,15 @@ class BasicRateLimitMiddleware:
             if method == "GET" and re.fullmatch(r"/e/[^/]+/vitrine/buscar-cep(?:-rj)?", path):
                 prefixo += ":busca-cep"
             chave = f"{_client_ip_scope(scope)}:{prefixo}"
-            with _RATE_LIMIT_LOCK:
-                historico = [t for t in _RATE_LIMIT_BUCKETS.get(chave, []) if agora - t < janela]
-                if len(historico) >= limite:
-                    response = Response(
-                        status_code=429,
-                        content="Muitas tentativas. Aguarde alguns minutos e tente novamente.",
-                        media_type="text/plain; charset=utf-8",
-                        headers={"Retry-After": str(int(janela))},
-                    )
-                    await response(scope, receive, send)
-                    return
-                historico.append(agora)
-                _RATE_LIMIT_BUCKETS[chave] = historico
+            if not _rate_limit_consumir(chave, agora, janela, limite):
+                response = Response(
+                    status_code=429,
+                    content="Muitas tentativas. Aguarde alguns minutos e tente novamente.",
+                    media_type="text/plain; charset=utf-8",
+                    headers={"Retry-After": str(int(janela))},
+                )
+                await response(scope, receive, send)
+                return
         await self.app(scope, receive, send)
 
 
@@ -5183,6 +5202,7 @@ def criar_ou_atualizar_retirada_obrigatoria(db: Session, item: Solicitacao):
 def sincronizar_datas_operacao_com_contrato(
     db: Session, item: Solicitacao, data_anterior: date | None = None,
     corrigir_existentes: bool = False, usuario: str = "Sistema",
+    retirada_definida_no_contrato: bool = False,
 ) -> tuple[int, int]:
     """Atualiza entrega/busca PENDENTES quando o contrato muda de data.
 
@@ -5196,8 +5216,10 @@ def sincronizar_datas_operacao_com_contrato(
     mudou = bool(data_anterior and data_anterior != item.data_evento)
     if not mudou and not corrigir_existentes:
         return 0, 0
-    if retirada_obrigatoria_ativa(item) and (mudou or corrigir_existentes):
+    if retirada_obrigatoria_ativa(item) and (mudou or corrigir_existentes) and not retirada_definida_no_contrato:
         # Mantém o período negociado quando a data principal muda.
+        # Na edição completa o novo período JÁ foi validado e gravado; não
+        # reinterpretar datas novas pela antiga data do evento.
         if not item.retirada_data or item.retirada_data <= (data_anterior or item.data_evento):
             item.retirada_data = item.data_evento
         elif mudou and data_anterior and item.retirada_data < item.data_evento:
@@ -7076,7 +7098,9 @@ def _produtos_principais_e_raizes(db: Session, empresa_id: int, produtos_carrega
             componentes[pid] = {pid: 1} if produto.ativo else {}
         else:
             componentes[pid] = {}
-    for linha in db.query(ComboProdutoPrincipal).filter_by(empresa_id=empresa_id).all():
+    linhas_combos = (db.query(ComboProdutoPrincipal).filter_by(empresa_id=empresa_id).all()
+                     if any(p.eh_combo for p in produtos.values()) else [])
+    for linha in linhas_combos:
         cid, rid = int(linha.combo_id), int(linha.produto_principal_id)
         combo, principal = produtos.get(cid), produtos.get(rid)
         if combo and combo.eh_combo and principal and principal.ativo and not principal.eh_combo and rid != cid and int(linha.quantidade_por_combo or 0) > 0:
@@ -7520,6 +7544,15 @@ def _consumos_recursos_periodo_lote(db: Session, empresas_ids, datas, contexto=N
     )
     if contexto is not None and contexto.get("carregar_clientes"):
         consulta_reservas = consulta_reservas.options(joinedload(Solicitacao.cliente))
+    else:
+        consulta_reservas = consulta_reservas.options(
+            load_only(Solicitacao.id, Solicitacao.empresa_id, Solicitacao.data_evento,
+                      Solicitacao.retirada_data, Solicitacao.produto_id),
+            selectinload(Solicitacao.itens).load_only(
+                ReservaItem.produto_id, ReservaItem.quantidade),
+            selectinload(Solicitacao.opcionais_contrato).load_only(
+                SolicitacaoOpcional.item_estoque_id, SolicitacaoOpcional.quantidade),
+        )
     reservas = consulta_reservas.filter(Solicitacao.empresa_id.in_(empresas_ids),
         Solicitacao.data_evento <= datas[-1],
         or_(Solicitacao.data_evento.in_(datas), Solicitacao.retirada_data > datas[0]),
@@ -7630,7 +7663,7 @@ def _calcular_saldos_parceria_lote(empresa_id, alvos, vinculos, origens, empresa
     return resultado
 
 
-def _saldos_parceria_lote(db: Session, empresa_id, alvos, vinculos):
+def _saldos_parceria_lote(db: Session, empresa_id, alvos, vinculos, snapshots=None):
     if not alvos or not vinculos:
         return {}
     origens = {r.id: r for r in db.query(ItemProdutoServicoEstoque).filter(
@@ -7639,12 +7672,19 @@ def _saldos_parceria_lote(db: Session, empresa_id, alvos, vinculos):
     recebidos = any(v.empresa_id == empresa_id for v in vinculos)
     empresas = {e.id: e for e in db.query(Empresa).filter(Empresa.id.in_(ids)).all()} if recebidos else {}
     parceiros = _ids_parceiras_operacionais(db, empresa_id) if recebidos else set()
-    totais, por_contrato, bloqueios = _consumos_recursos_periodo_lote(db, ids, {dia for _, dia in alvos})
+    datas = {dia for _, dia in alvos}
+    chave = (frozenset(ids), frozenset(datas))
+    snapshot = snapshots.get(chave) if snapshots is not None else None
+    if snapshot is None:
+        snapshot = _consumos_recursos_periodo_lote(db, ids, datas)
+        if snapshots is not None:
+            snapshots[chave] = snapshot
+    totais, por_contrato, bloqueios = snapshot
     return _calcular_saldos_parceria_lote(empresa_id, alvos, vinculos, origens, empresas,
                                         parceiros, totais, por_contrato, bloqueios)
 
 
-def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
+def _analises_estoque_lote(db: Session, solicitacoes, reaproveitar_relacoes=False) -> dict[int, dict]:
     """Calcula estoque de vários contratos em lote, evitando consultas N+1.
 
     A versão anterior recalculava, para cada contrato, os mesmos produtos, recursos,
@@ -7665,6 +7705,7 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
         return resultado
 
     por_empresa: dict[int, list[Solicitacao]] = {}
+    snapshots_parcerias = {}
     for item in alvos:
         por_empresa.setdefault(int(item.empresa_id), []).append(item)
 
@@ -7716,8 +7757,15 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
         # 2) Todos os itens de todos os contratos relevantes em um SELECT.
         itens_por_solicitacao: dict[int, list[dict]] = {}
         produto_ids: set[int] = set()
-        if ids_relevantes:
-            linhas_itens = (
+        itens_carregados = {}
+        if reaproveitar_relacoes:
+            itens_carregados = {int(sol.id): sol.itens for sol in alvos_empresa
+                                if "itens" not in inspect(sol).unloaded}
+        ids_itens = ids_relevantes - itens_carregados.keys()
+        linhas_itens = [ri for linhas in itens_carregados.values() for ri in linhas
+                        if ri.empresa_id == empresa_id]
+        if ids_itens:
+            linhas_itens += (
                 db.query(
                     ReservaItem.solicitacao_id,
                     ReservaItem.produto_id,
@@ -7726,20 +7774,20 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
                 )
                 .filter(
                     ReservaItem.empresa_id == empresa_id,
-                    ReservaItem.solicitacao_id.in_(list(ids_relevantes)),
+                    ReservaItem.solicitacao_id.in_(list(ids_itens)),
                 )
                 .all()
             )
-            for row in linhas_itens:
-                sid = int(row.solicitacao_id)
-                pid = int(row.produto_id) if row.produto_id is not None else None
-                if pid is not None:
-                    produto_ids.add(pid)
-                itens_por_solicitacao.setdefault(sid, []).append({
-                    "produto_id": pid,
-                    "nome": row.nome,
-                    "quantidade": max(1, int(row.quantidade or 1)),
-                })
+        for row in linhas_itens:
+            sid = int(row.solicitacao_id)
+            pid = int(row.produto_id) if row.produto_id is not None else None
+            if pid is not None:
+                produto_ids.add(pid)
+            itens_por_solicitacao.setdefault(sid, []).append({
+                "produto_id": pid,
+                "nome": row.nome,
+                "quantidade": max(1, int(row.quantidade or 1)),
+            })
 
         # Compatibilidade com contratos antigos sem linhas em ReservaItem.
         # O produto legado já veio na consulta de reservas ou no alvo.
@@ -7813,8 +7861,15 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
         # mostrar unidades livres que já estavam comprometidas.
         opcionais_por_solicitacao: dict[int, dict[int, int]] = {}
         opcionais_detalhe_por_solicitacao: dict[int, list[dict]] = {}
-        if ids_relevantes:
-            for row in db.query(
+        opcionais_carregados = {}
+        if reaproveitar_relacoes:
+            opcionais_carregados = {int(sol.id): sol.opcionais_contrato for sol in alvos_empresa
+                                    if "opcionais_contrato" not in inspect(sol).unloaded}
+        ids_opcionais = ids_relevantes - opcionais_carregados.keys()
+        linhas_opcionais = [op for linhas in opcionais_carregados.values() for op in linhas
+                            if op.empresa_id == empresa_id]
+        if ids_opcionais:
+            linhas_opcionais += db.query(
                 SolicitacaoOpcional.solicitacao_id,
                 SolicitacaoOpcional.opcional_id,
                 SolicitacaoOpcional.item_estoque_id,
@@ -7822,23 +7877,24 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
                 SolicitacaoOpcional.quantidade,
             ).filter(
                 SolicitacaoOpcional.empresa_id == empresa_id,
-                SolicitacaoOpcional.solicitacao_id.in_(list(ids_relevantes)),
-            ).all():
-                sid = int(row.solicitacao_id)
-                qtd = max(0, int(row.quantidade or 0))
-                if not qtd:
-                    continue
-                rid = int(row.item_estoque_id) if row.item_estoque_id else None
-                opcionais_detalhe_por_solicitacao.setdefault(sid, []).append({
-                    "opcional_id": int(row.opcional_id) if row.opcional_id else None,
-                    "nome": row.nome or "Opcional",
-                    "quantidade": qtd,
-                    "item_estoque_id": rid,
-                    "controla_estoque": rid is not None,
-                })
-                if rid is not None:
-                    quantidades = opcionais_por_solicitacao.setdefault(sid, {})
-                    quantidades[rid] = quantidades.get(rid, 0) + qtd
+                SolicitacaoOpcional.solicitacao_id.in_(list(ids_opcionais)),
+            ).all()
+        for row in linhas_opcionais:
+            sid = int(row.solicitacao_id)
+            qtd = max(0, int(row.quantidade or 0))
+            if not qtd:
+                continue
+            rid = int(row.item_estoque_id) if row.item_estoque_id else None
+            opcionais_detalhe_por_solicitacao.setdefault(sid, []).append({
+                "opcional_id": int(row.opcional_id) if row.opcional_id else None,
+                "nome": row.nome or "Opcional",
+                "quantidade": qtd,
+                "item_estoque_id": rid,
+                "controla_estoque": rid is not None,
+            })
+            if rid is not None:
+                quantidades = opcionais_por_solicitacao.setdefault(sid, {})
+                quantidades[rid] = quantidades.get(rid, 0) + qtd
 
         # Requisitos padrão e efetivos por contrato, calculados em memória.
         combos_ids = {pid for pid in produto_ids if principais_db.get(pid) and (principais_db[pid].eh_combo or getattr(principais_db[pid], 'tipo_cadastro', 'principal') == 'opcional')}
@@ -7893,7 +7949,7 @@ def _analises_estoque_lote(db: Session, solicitacoes) -> dict[int, dict]:
         saldos_por_contrato = _saldos_parceria_lote(db, empresa_id, [
             (int(item.id), item.data_evento) for item in alvos_empresa
             if item.data_evento and compartilhados_ids.intersection(padrao_por_solicitacao.get(int(item.id), {}))
-        ], vinculos_partilhados)
+        ], vinculos_partilhados, snapshots_parcerias)
 
         # Monta a mesma estrutura de resposta usada nas telas existentes.
         for item in alvos_empresa:
@@ -8007,7 +8063,7 @@ def _analise_estoque_solicitacao(db: Session, item: Solicitacao) -> dict:
     return _analises_estoque_lote(db, [item]).get(int(item.id), _analise_estoque_vazia())
 
 
-def _anexar_analise_estoque(db: Session, solicitacoes):
+def _anexar_analise_estoque(db: Session, solicitacoes, reaproveitar_relacoes=False):
     """Anexa a análise de estoque em lote para Agenda/Operação/Home."""
     lista = []
     vistos = set()
@@ -8016,7 +8072,7 @@ def _anexar_analise_estoque(db: Session, solicitacoes):
             continue
         vistos.add(item.id)
         lista.append(item)
-    analises = _analises_estoque_lote(db, lista)
+    analises = _analises_estoque_lote(db, lista, reaproveitar_relacoes)
     for item in lista:
         item.analise_estoque_view = analises.get(int(item.id), _analise_estoque_vazia())
     return solicitacoes
@@ -8252,7 +8308,7 @@ def _categorias_vitrine_empresa(db: Session, empresa_id: int, somente_ativas: bo
     return [c for c in categorias if c.ativa] if somente_ativas else list(categorias)
 
 
-def _garantir_categorias_vitrine_existentes(db: Session, empresa: Empresa) -> None:
+def _garantir_categorias_vitrine_existentes(db: Session, empresa: Empresa, produtos_carregados=None) -> bool:
     """Importa categorias já escritas nos produtos sem criar categorias fixas no código.
 
     Empresas novas começam vazias e configuram seu próprio cadastro de categorias.
@@ -8265,14 +8321,13 @@ def _garantir_categorias_vitrine_existentes(db: Session, empresa: Empresa) -> No
         for categoria in categorias_existentes
         if str(categoria.nome or "").strip()
     }
-    nomes_produtos = [
-        str(nome or "").strip()
-        for (nome,) in db.query(ProdutoServico.vitrine_categoria).filter(
+    nomes = ((p.vitrine_categoria,) for p in produtos_carregados) if produtos_carregados is not None else (
+        db.query(ProdutoServico.vitrine_categoria).filter(
             ProdutoServico.empresa_id == empresa.id,
             ProdutoServico.vitrine_categoria.isnot(None),
         ).distinct().all()
-        if str(nome or "").strip()
-    ]
+    )
+    nomes_produtos = [str(nome or "").strip() for (nome,) in nomes if str(nome or "").strip()]
     ordem = max((int(categoria.ordem or 0) for categoria in categorias_existentes), default=0)
     mudou = False
     for nome in nomes_produtos:
@@ -8284,6 +8339,7 @@ def _garantir_categorias_vitrine_existentes(db: Session, empresa: Empresa) -> No
     if mudou:
         db.info.pop(("categorias_vitrine_http", int(empresa.id)), None)
         db.commit()
+    return mudou
 
 
 TIPOS_EVENTO_PADRAO = (
@@ -9777,7 +9833,7 @@ def _limpar_midias_contexto(
         entidade_tipo: str | None = None, entidade_id: int | None = None,
 ) -> None:
     manter_ids = {mid for url in manter_urls if (mid := _id_midia_banco(url))}
-    q = db.query(MidiaImagem).filter(
+    q = db.query(MidiaImagem).options(load_only(MidiaImagem.id)).filter(
         MidiaImagem.empresa_id == empresa_id, MidiaImagem.contexto.in_(list(contextos))
     )
     if entidade_tipo is not None:
@@ -10055,7 +10111,7 @@ def _coordenadas_cep_numero(cep: str, numero: str = "", identificador: str = "ce
 _CEP_GEO_REFERENCIA_CACHE: dict[str, tuple[float, float, str]] = {}
 
 
-def _coordenadas_cep_referencia(cep: str, dados_cep: dict | None = None):
+def _coordenadas_cep_referencia(cep: str, dados_cep: dict | None = None, *, excluir_provedores=()):
     """Obtém posição postal alternativa, conferindo município/UF com o ViaCEP.
 
     Evita aceitar correspondências com ruas homônimas em cidades distantes.
@@ -10068,8 +10124,9 @@ def _coordenadas_cep_referencia(cep: str, dados_cep: dict | None = None):
     dados_cep = dados_cep or _dados_cep_brasil(codigo)
     if not dados_cep.get("cidade") or not dados_cep.get("estado"):
         return None, None, "cep_nao_confirmado"
-    if codigo in _CEP_GEO_REFERENCIA_CACHE:
-        return _CEP_GEO_REFERENCIA_CACHE[codigo]
+    cache = _CEP_GEO_REFERENCIA_CACHE.get(codigo)
+    if cache and cache[2] not in excluir_provedores:
+        return cache
 
     def _comparavel(valor):
         texto = unicodedata.normalize("NFKD", str(valor or ""))
@@ -10082,6 +10139,8 @@ def _coordenadas_cep_referencia(cep: str, dados_cep: dict | None = None):
         ("awesomeapi", f"https://cep.awesomeapi.com.br/json/{codigo}"),
     )
     for provedor, url in provedores:
+        if provedor in excluir_provedores:
+            continue
         try:
             pedido = UrlRequest(url, headers={"User-Agent": "Connect-Humiat/1.0", "Accept": "application/json"})
             with urlopen(pedido, timeout=3.5) as resposta:
@@ -10103,7 +10162,10 @@ def _coordenadas_cep_referencia(cep: str, dados_cep: dict | None = None):
             if not _coordenadas_validas_brasil(lat, lon):
                 continue
             resultado = (lat, lon, provedor)
-            _CEP_GEO_REFERENCIA_CACHE[codigo] = resultado
+            # Uma referência alternativa só substitui a anterior depois
+            # de conferir a chegada viária.
+            if not excluir_provedores:
+                _CEP_GEO_REFERENCIA_CACHE[codigo] = resultado
             return resultado
         except (HTTPError, URLError, TimeoutError, ValueError, TypeError, KeyError, AttributeError, json.JSONDecodeError) as exc:
             geo_logger.warning("[FRETE] referência postal indisponível cep=%s provedor=%s motivo=%s", codigo, provedor, type(exc).__name__)
@@ -10130,23 +10192,29 @@ def _rotas_parciais_conferidas_por_cep(resposta: dict, cep: str, *, exigir_parci
     tipos_permitidos = {"street_address", "premise", "subpremise", "route", "intersection", "postal_code"}
     if not geo.get("placeId") or (exigir_parcial and not geo.get("partialMatch")) or not tipos_permitidos.intersection(tipos):
         return []
-    lat_ref, lon_ref, provedor = _coordenadas_cep_referencia(cep)
-    if lat_ref is None or lon_ref is None:
-        geo_logger.warning("[FRETE] cep=%s sem coordenada postal independente para confirmar a rota parcial", cep)
-        return []
-    distancias = []
+    # Primeiro colete chegadas válidas. Uma rota de 170 m é real;
+    # zero, NaN, infinitos e valores ausentes continuam proibidos.
+    chegadas = []
     for rota in resposta.get("routes") or []:
         if not isinstance(rota, dict):
             continue
         metros = rota.get("distanceMeters")
-        if not isinstance(metros, (int, float)) or not 200 <= metros <= 20000000:
+        if type(metros) not in (int, float) or not 1 <= metros <= 20000000:
             continue
         pernas = rota.get("legs") or []
         chegada = ((pernas[-1].get("endLocation") or {}).get("latLng") or {}) if pernas and isinstance(pernas[-1], dict) else {}
         try:
             lat, lon = float(chegada["latitude"]), float(chegada["longitude"])
-            if not _coordenadas_validas_brasil(lat, lon):
-                continue
+            if _coordenadas_validas_brasil(lat, lon):
+                chegadas.append((metros, lat, lon))
+        except (ValueError, TypeError, KeyError, OverflowError):
+            continue
+    if not chegadas:
+        return []
+
+    def conferir(lat_ref, lon_ref, provedor):
+        distancias = []
+        for metros, lat, lon in chegadas:
             dlat = math.radians(lat - lat_ref)
             dlon = math.radians(lon - lon_ref)
             rad = (math.sin(dlat / 2) ** 2 + math.cos(math.radians(lat_ref)) *
@@ -10155,9 +10223,24 @@ def _rotas_parciais_conferidas_por_cep(resposta: dict, cep: str, *, exigir_parci
             if separacao_km <= 2.5:
                 distancias.append(round(float(metros) / 1000.0, 3))
             else:
-                geo_logger.warning("[FRETE] rota parcial distante da referencia postal cep=%s separacao_km=%.1f", cep, separacao_km)
-        except (ValueError, TypeError, KeyError, OverflowError):
-            continue
+                geo_logger.warning("[FRETE] rota parcial distante da referencia postal cep=%s provedor=%s separacao_km=%.1f", cep, provedor, separacao_km)
+        return distancias
+
+    lat_ref, lon_ref, provedor = _coordenadas_cep_referencia(cep)
+    if lat_ref is None or lon_ref is None:
+        geo_logger.warning("[FRETE] cep=%s sem coordenada postal independente para confirmar a rota parcial", cep)
+        return []
+    distancias = conferir(lat_ref, lon_ref, provedor)
+    # A primeira base pode apontar para o centroide errado. Procure outra
+    # fonte postal com o mesmo CEP/município/UF; não aumente o raio de 2,5 km.
+    if not distancias and provedor in {"brasilapi", "awesomeapi"}:
+        lat_alt, lon_alt, fonte_alt = _coordenadas_cep_referencia(cep, excluir_provedores=(provedor,))
+        if lat_alt is not None and lon_alt is not None and fonte_alt != provedor:
+            distancias = conferir(lat_alt, lon_alt, fonte_alt)
+            if distancias:
+                # Reaproveita a fonte que efetivamente confirmou a rota.
+                provedor = fonte_alt
+                _CEP_GEO_REFERENCIA_CACHE[_cep_limpo(cep)] = (lat_alt, lon_alt, fonte_alt)
     if distancias:
         geo_logger.info("[FRETE] rota parcial confirmada pelo CEP cep=%s referencia=%s", cep, provedor)
     return distancias
@@ -10212,8 +10295,8 @@ def _calcular_rota_google_km(origem_endereco: str, destino_endereco: str, *, seg
             distancias = _rotas_parciais_conferidas_por_cep(retorno, cep_destino_validado)
         elif origem_ok and destino_ok:
             distancias = [float(r["distanceMeters"]) / 1000.0 for r in retorno.get("routes", [])
-                          if isinstance(r, dict) and isinstance(r.get("distanceMeters"), (float, int))
-                          and 200 <= r["distanceMeters"] <= 20000000]
+                          if isinstance(r, dict) and type(r.get("distanceMeters")) in (float, int)
+                          and 1 <= r["distanceMeters"] <= 20000000]
         else:
             distancias = []
         if not distancias:
@@ -10314,13 +10397,16 @@ def _calcular_frete_vitrine(empresa: Empresa, cep_destino: str, numero_destino: 
         origem_google = f"{origem_endereco}, CEP {origem_cep[:5]}-{origem_cep[5:]}, Brasil"
         # Tente novamente sem os complementos postais quando o Google
         # reconhecer apenas parte de um dos endereços.
-        cidade_uf = ", ".join([dados_destino["cidade"], dados_destino["estado"], "Brasil"])
+        # Preserve o bairro para distinguir ruas homônimas. Retire apenas
+        # o CEP da segunda consulta (a referência postal pode estar errada).
         rua = dados_destino.get("logradouro")
-        alternativa = (origem_endereco + ", Brasil", f"{rua}, {numero}, {cidade_uf}") if rua else None
+        destino_alternativo = ", ".join(x for x in [rua, numero, dados_destino.get("bairro"),
+            dados_destino["cidade"], dados_destino["estado"], "Brasil"] if x)
+        alternativa = (origem_endereco + ", Brasil", destino_alternativo) if rua else None
         detalhes_rota = {}
         distancia_ida = _calcular_rota_google_km(origem_google, destino_endereco, segunda_consulta=alternativa,
                                                  cep_destino_validado=cep, resultado_meta=detalhes_rota)
-        if distancia_ida is None or not math.isfinite(distancia_ida) or distancia_ida < 0.2:
+        if distancia_ida is None or not math.isfinite(distancia_ida) or distancia_ida < 0.001:
             # O número pode não existir na base do Google, mas o CEP, sim.
             # Consultar SOMENTE a rota por ruas até o CEP validado; aceitar
             # apenas destino viário próximo da referência postal independente.
@@ -10330,7 +10416,7 @@ def _calcular_frete_vitrine(empresa: Empresa, cep_destino: str, numero_destino: 
                                                      confirmar_destino_cep=True, resultado_meta=detalhes_rota)
             if distancia_ida is not None:
                 geo_logger.info("[FRETE] fallback por CEP validado empresa_id=%s cep_destino=%s", empresa.id, cep)
-        if distancia_ida is None or not math.isfinite(distancia_ida) or distancia_ida < 0.2:
+        if distancia_ida is None or not math.isfinite(distancia_ida) or distancia_ida < 0.001:
             return sob_consulta("Não foi possível confirmar nem a rota por CEP no Google Maps. O frete precisa de aprovação manual.")
         # Corrigir o endereço cadastrado em vez de aceitar trajetos claramente
         # incoerentes. Não existe limite para destinos de outras cidades.
@@ -10338,12 +10424,12 @@ def _calcular_frete_vitrine(empresa: Empresa, cep_destino: str, numero_destino: 
                 and distancia_ida > 300):
             geo_logger.error("[FRETE] rota Google anormalmente longa empresa=%s destino=%s", empresa.id, cep)
             return sob_consulta("Distância incompatível com o destino. O frete precisa de aprovação manual.")
-        quantidade_km = round(distancia_ida * 2.0, 1)
+        quantidade_km = round(distancia_ida * 2.0, 3)
         valor = round((distancia_ida * 2.0) * valor_km, 2)
         return {
             "ok": True, "tipo": "km", "cep": cep, "numero": numero, "valor": valor,
-            "distancia_ida_km": round(distancia_ida, 1), "quantidade_km": quantidade_km,
-            "valor_km": round(valor_km, 2), "distancia_km": round(distancia_ida, 1),
+            "distancia_ida_km": round(distancia_ida, 3), "quantidade_km": quantidade_km,
+            "valor_km": round(valor_km, 2), "distancia_km": round(distancia_ida, 3),
             "fonte": "google_routes_cep" if detalhes_rota.get("cep_utilizado") else "google_routes",
             "frete_estimado_cep": bool(detalhes_rota.get("numero_nao_confirmado")),
             "aviso_endereco": ("Frete calculado por referência do CEP. Número não confirmado pelo Google; "
@@ -10507,9 +10593,16 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
         raise ValueError("Período inválido")
     datas = [data_consulta + timedelta(days=n) for n in range(dias)]
     if not apenas_disponibilidade:
-        _garantir_categorias_vitrine_existentes(db, empresa)
         _garantir_tipos_evento_padrao(db, empresa)
 
+    consulta_produtos = db.query(ProdutoServico).filter(ProdutoServico.empresa_id == empresa.id)
+    if not apenas_disponibilidade and carregar_fotos:
+        consulta_produtos = consulta_produtos.options(selectinload(ProdutoServico.fotos))
+    produtos_todos = consulta_produtos.all()
+    if not apenas_disponibilidade and _garantir_categorias_vitrine_existentes(db, empresa, produtos_todos):
+        # Apenas no cadastro inicial/migração: o commit expira a sessão.
+        # Recarregar em lote evita um SELECT por produto/foto.
+        produtos_todos = consulta_produtos.all()
     # Uma única leitura de categorias atende ordem, cadastro e inativas.
     categorias_todas = _categorias_vitrine_empresa(db, empresa.id, somente_ativas=False)
     categorias_ativas = [c for c in categorias_todas if bool(c.ativa)]
@@ -10517,16 +10610,6 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
     categorias_cadastradas = {c.nome.casefold() for c in categorias_todas}
     categorias_inativas = {c.nome.casefold() for c in categorias_todas if not c.ativa}
 
-    consulta_produtos = db.query(ProdutoServico)
-    if not apenas_disponibilidade and carregar_fotos:
-        consulta_produtos = consulta_produtos.options(selectinload(ProdutoServico.fotos))
-    produtos_todos = (
-        consulta_produtos
-        .filter(
-            ProdutoServico.empresa_id == empresa.id,
-        )
-        .all()
-    )
     produtos = [p for p in produtos_todos if p.ativo and p.vitrine_ativo and str(p.vitrine_categoria or '').strip().casefold() not in categorias_inativas]
     produtos.sort(key=lambda p: (
         ordem_categoria.get(str(p.vitrine_categoria or '').strip().casefold(), (999999, str(p.vitrine_categoria or 'Outros')))[0],
@@ -10544,11 +10627,12 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
         except Exception:
             pass
     precos_evento: dict[int, ProdutoPrecoEvento] = {}
-    if tipo_cfg and produto_ids:
+    ids_preco = [p.id for p in produtos if p.preco_por_tipo_evento]
+    if tipo_cfg and ids_preco:
         for cfg in db.query(ProdutoPrecoEvento).filter(
             ProdutoPrecoEvento.empresa_id == empresa.id,
             ProdutoPrecoEvento.tipo_evento_id == tipo_cfg.id,
-            ProdutoPrecoEvento.produto_id.in_(produto_ids),
+            ProdutoPrecoEvento.produto_id.in_(ids_preco),
         ).all():
             precos_evento[int(cfg.produto_id)] = cfg
 
@@ -10633,7 +10717,7 @@ def _itens_vitrine_publica(db: Session, empresa: Empresa, data_consulta: date,
     return saida
 
 
-def _pedido_vitrine_sessao(request: Request, db: Session, empresa: Empresa) -> dict | None:
+def _pedido_vitrine_sessao(request: Request, db: Session, empresa: Empresa, carregar_fotos=True) -> dict | None:
     bruto = request.session.get(f"vitrine_pedido_{empresa.slug}")
     if not isinstance(bruto, dict):
         return None
@@ -10665,10 +10749,12 @@ def _pedido_vitrine_sessao(request: Request, db: Session, empresa: Empresa) -> d
             continue
     if not ids:
         return None
-    produtos = {p.id: p for p in db.query(ProdutoServico).options(
-        selectinload(ProdutoServico.fotos)
-    ).filter(ProdutoServico.empresa_id == empresa.id, ProdutoServico.id.in_(ids),
-             ProdutoServico.ativo == True, ProdutoServico.vitrine_ativo == True).all()}
+    consulta_produtos = db.query(ProdutoServico).filter(
+        ProdutoServico.empresa_id == empresa.id, ProdutoServico.id.in_(ids),
+        ProdutoServico.ativo == True, ProdutoServico.vitrine_ativo == True)
+    if carregar_fotos:
+        consulta_produtos = consulta_produtos.options(selectinload(ProdutoServico.fotos))
+    produtos = {p.id: p for p in consulta_produtos.all()}
     if isinstance(oferta, dict) and oferta.get("automatico") and set(produtos) != ids:
         raise HTTPException(409, "Um equipamento do combo não está mais disponível. Revise o carrinho na vitrine.")
     tipo_cfg = _tipo_evento_empresa_por_chave(db, empresa.id, tipo_evento)
@@ -10741,7 +10827,7 @@ def _pedido_vitrine_sessao(request: Request, db: Session, empresa: Empresa) -> d
             "produto": produto, "produto_id": produto.id, "nome": produto.nome,
             "quantidade": quantidade, "valor_unitario": valor_unitario, "valor_total": valor_total,
             "valor_base_total": valor_base_total, "opcionais": opcionais_escolhidos,
-            "sob_consulta": sob_consulta, "foto": _foto_capa_produto(produto),
+            "sob_consulta": sob_consulta, "foto": _foto_capa_produto(produto) if carregar_fotos else "",
             "duracao_minutos": duracao_item, "duracao_rotulo": _rotulo_duracao_minutos(duracao_item),
         })
     if not itens:
@@ -14242,7 +14328,7 @@ def preparar_reservas(
                 joinedload(Agenda.solicitacao).selectinload(Solicitacao.opcionais_contrato),
             ).all()
             if compartilhadas:
-                _anexar_analise_estoque(db, [a.solicitacao for a in itens + compartilhadas])
+                _anexar_analise_estoque(db, [a.solicitacao for a in itens + compartilhadas], reaproveitar_relacoes=True)
             empresas_ids = {eid for a in compartilhadas for eid in (a.empresa_id, a.empresa_parceira_id)}
             nomes = {p.id: p.nome for p in db.query(Empresa).filter(Empresa.id.in_(empresas_ids)).all()} if empresas_ids else {}
             for a in compartilhadas:
@@ -14308,7 +14394,7 @@ def preparar_reservas(
             vistos_operacao.add(sol.id)
             solicitacoes_operacao.append(sol)
     if not compartilhadas:
-        _anexar_analise_estoque(db, solicitacoes_operacao)
+        _anexar_analise_estoque(db, solicitacoes_operacao, reaproveitar_relacoes=True)
     for agenda_item in itens:
         agenda_item.google_calendar_status_view = _google_calendar_status_operacao(empresa, agenda_item)
 
@@ -17689,6 +17775,44 @@ def _campos_retirada_edicao(item: Solicitacao) -> dict:
     }
 
 
+def _data_retirada_reagendada(item, novo_dia, data_informada, data_editada=False):
+    """Mantém o intervalo da retirada obrigatória ao remarcar o evento.
+    Uma alteração explícita da data de busca (mesmo para o valor anterior)
+    tem prioridade sobre o deslocamento automático.
+    """
+    if (data_editada or not retirada_obrigatoria_ativa(item) or
+            not item.data_evento or not item.retirada_data or
+            item.retirada_data <= item.data_evento or novo_dia == item.data_evento):
+        return data_informada
+    if data_informada == item.retirada_data.isoformat():
+        return (novo_dia + (item.retirada_data - item.data_evento)).isoformat()
+    return data_informada
+
+
+def _horarios_obrigatorios_preservados(item, inicio, dia, duracao_base, extras,
+                                      mesmo_dia, retirada_data, retirada_hora):
+    """Somente datas/cadastro mudaram; preserva os horários já acordados.
+    Não usa a exceção se o operador efetivamente alterar qualquer horário,
+    duração, extras ou intervalo da retirada. Assim a política atual continua
+    valendo para novos horários, inclusive o limite máximo.
+    """
+    if not retirada_obrigatoria_ativa(item) or not item.hora_inicio or not item.hora_fim:
+        return None
+    campos = _campos_retirada_edicao(item)
+    if (inicio != item.hora_inicio or
+            int(getattr(item, "duracao_contratada_minutos", 0) or 0) != duracao_base or
+            int(getattr(item, "horas_adicionais", 0) or 0) != int(extras or 0) or
+            bool(mesmo_dia) != bool(campos["retirada_mesmo_dia"]) or
+            str(retirada_hora or "") != campos["retirada_hora"]):
+        return None
+    periodo = (item.retirada_data - item.data_evento).days if item.retirada_data and item.data_evento else 0
+    esperada = dia + timedelta(days=max(0, periodo))
+    if (retirada_data or "") != (esperada.isoformat() if periodo > 0 else ""):
+        return None
+    return {"fim": item.hora_fim, "extras": int(extras or 0), "obrigatoria": True,
+            "cortesia": False, "data": esperada, "hora": item.retirada_hora}
+
+
 def _projetar_horarios_edicao_completa(empresa: Empresa, inicio: time, dia: date,
                                        duracao_base: int, extras: int, mesmo_dia: bool,
                                        retirada_data: str, retirada_hora: str) -> dict:
@@ -17819,6 +17943,7 @@ def salvar_solicitacao_completa(
         horas_adicionais_manual: int = Form(0),
         retirada_obrigatoria: str = Form(""),
         retirada_data: str = Form(""),
+        retirada_data_editada: str = Form(""),
         retirada_hora: str = Form(""),
         valor: str = Form("0"),
         cupom_codigo: str = Form(""),
@@ -17936,10 +18061,21 @@ def salvar_solicitacao_completa(
     else:
         duracao_base = (_duracao_vitrine_produto(db, empresa, produto, tipo_evento_comercial)
                         if produto else _duracao_base_empresa_tipo(db, empresa, tipo_evento_comercial))
+    retirada_data = _data_retirada_reagendada(item, data_evento_obj, retirada_data, retirada_data_editada == "1")
+    form["retirada_data"] = retirada_data
+    form["retirada_data_editada"] = retirada_data_editada
     try:
-        plano = _projetar_horarios_edicao_completa(
-            empresa, inicio_obj, data_evento_obj, duracao_base, horas_adicionais_manual,
-            bool(retirada_mesmo_dia), retirada_data, retirada_hora)
+        # Um contrato já fechado não deve falhar por uma regra de horário
+        # que mudou depois da criação, se o horário acordado não foi alterado.
+        plano = None
+        if int(produto.id if produto else 0) == int(item.produto_id or 0) and tipo_evento_comercial == _tipo_evento_solicitacao(item):
+            plano = _horarios_obrigatorios_preservados(
+                item, inicio_obj, data_evento_obj, duracao_base, horas_adicionais_manual,
+                bool(retirada_mesmo_dia), retirada_data, retirada_hora)
+        if plano is None:
+            plano = _projetar_horarios_edicao_completa(
+                empresa, inicio_obj, data_evento_obj, duracao_base, horas_adicionais_manual,
+                bool(retirada_mesmo_dia), retirada_data, retirada_hora)
     except ValueError as exc:
         return render_erro(str(exc))
     fim_calculado = plano["fim"]
@@ -17958,6 +18094,8 @@ def salvar_solicitacao_completa(
 
     item.produto_id = produto.id if produto else None
     item.contrato_id = int(contrato_id) if contrato_id else (produto.contrato_id if produto and produto.contrato_id else None)
+    periodo_alterado = (item.data_evento != data_evento_obj or
+                        (item.retirada_data or item.data_evento) != (retirada_data_obj or data_evento_obj))
     item.data_evento = data_evento_obj
     item.hora_inicio = inicio_obj
     item.hora_fim = fim_calculado
@@ -18043,14 +18181,15 @@ def salvar_solicitacao_completa(
                 qtd = 0
             db.add(SolicitacaoRecurso(empresa_id=empresa.id, solicitacao_id=item.id, item_estoque_id=rid, quantidade=max(0, qtd) if ativo else 0))
 
-    if assinatura_anterior is not None and assinatura_anterior != _assinatura_estoque_edicao(db, item):
+    if ((assinatura_anterior is not None and assinatura_anterior != _assinatura_estoque_edicao(db, item))
+            or (periodo_alterado and item.status in STATUS_ESTOQUE_RESERVANTES)):
         _validar_estoque_antes_de_confirmar(db, empresa, item)
 
     if item.status == "aguardando_nova_data":
         retirar_solicitacao_da_operacao(db, item)
     else:
         criar_eventos_operacionais(db, item)
-    sincronizar_datas_operacao_com_contrato(db, item, data_anterior_contrato)
+    sincronizar_datas_operacao_com_contrato(db, item, data_anterior_contrato, retirada_definida_no_contrato=True)
     db.commit()
     _sincronizar_cliente_aluguel_organiza(db, empresa, item)
     _tentar_geocodificar_solicitacao(db, item)
@@ -19703,26 +19842,34 @@ def _consulta_caixinhas_manuais(db, empresa_id, custodia=False):
     )
 
 
-def _saldo_caixinha_custodia(db, empresa_id, hoje, somente_em_conta=False):
+def _saldos_caixinha_custodia(db, empresa_id, hoje):
+    """Retorna (total reservado, já em conta) com duas consultas, sem cache."""
     c = InfinitePayCobranca
     online = float(db.query(func.coalesce(func.sum(c.caixinha_centavos), 0)).join(
         LancamentoManualFinanceiro, LancamentoManualFinanceiro.id == c.caixinha_lancamento_id
     ).filter(c.empresa_id == empresa_id, c.status == "PAGO", c.caixinha_centavos > 0,
              c.caixinha_repasse_id.is_(None), LancamentoManualFinanceiro.data <= hoje
     ).scalar() or 0) / 100
-    manuais = db.query(func.coalesce(func.sum(Pagamento.caixinha_centavos), 0)).filter(
+    em_conta = or_(
+        select(LancamentoBanco.id).where(LancamentoBanco.empresa_id == empresa_id,
+            LancamentoBanco.pagamento_id == Pagamento.id, LancamentoBanco.data <= hoje).correlate(Pagamento).exists(),
+        select(LancamentoManualFinanceiro.id).where(LancamentoManualFinanceiro.empresa_id == empresa_id,
+            LancamentoManualFinanceiro.pagamento_id == Pagamento.id, LancamentoManualFinanceiro.tipo == "real",
+            LancamentoManualFinanceiro.data <= hoje).correlate(Pagamento).exists(),
+    )
+    total, depositado = db.query(
+        func.coalesce(func.sum(Pagamento.caixinha_centavos), 0),
+        func.coalesce(func.sum(case((em_conta, Pagamento.caixinha_centavos), else_=0)), 0),
+    ).filter(
         Pagamento.empresa_id == empresa_id, Pagamento.caixinha_centavos > 0,
         Pagamento.caixinha_repasse_id.is_(None), Pagamento.data_pagamento <= hoje
-    )
-    if somente_em_conta:
-        manuais = manuais.filter(or_(
-            select(LancamentoBanco.id).where(LancamentoBanco.empresa_id == empresa_id,
-                LancamentoBanco.pagamento_id == Pagamento.id, LancamentoBanco.data <= hoje).exists(),
-            select(LancamentoManualFinanceiro.id).where(LancamentoManualFinanceiro.empresa_id == empresa_id,
-                LancamentoManualFinanceiro.pagamento_id == Pagamento.id, LancamentoManualFinanceiro.tipo == "real",
-                LancamentoManualFinanceiro.data <= hoje).exists(),
-        ))
-    return online + float(manuais.scalar() or 0) / 100
+    ).one()
+    return online + float(total or 0) / 100, online + float(depositado or 0) / 100
+
+
+def _saldo_caixinha_custodia(db, empresa_id, hoje, somente_em_conta=False):
+    saldos = _saldos_caixinha_custodia(db, empresa_id, hoje)
+    return saldos[1 if somente_em_conta else 0]
 
 
 @app.get("/painel/financeiro/caixinha", response_class=HTMLResponse)
@@ -20124,15 +20271,7 @@ def financeiro(
     total_contratos_vencidos = sum(max((c.valor or 0) - (c.valor_pago or 0), 0) for c in contratos_vencidos)
     total_contratos_em_dia = sum(max((c.valor or 0) - (c.valor_pago or 0), 0) for c in contratos_em_dia)
 
-    q_pagamentos_sistema = db.query(Pagamento).options(
-        joinedload(Pagamento.solicitacao).joinedload(Solicitacao.cliente)
-    ).join(Solicitacao).join(Cliente).filter(
-        Pagamento.empresa_id == empresa.id
-    )
-    if data_inicial:
-        q_pagamentos_sistema = q_pagamentos_sistema.filter(Pagamento.data_pagamento >= inicio)
-    if data_final:
-        q_pagamentos_sistema = q_pagamentos_sistema.filter(Pagamento.data_pagamento <= fim)
+    filtros_pagamentos_mes = [Pagamento.data_pagamento >= inicio, Pagamento.data_pagamento <= fim]
     if busca:
         like = f"%{busca.strip()}%"
         filtros_pagamento = [
@@ -20141,32 +20280,26 @@ def financeiro(
         ]
         if valor_busca is not None:
             filtros_pagamento.append(func.abs(Pagamento.valor - valor_busca) < 0.01)
-        q_pagamentos_sistema = q_pagamentos_sistema.filter(or_(*filtros_pagamento))
-
-    pagamentos_sistema_mes = q_pagamentos_sistema.order_by(Pagamento.data_pagamento.desc(), Pagamento.id.desc()).all()
+        filtros_pagamentos_mes.append(or_(*filtros_pagamento))
+    filtro_pagamentos_mes = and_(*filtros_pagamentos_mes)
+    linhas_pagamentos = db.query(
+        Pagamento, case((filtro_pagamentos_mes, True), else_=False).label("no_periodo")
+    ).options(joinedload(Pagamento.solicitacao).joinedload(Solicitacao.cliente)
+    ).join(Solicitacao).join(Cliente).filter(
+        Pagamento.empresa_id == empresa.id,
+        or_(filtro_pagamentos_mes, Pagamento.conciliado_em.is_(None)),
+    ).order_by(Pagamento.data_pagamento.desc(), Pagamento.id.desc()).all()
+    pagamentos_sistema_mes = [p for p, no_periodo in linhas_pagamentos if no_periodo]
+    pagamentos_pendentes_vinculo = [p for p, _ in linhas_pagamentos if p.conciliado_em is None]
     total_contratos_pagos_mes = sum(float(p.valor or 0) for p in pagamentos_sistema_mes)
-
-    if status_sistema == "vinculado":
-        q_pagamentos_sistema = q_pagamentos_sistema.filter(Pagamento.conciliado_em != None)
-    elif status_sistema != "todos":
+    if status_sistema not in ("todos", "vinculado"):
         status_sistema = "pendente"
-        q_pagamentos_sistema = q_pagamentos_sistema.filter(Pagamento.conciliado_em == None)
-
-    # Reutilizar a consulta mensal ja carregada quando nao houver filtro de conciliacao.
-    # Evita um SELECT repetido com os mesmos joins de pagamentos/clientes.
     if status_sistema == "todos":
         pagamentos_sistema = pagamentos_sistema_mes
     elif status_sistema == "vinculado":
         pagamentos_sistema = [p for p in pagamentos_sistema_mes if p.conciliado_em is not None]
     else:
         pagamentos_sistema = [p for p in pagamentos_sistema_mes if p.conciliado_em is None]
-
-    pagamentos_pendentes_vinculo = db.query(Pagamento).options(
-        joinedload(Pagamento.solicitacao).joinedload(Solicitacao.cliente)
-    ).join(Solicitacao).join(Cliente).filter(
-        Pagamento.empresa_id == empresa.id,
-        Pagamento.conciliado_em == None
-    ).all()
 
     # Cards superiores: sempre obedecem somente ao pequeno seletor de mês.
     q_banco_cards = db.query(LancamentoBanco).filter(
@@ -20183,8 +20316,20 @@ def financeiro(
         q_banco_cards = q_banco_cards.filter(LancamentoBanco.conta_id == conta.id)
         q_manual_cards = q_manual_cards.filter(LancamentoManualFinanceiro.conta_id == conta.id)
 
-    banco_cards = q_banco_cards.all()
-    manuais_cards = q_manual_cards.all()
+    mesmo_periodo_cards = inicio == mes_cards_inicio and fim == mes_cards_fim and not categoria and not busca
+    # Só reaproveitar o extrato quando os filtros forem exatamente os mesmos.
+    banco_cards = banco if mesmo_periodo_cards else q_banco_cards.with_entities(
+        LancamentoBanco.id, LancamentoBanco.valor, LancamentoBanco.pagamento_id).all()
+    # Os cards incluem títulos, não apenas movimentos reais. Não perder títulos
+    # ocultos pelos filtros da tabela e não recarregar objetos ORM completos.
+    if mesmo_periodo_cards:
+        q_manual_cards = q_manual_cards.filter(or_(LancamentoManualFinanceiro.tipo != "real",
+                                                    LancamentoManualFinanceiro.tipo.is_(None)))
+    outros_manuais_cards = q_manual_cards.with_entities(
+        LancamentoManualFinanceiro.id, LancamentoManualFinanceiro.valor,
+        LancamentoManualFinanceiro.pagamento_id, LancamentoManualFinanceiro.tipo,
+        LancamentoManualFinanceiro.categoria, LancamentoManualFinanceiro.recebido).all()
+    manuais_cards = manuais_reais + outros_manuais_cards if mesmo_periodo_cards else outros_manuais_cards
     creditos_pendentes = _creditos_infinitepay_pendentes(db, empresa.id, hoje, [c.id for c in contas])
     ids_creditos_pendentes = {l.id for l in creditos_pendentes}
     total_creditos_pendentes = sum(float(l.valor or 0) for l in creditos_pendentes)
@@ -20611,7 +20756,10 @@ def financeiro(
 
     # Posição financeira do mês inclui também saldos anteriores ainda em aberto.
     # O saldo bancário mantém a regra acumulada já validada.
-    contratos_posicao = db.query(Solicitacao).filter(
+    # Sem busca textual os contratos a receber já têm os mesmos filtros.
+    contratos_posicao = contratos_receber if not busca else db.query(
+        Solicitacao.valor, Solicitacao.valor_pago
+    ).filter(
         Solicitacao.empresa_id == empresa.id,
         Solicitacao.cancelado_em == None,
         Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
@@ -20644,7 +20792,7 @@ def financeiro(
     )
     total_interempresa_receber_posicao = sum(max(float(item["saldo"] or 0), 0.0) for item in repasses_receber_interempresa)
 
-    repasses_posicao = db.query(Solicitacao).filter(
+    repasses_posicao = db.query(Solicitacao.id, Solicitacao.valor_repasse).filter(
         Solicitacao.empresa_id == empresa.id,
         Solicitacao.cancelado_em == None,
         Solicitacao.empresa_transferida_id != None,
@@ -20663,8 +20811,7 @@ def financeiro(
         total_manual_pagar_posicao + total_repasses_pagar_posicao
         + total_organiza_pagar_posicao
     )
-    caixinha_custodia = _saldo_caixinha_custodia(db, empresa.id, hoje)
-    caixinha_em_conta = _saldo_caixinha_custodia(db, empresa.id, hoje, somente_em_conta=True)
+    caixinha_custodia, caixinha_em_conta = _saldos_caixinha_custodia(db, empresa.id, hoje)
     saldo_projetado_posicao = saldo_todos - caixinha_em_conta + total_receber_posicao - total_pagar_posicao
 
     return templates.TemplateResponse("admin/financeiro.html", {
@@ -25144,7 +25291,7 @@ def vitrine_publica_reservar(
                       "tipo": "consultar", "valor": 0, "consultar": True,
                       "erro_rota": str(frete.get("erro_rota") or frete.get("erro") or "Frete sem rota validada")[:240]},
         }
-        pedido_pendente = _pedido_vitrine_sessao(request, db, empresa)
+        pedido_pendente = _pedido_vitrine_sessao(request, db, empresa, carregar_fotos=False)
         if not pedido_pendente:
             raise HTTPException(409, "Não foi possível salvar o carrinho. Entre em contato com o suporte.")
         oportunidade = _criar_oportunidade_vitrine(db, empresa, pedido_pendente, "PENDENTE-FRETE", False)
@@ -25153,7 +25300,7 @@ def vitrine_publica_reservar(
         snap["frete"]["consultar"] = True
         snap["frete"]["erro_rota"] = str(frete.get("erro_rota") or frete.get("erro") or "Frete sem rota validada")[:240]
         snap["oferta_periodo"] = oferta_periodo
-        snap["responsavel_token"] = _token_responsavel_vitrine(db, empresa, responsavel_token)
+        snap["responsavel_token"] = pedido_pendente["responsavel_token"]
         oportunidade.pedido_json = json.dumps(snap, ensure_ascii=False, separators=(",", ":"))
         db.commit()
         request.session.pop(f"vitrine_pedido_{empresa.slug}", None)
@@ -25206,7 +25353,7 @@ def vitrine_publica_reservar(
     # composição comercial preenchidos. A aprovação apenas libera o cadastro do
     # cliente; não existe um fluxo paralelo de oportunidade.
     if fluxo == "aprovacao" and numero_frete != NUMERO_ENTREGA_ANTERIOR:
-        pedido_ctx = _pedido_vitrine_sessao(request, db, empresa)
+        pedido_ctx = _pedido_vitrine_sessao(request, db, empresa, carregar_fotos=False)
         if not pedido_ctx:
             return RedirectResponse(f"/e/{slug}/vitrine?data_evento={data_obj.isoformat()}&tipo_evento={tipo_evento}&erro=selecione", status_code=303)
         solicitacao = _criar_pre_reserva_vitrine(
