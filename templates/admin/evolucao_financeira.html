@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body_class %}tela-evolucao-financeira{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="/static/css/evolucao_financeira.css?v=20261003-1090">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="/static/css/evolucao_financeira.css?v=1.0.283">{% endblock %}
 {% block conteudo %}
 <section class="evolucao-financeira">
   <header class="evolucao-cabecalho">
@@ -8,7 +8,7 @@
       <a href="/painel/relatorios" class="voltar-financeiro"><i class="bi bi-arrow-left"></i> Relatórios</a>
       <div>
         <h1>Evolução de Aluguéis</h1>
-        <p>Histórico e comparativo de equipamentos alugados por mês e ano</p>
+        <p>Locações e repasses de contrato por mês e ano</p>
       </div>
     </div>
     <form method="get" class="seletor-ano-comparacao">
@@ -23,17 +23,17 @@
 
   <div class="fonte-resumo">
     <span><i class="bi bi-database-check"></i> <b>Histórico:</b> dados reais importados até 06/2026</span>
-    <span><i class="bi bi-lightning-charge"></i> <b>Sistema:</b> contratos válidos automaticamente a partir de 07/2026</span>
+    <span><i class="bi bi-lightning-charge"></i> <b>Sistema:</b> locações da Agenda, sem contratos repassados, desde 07/2026</span>
   </div>
 
   <div class="dashboard-kpis" aria-label="Indicadores do ano {{ ano_final }}">
-    <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-cash-stack"></i></span><div><small>Faturamento {{ ano_final }}</small><strong>R$ {{ totais[ano_final].valor|moeda_br }}</strong><em>{{ totais[ano_final].quantidade }} equipamentos no ano</em></div></article>
+    <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-cash-stack"></i></span><div><small>Valor das locações {{ ano_final }}</small><strong>R$ {{ totais[ano_final].valor|moeda_br }}</strong><em>{{ totais[ano_final].quantidade }} equipamentos no ano</em></div></article>
     <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-trophy"></i></span><div><small>Melhor mês de {{ ano_final }}</small><strong>{{ destaques.melhor_mes }}</strong><em>R$ {{ destaques.melhor_mes_valor|moeda_br }}</em></div></article>
     <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-calendar3"></i></span><div><small>Média mensal</small><strong>R$ {{ destaques.media_mensal|moeda_br }}</strong><em>{{ destaques.meses_ativos }} mês(es) com movimento</em></div></article>
     <article class="dashboard-kpi"><span class="dashboard-kpi-icone"><i class="bi bi-receipt"></i></span><div><small>Ticket médio</small><strong>R$ {{ destaques.ticket_atual|moeda_br }}</strong><em>{{ '%.1f'|format(destaques.media_contratos_mes)|replace('.', ',') }} equipamentos/mês</em></div></article>
   </div>
 
-  <div class="dashboard-secao-cabecalho"><div><h2>Visão anual</h2><p>Comparação consolidada dos três anos exibidos</p></div></div>
+  <div class="dashboard-secao-cabecalho"><div><h2>Visão anual</h2><p>Locações sem repasses de contrato enviados</p></div></div>
   <div class="cards-anos">
     {% for ano in anos %}
     <article class="card-ano">
@@ -51,15 +51,22 @@
         <span><small>Equipamentos</small><b>{{ totais[ano].quantidade }}</b></span>
         <span><small>Média por equipamento</small><b>R$ {{ totais[ano].ticket|moeda_br }}</b></span>
       </div>
+      {% if ano >= corte_sistema.year %}
+      <div class="total-negociado-ano">
+        <span>Repassados: <b>R$ {{ totais_repasses[ano].valor|moeda_br }}</b> · {{ totais_repasses[ano].quantidade }} equip.</span>
+        <span>Total negociado*: <b>R$ {{ (totais[ano].valor + totais_repasses[ano].valor)|moeda_br }}</b> · {{ totais[ano].quantidade + totais_repasses[ano].quantidade }} equip.</span>
+      </div>
+      {% endif %}
     </article>
     {% endfor %}
   </div>
+  <div class="repasse-nota">* Total negociado = locações + contratos repassados identificados; não representa valores recebidos. Histórico anterior a 07/2026 sem separação de repasses.</div>
 
   <section class="painel-grafico box-evolucao">
     <div class="secao-titulo">
       <div>
-        <h2>{{ anos|join(' × ') }}</h2>
-        <p>Comparativo mensal</p>
+        <h2>Locações · {{ anos|join(' × ') }}</h2>
+        <p>Valores contratados e equipamentos, sem os repasses enviados</p>
       </div>
       <div class="grafico-tipo" role="group" aria-label="Métrica do gráfico">
         <button type="button" class="ativo" data-grafico-tipo="valor">Valor</button>
@@ -72,11 +79,44 @@
     </div>
   </section>
 
+  <section class="painel-grafico box-evolucao painel-repasses" aria-label="Repasses de contratos">
+    <div class="secao-titulo">
+      <div>
+        <h2>Repasses de contrato enviados</h2>
+        <p>Valor integral dos contratos transferidos, separado das locações</p>
+      </div>
+      <div class="grafico-tipo" role="group" aria-label="Métrica dos repasses">
+        <button type="button" class="ativo" data-repasse-tipo="valor" aria-pressed="true">Valor dos contratos</button>
+        <button type="button" data-repasse-tipo="quantidade" aria-pressed="false">Equipamentos</button>
+        <button type="button" data-repasse-tipo="valor_repasse" aria-pressed="false">Valor do repasse*</button>
+      </div>
+    </div>
+    <div class="repasse-resumo-anos">
+      {% for ano in anos %}
+      <article class="repasse-resumo-ano">
+        <span><i class="cor-serie cor-serie-{{ loop.index }}"></i>{{ ano }}</span>
+        {% if ano < corte_sistema.year %}
+          <strong>—</strong><small>Sem histórico de repasses</small>
+        {% else %}
+          <strong>R$ {{ totais_repasses[ano].valor|moeda_br }}</strong>
+          <small>{{ totais_repasses[ano].quantidade }} equipamento(s) repassado(s)</small>
+          <small>Valor do repasse*: R$ {{ totais_repasses[ano].valor_repasse|moeda_br }}</small>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    <div class="grafico-area"><div id="grafico-repasses" class="grafico-evolucao" aria-label="Comparativo mensal de repasses de contratos"></div></div>
+    <div class="legenda-grafico">
+      {% for ano in anos %}<span><i class="cor-serie cor-serie-{{ loop.index }}"></i>{{ ano }}</span>{% endfor %}
+    </div>
+    <div class="repasse-nota">* Valor do repasse: valor financeiro registrado no contrato, não o saldo pendente nem o valor total da locação. Dados separados disponíveis desde 07/2026.</div>
+  </section>
+
   <section class="box-evolucao tabela-evolucao-box">
     <div class="secao-titulo">
       <div>
         <h2>Comparativo mensal</h2>
-        <p>Quantidade de equipamentos e valor total por competência</p>
+        <p>Equipamentos e valor das locações pela data de início do contrato</p>
       </div>
     </div>
     <div class="tabela-evolucao-scroll">
@@ -97,7 +137,11 @@
             {% for ano in anos %}
               {% set dado = linha.anos[ano] %}
               <td>
-                {{ dado.quantidade }}{% if dado.contratos is not none %}<small style="display:block">{{ dado.contratos }} contrato(s)</small>{% endif %}
+                {{ dado.quantidade }}
+                {% if dado.contratos is not none %}<small style="display:block">{{ dado.contratos }} contrato(s)</small>{% endif %}
+                {% if repasses[ano][linha.mes].contratos_na_agenda %}
+                <small class="repasse-nota-legado" title="Quantidade de repasses de contrato ainda visíveis na agenda operacional, excluídos das locações">{{ repasses[ano][linha.mes].quantidade_na_agenda }} repassado(s) no calendário, fora do total</small>
+                {% endif %}
                 {% if dado.origem != 'sem_dados' %}<small class="fonte-tag {{ dado.origem }}">{{ 'H' if dado.origem == 'historico' else 'S' }}</small>{% endif %}
               </td>
               <td>
@@ -120,6 +164,34 @@
   </section>
 
   <details class="box-evolucao ajuste-historico">
+    <summary><i class="bi bi-list-check"></i> Conferir repasses por mês</summary>
+    <div class="ajuste-historico-conteudo tabela-evolucao-scroll">
+      <table class="tabela-evolucao">
+        <thead>
+          <tr><th rowspan="2">Mês</th>{% for ano in anos %}<th colspan="3">{{ ano }}</th>{% endfor %}</tr>
+          <tr>{% for ano in anos %}<th>Equip.</th><th>Valor contratos</th><th>Valor do repasse*</th>{% endfor %}</tr>
+        </thead>
+        <tbody>
+        {% for linha in linhas %}
+          <tr><th>{{ linha.nome }}</th>
+            {% for ano in anos %}{% set dado = repasses[ano][linha.mes] %}
+              {% if dado.origem == 'sem_dados' %}<td>—</td><td>—</td><td>—</td>
+              {% else %}<td>{{ dado.quantidade }}</td><td>R$ {{ dado.valor|moeda_br }}</td><td>R$ {{ dado.valor_repasse|moeda_br }}</td>{% endif %}
+            {% endfor %}
+          </tr>
+        {% endfor %}
+        </tbody>
+        <tfoot><tr><th>Total</th>
+          {% for ano in anos %}
+          {% if ano < corte_sistema.year %}<td>—</td><td>—</td><td>—</td>
+          {% else %}<td>{{ totais_repasses[ano].quantidade }}</td><td>R$ {{ totais_repasses[ano].valor|moeda_br }}</td><td>R$ {{ totais_repasses[ano].valor_repasse|moeda_br }}</td>{% endif %}
+          {% endfor %}
+        </tr></tfoot>
+      </table>
+    </div>
+  </details>
+
+  <details class="box-evolucao ajuste-historico">
     <summary><i class="bi bi-pencil-square"></i> Ajustar dado histórico</summary>
     <div class="ajuste-historico-conteudo">
       <p>Use apenas para corrigir competências anteriores a julho/2026. A partir de 07/2026 os números vêm automaticamente dos contratos e não precisam ser digitados.</p>
@@ -137,9 +209,8 @@
 <script>
 (() => {
   const dados = {{ grafico|tojson }};
-  const alvo = document.getElementById('grafico-evolucao');
-  const botoes = document.querySelectorAll('[data-grafico-tipo]');
-  const formatarMoeda = valor => new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL', maximumFractionDigits:0}).format(valor || 0);
+  const dadosRepasses = {{ grafico_repasses|tojson }};
+  const formatarMoeda = valor => new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL', minimumFractionDigits:2, maximumFractionDigits:2}).format(valor || 0);
   const formatarNumero = valor => new Intl.NumberFormat('pt-BR').format(valor || 0);
   const formatarCompacto = valor => {
     valor = Number(valor || 0);
@@ -148,9 +219,9 @@
     return formatarNumero(valor);
   };
 
-  function desenhar(tipo) {
+  function desenhar(alvo, dados, tipo) {
     alvo.innerHTML = '';
-    const chave = tipo === 'quantidade' ? 'quantidades' : 'valores';
+    const chave = tipo === 'quantidade' ? 'quantidades' : tipo === 'valor_repasse' ? 'valores_repasses' : 'valores';
     const maximo = Math.max(1, ...dados.series.flatMap(s => s[chave]));
     dados.meses.forEach((mes, indiceMes) => {
       const grupo = document.createElement('div');
@@ -180,12 +251,22 @@
     });
   }
 
-  botoes.forEach(botao => botao.addEventListener('click', () => {
-    botoes.forEach(b => b.classList.remove('ativo'));
-    botao.classList.add('ativo');
-    desenhar(botao.dataset.graficoTipo);
-  }));
-  desenhar('valor');
+  function configurarGrafico(id, dados, atributo) {
+    const alvo = document.getElementById(id);
+    const botoes = document.querySelectorAll('[' + atributo + ']');
+    function selecionar(botao) {
+      botoes.forEach(b => {
+        const selecionado = b === botao;
+        b.classList.toggle('ativo', selecionado);
+        b.setAttribute('aria-pressed', String(selecionado));
+      });
+      desenhar(alvo, dados, botao.getAttribute(atributo));
+    }
+    botoes.forEach(botao => botao.addEventListener('click', () => selecionar(botao)));
+    if (botoes.length) selecionar([...botoes].find(b => b.classList.contains('ativo')) || botoes[0]);
+  }
+  configurarGrafico('grafico-evolucao', dados, 'data-grafico-tipo');
+  configurarGrafico('grafico-repasses', dadosRepasses, 'data-repasse-tipo');
 })();
 </script>
 {% endblock %}

@@ -22,7 +22,10 @@
     <a href="/painel/agenda?modo={{ modo }}&mes={{ mes_anterior }}" aria-label="Mês anterior">‹</a>
     <div style="text-align:center;min-width:0">
       <strong>{{ mes_titulo }}</strong>
-      <div style="font-size:.9rem;font-weight:750;color:var(--cor-primaria,#155bb5);margin-top:5px" title="Contratos com início neste mês, sem duplicar locações de vários dias">{{ total_alugueis_mes }} equipamentos no mês · {{ total_contratos_mes }} contratos</div>
+      {% set repasse_equip = equipamentos_repasse_na_agenda|default(0) %}
+      {% set repasse_contratos = contratos_repasse_na_agenda|default(0) %}
+      <div style="font-size:.9rem;font-weight:750;color:var(--cor-primaria,#155bb5);margin-top:5px" title="Locações com início neste mês, sem contratos repassados ou duplicação de vários dias">{{ total_alugueis_mes - repasse_equip }} equipamentos no mês · {{ total_contratos_mes - repasse_contratos }} contratos</div>
+      {% if repasse_contratos %}<small style="display:block;color:#92400e;margin-top:4px" title="Repasses externos ou legados ainda visíveis no calendário para não modificar a operação">{{ repasse_equip }} equipamento(s) repassado(s) ainda no calendário, fora do total acima</small>{% endif %}
     </div>
     <a href="/painel/agenda?modo={{ modo }}&mes={{ mes_proximo }}" aria-label="Próximo mês">›</a>
   </div>

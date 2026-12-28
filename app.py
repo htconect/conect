@@ -18963,12 +18963,14 @@ def _dados_evolucao_financeira(db: Session, empresa_id: int, anos: list[int]) ->
             }
 
     # A partir de julho/2026 a fonte oficial passa a ser o próprio Conect.
-    inicio_sistema = EVOLUCAO_FINANCEIRA_CORTE_SISTEMA
+    inicio_sistema = max(EVOLUCAO_FINANCEIRA_CORTE_SISTEMA, date(min(anos), 1, 1))
     fim_sistema = date(max(anos), 12, 31)
-    if max(anos) >= inicio_sistema.year:
-        linhas_sistema = db.query(
-            func.extract("year", Solicitacao.data_evento).label("ano"),
-            func.extract("month", Solicitacao.data_evento).label("mes"),
+    if fim_sistema >= inicio_sistema:
+        ano_expr = func.extract("year", Solicitacao.data_evento)
+        mes_expr = func.extract("month", Solicitacao.data_evento)
+        consulta = db.query(
+            ano_expr.label("ano"),
+            mes_expr.label("mes"),
             func.coalesce(func.sum(expressao_equipamentos()), 0).label("quantidade"),
             func.count(Solicitacao.id).label("contratos"),
             func.coalesce(func.sum(Solicitacao.valor), 0).label("valor"),
@@ -18976,12 +18978,17 @@ def _dados_evolucao_financeira(db: Session, empresa_id: int, anos: list[int]) ->
             Solicitacao.empresa_id == empresa_id,
             Solicitacao.data_evento >= inicio_sistema,
             Solicitacao.data_evento <= fim_sistema,
-            Solicitacao.status.in_(STATUS_CONTRATO_APROVADO),
-            Solicitacao.cancelado_em == None,
-        ).group_by(
-            func.extract("year", Solicitacao.data_evento),
-            func.extract("month", Solicitacao.data_evento),
-        ).all()
+            # Mesmo universo da Agenda e dos demais relatórios de locação.
+            # Inclui reservas em confirmação, mas não canceladas/créditos ou
+            # origens de repasses totais já validados no destino.
+            _filtro_contratos_ativos_agenda(),
+            # Todo repasse DE CONTRATO enviado sai do valor comercial, mesmo
+            # em registros externos/legados ainda visíveis na Agenda. A cópia
+            # válida recebida pertence à executora; parceria de entrega/busca
+            # não altera empresa_transferida_id e permanece no relatório.
+            Solicitacao.empresa_transferida_id.is_(None),
+        )
+        linhas_sistema = consulta.group_by(ano_expr, mes_expr).all()
         agregados = {(int(a), int(m)): (int(q or 0), int(c or 0), float(v or 0)) for a, m, q, c, v in linhas_sistema}
 
         for ano in anos:
@@ -18997,6 +19004,77 @@ def _dados_evolucao_financeira(db: Session, empresa_id: int, anos: list[int]) ->
                     "origem": "sistema",
                 }
     return dados
+
+
+def _dados_evolucao_repasses(db: Session, empresa_id: int, anos: list[int]) -> dict:
+    """Repasses de CONTRATO enviados, por data do evento e quantidade de equipamentos.
+
+    Valor comercial é o valor integral do contrato; valor_repasse representa
+    somente o compromisso financeiro com a parceira (por exemplo, o sinal).
+    A origem não entra nas locações, mesmo nos repasses externos/legados ainda
+    visíveis na Agenda. O indicador na_agenda permite conferir essa diferença
+    sem interferir na operação, reserva de estoque ou conciliação.
+    """
+    corte = EVOLUCAO_FINANCEIRA_CORTE_SISTEMA
+    inicio = max(corte, date(min(anos), 1, 1))
+    fim = date(max(anos), 12, 31)
+    dados = {ano: {mes: {"quantidade": 0, "contratos": 0, "valor": 0.0, "valor_repasse": 0.0,
+                         "quantidade_na_agenda": 0, "contratos_na_agenda": 0,
+                         "origem": "sistema" if date(ano, mes, 1) >= corte else "sem_dados"}
+                   for mes in range(1, 13)} for ano in anos}
+    if fim < inicio:
+        return dados
+    na_agenda = _filtro_contratos_ativos_agenda()
+    qtd_expr = expressao_equipamentos()
+    ano_expr = func.extract("year", Solicitacao.data_evento)
+    mes_expr = func.extract("month", Solicitacao.data_evento)
+    linhas = db.query(
+        ano_expr, mes_expr,
+        func.coalesce(func.sum(qtd_expr), 0),
+        func.count(Solicitacao.id),
+        func.coalesce(func.sum(Solicitacao.valor), 0),
+        func.coalesce(func.sum(Solicitacao.valor_repasse), 0),
+        func.coalesce(func.sum(case((na_agenda, qtd_expr), else_=0)), 0),
+        func.coalesce(func.sum(case((na_agenda, 1), else_=0)), 0),
+    ).filter(
+        Solicitacao.empresa_id == empresa_id,
+        Solicitacao.data_evento.between(inicio, fim),
+        Solicitacao.cancelado_em.is_(None),
+        ~func.coalesce(Solicitacao.status, "").in_(STATUS_AGENDA_NAO_CONTABILIZAVEIS),
+        Solicitacao.empresa_transferida_id.isnot(None),
+        Solicitacao.transferencia_origem_id.is_(None),
+    ).group_by(ano_expr, mes_expr).all()
+    for ano, mes, qtd, contratos, valor, valor_repasse, qtd_agenda, contratos_agenda in linhas:
+        ano, mes = int(ano), int(mes)
+        if ano in dados and 1 <= mes <= 12:
+            dados[ano][mes] = {
+                "quantidade": int(qtd or 0), "contratos": int(contratos or 0),
+                "valor": float(valor or 0), "valor_repasse": float(valor_repasse or 0),
+                "quantidade_na_agenda": int(qtd_agenda or 0),
+                "contratos_na_agenda": int(contratos_agenda or 0),
+                "origem": "sistema",
+            }
+    return dados
+
+
+def _grafico_evolucao_repasses(dados: dict, anos: list[int], meses: list[str]) -> dict:
+    return {
+        "meses": meses, "series": [
+            {"ano": ano,
+             "quantidades": [dados[ano][mes]["quantidade"] for mes in range(1, 13)],
+             "valores": [dados[ano][mes]["valor"] for mes in range(1, 13)],
+             "valores_repasses": [dados[ano][mes]["valor_repasse"] for mes in range(1, 13)]}
+            for ano in anos
+        ],
+    }
+
+
+def _totais_evolucao_repasses(dados: dict, anos: list[int]) -> dict:
+    campos = ("quantidade", "contratos", "valor", "valor_repasse",
+              "quantidade_na_agenda", "contratos_na_agenda")
+    return {ano: {campo: sum(dados[ano][mes][campo] for mes in range(1, 13))
+                  for campo in campos}
+            for ano in anos}
 
 
 @app.get("/painel/evolucao-financeira", response_class=HTMLResponse)
@@ -19015,6 +19093,7 @@ def evolucao_financeira(
     ano_final = max(2026, min(ano_final, 2100))
     anos = [ano_final - 2, ano_final - 1, ano_final]
     dados = _dados_evolucao_financeira(db, empresa.id, anos)
+    repasses = _dados_evolucao_repasses(db, empresa.id, anos)
 
     meses = [
         "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -19077,6 +19156,9 @@ def evolucao_financeira(
         "totais": totais,
         "grafico": grafico,
         "destaques": destaques,
+        "repasses": repasses,
+        "grafico_repasses": _grafico_evolucao_repasses(repasses, anos, meses),
+        "totais_repasses": _totais_evolucao_repasses(repasses, anos),
         "corte_sistema": EVOLUCAO_FINANCEIRA_CORTE_SISTEMA,
         "e_karaoke_rj": _empresa_e_karaoke_rj(empresa),
     })
@@ -20832,6 +20914,10 @@ def financeiro(
         "quantidade_contratos_cards": quantidade_contratos_cards,
         "equipamentos_cards": total_equipamentos(contratos_cards, mapa_cards),
         "equipamentos_semana": total_equipamentos(contratos_semana, mapa_cards),
+        "equipamentos_cards_proprios": total_equipamentos(contratos_cards_proprios, mapa_cards),
+        "equipamentos_cards_transferidos": total_equipamentos(contratos_cards_transferidos, mapa_cards),
+        "equipamentos_semana_proprios": total_equipamentos(contratos_semana_proprios, mapa_cards),
+        "equipamentos_semana_transferidos": total_equipamentos(contratos_semana_transferidos, mapa_cards),
         "quantidade_contratos_cards_proprios": quantidade_contratos_cards_proprios,
         "quantidade_contratos_cards_transferidos": quantidade_contratos_cards_transferidos,
         "valor_total_contratos_cards": valor_total_contratos_cards,
@@ -23567,6 +23653,12 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
             if inicio_mes <= item.data_evento <= fim_mes:
                 total_alugueis_mes += qtd
                 dia["contratos_inicio"] = dia.get("contratos_inicio", 0) + 1
+                # Repasses externos/legados podem continuar no calendário
+                # físico. O total comercial do cabeçalho os separa, sem
+                # retirar cards ou alterar a disponibilidade do estoque.
+                if item.empresa_transferida_id is not None:
+                    dia["equipamentos_repasse_inicio"] = dia.get("equipamentos_repasse_inicio", 0) + qtd
+                    dia["contratos_repasse_inicio"] = dia.get("contratos_repasse_inicio", 0) + 1
             dia["contratos"] += 1
             dia["equipamentos"] = dia.get("equipamentos", 0) + qtd
             for data_uso, numero, total in _dias_locacao_agenda(item, inicio_mes, fim_mes):
@@ -24037,7 +24129,11 @@ def agenda(
             "referencia": referencia, "fim_mes": fim_mes, "celulas": celulas,
             "mes_titulo": f"{nomes_meses[referencia.month-1]} {referencia.year}",
             "mes_anterior": anterior.strftime("%Y-%m"), "mes_proximo": proximo.strftime("%Y-%m"),
-            "resumo_mes": resumo_mes, "total_alugueis_mes": total_alugueis_mes, "total_contratos_mes": sum(d.get("contratos_inicio", 0) for d in resumo_mes.values()), "pode_operacao": pode_operacao, "bloqueios_mes": bloqueios_mes,
+            "resumo_mes": resumo_mes, "total_alugueis_mes": total_alugueis_mes,
+            "total_contratos_mes": sum(d.get("contratos_inicio", 0) for d in resumo_mes.values()),
+            "equipamentos_repasse_na_agenda": sum(d.get("equipamentos_repasse_inicio", 0) for d in resumo_mes.values()),
+            "contratos_repasse_na_agenda": sum(d.get("contratos_repasse_inicio", 0) for d in resumo_mes.values()),
+            "pode_operacao": pode_operacao, "bloqueios_mes": bloqueios_mes,
             "google_disponivel": bool(
                 getattr(empresa, "google_calendar_ativo", False)
                 and _google_calendar_conectado(empresa)

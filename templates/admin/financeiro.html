@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body_class %}tela-financeiro-desktop{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="/static/css/financeiro.css?v=20261221-1280">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="/static/css/financeiro.css?v=1.0.283">{% endblock %}
 {% block conteudo %}
 <section class="financeiro-novo">
   <div class="financeiro-cabecalho">
@@ -894,16 +894,23 @@
     </section>
   </div>
 
-  {% macro conferencia_url(inicio, fim, tipo) -%}
-  /painel/financeiro/conferencia-contratos?data_inicial={{ inicio.isoformat() }}&amp;data_final={{ fim.isoformat() }}&amp;tipo={{ tipo }}&amp;mes_cards={{ mes_cards }}&amp;semana_numero={{ semana_numero }}&amp;conta_id={{ conta.id if conta else 0 }}
+  {% macro conferencia_url(inicio, fim, tipo, origem="todos") -%}
+  /painel/financeiro/conferencia-contratos?data_inicial={{ inicio.isoformat() }}&amp;data_final={{ fim.isoformat() }}&amp;tipo={{ tipo }}&amp;origem={{ origem }}&amp;mes_cards={{ mes_cards }}&amp;semana_numero={{ semana_numero }}&amp;conta_id={{ conta.id if conta else 0 }}
+  {%- endmacro %}
+
+  {% macro divisao_contratos(inicio, fim, proprios, repassados, valores=false) -%}
+  <div class="divisao-contratos">
+    <a href="{{ conferencia_url(inicio, fim, 'contratos', 'proprios') }}" title="Conferir locações de {{ empresa.nome }}"><span>{{ empresa.nome }}</span><strong>{% if valores %}R$ {{ proprios|moeda_br }}{% else %}{{ proprios }}{% endif %}</strong></a>
+    <a href="{{ conferencia_url(inicio, fim, 'contratos', 'transferidos') }}" title="Conferir contratos repassados"><span>Repassados</span><strong>{% if valores %}R$ {{ repassados|moeda_br }}{% else %}{{ repassados }}{% endif %}</strong></a>
+  </div>
   {%- endmacro %}
 
   <div class="financeiro-rodape-linha financeiro-rodape-mensal financeiro-mensal-compacto">
     <div class="contrato-card contrato-mensal-unico" aria-label="Acumulado dos contratos no mês">
       <span class="contrato-icone"><i class="bi bi-calendar2-month" aria-hidden="true"></i></span>
       <div class="mensal-metricas">
-        <div class="mensal-metrica"><small>Equipamentos no mês</small><b>{{ equipamentos_cards }}</b><small>{{ quantidade_contratos_cards }} contratos</small><a class="mensal-conferencia" href="{{ conferencia_url(mes_cards_inicio, mes_cards_fim, 'contratos') }}" aria-label="Conferir equipamentos do mês" title="Conferir equipamentos do mês"><i class="bi bi-eye"></i></a></div>
-        <div class="mensal-metrica"><small>Valor dos contratos</small><b>R$ {{ valor_total_contratos_cards|moeda_br }}</b><a class="mensal-conferencia" href="{{ conferencia_url(mes_cards_inicio, mes_cards_fim, 'contratos') }}" aria-label="Conferir valor dos contratos do mês" title="Conferir valor dos contratos do mês"><i class="bi bi-eye"></i></a></div>
+        <div class="mensal-metrica"><small>Equipamentos no mês · total</small><b>{{ equipamentos_cards }} <span class="contratos-total-legenda">{{ quantidade_contratos_cards }} contratos</span></b>{{ divisao_contratos(mes_cards_inicio, mes_cards_fim, equipamentos_cards_proprios, equipamentos_cards_transferidos) }}<a class="mensal-conferencia" href="{{ conferencia_url(mes_cards_inicio, mes_cards_fim, 'contratos') }}" aria-label="Conferir equipamentos do mês" title="Conferir equipamentos do mês"><i class="bi bi-eye"></i></a></div>
+        <div class="mensal-metrica"><small>Valor total contratado no mês</small><b>R$ {{ valor_total_contratos_cards|moeda_br }}</b>{{ divisao_contratos(mes_cards_inicio, mes_cards_fim, valor_total_contratos_cards_proprios, valor_total_contratos_cards_transferidos, true) }}<a class="mensal-conferencia" href="{{ conferencia_url(mes_cards_inicio, mes_cards_fim, 'contratos') }}" aria-label="Conferir valor dos contratos do mês" title="Conferir valor dos contratos do mês"><i class="bi bi-eye"></i></a></div>
         <div class="mensal-metrica"><small>A receber</small><b>R$ {{ total_contratos_receber_cards|moeda_br }}</b><a class="mensal-conferencia" href="{{ conferencia_url(mes_cards_inicio, mes_cards_fim, 'receber') }}" aria-label="Conferir a receber do mês" title="Conferir a receber do mês"><i class="bi bi-eye"></i></a></div>
         <div class="mensal-metrica"><small>Repasse a pagar</small><b>R$ {{ total_repasse_cards|moeda_br }}</b><a class="mensal-conferencia" href="{{ conferencia_url(mes_cards_inicio, mes_cards_fim, 'repasse') }}" aria-label="Conferir repasses do mês" title="Conferir repasses do mês"><i class="bi bi-eye"></i></a></div>
       </div>
@@ -929,12 +936,12 @@
     <div class="financeiro-rodape-cards">
       <div class="contrato-card contrato-quantidade">
         <span class="contrato-icone"><i class="bi bi-hash" aria-hidden="true"></i></span>
-        <div><small>Equipamentos na semana</small><b>{{ equipamentos_semana }}</b><em>{{ quantidade_contratos_semana }} contratos · {{ quantidade_contratos_semana_transferidos }} transf.</em></div>
+        <div><small>Equipamentos na semana · total</small><b>{{ equipamentos_semana }} <span class="contratos-total-legenda">{{ quantidade_contratos_semana }} contratos</span></b>{{ divisao_contratos(semana_cards_inicio, semana_cards_fim, equipamentos_semana_proprios, equipamentos_semana_transferidos) }}</div>
         <a href="{{ conferencia_url(semana_cards_inicio, semana_cards_fim, 'contratos') }}" class="btn-ver-agenda-icone" title="Conferir equipamentos e contratos" aria-label="Conferir equipamentos e contratos"><i class="bi bi-eye" aria-hidden="true"></i></a>
       </div>
       <div class="contrato-card contrato-total">
         <span class="contrato-icone"><i class="bi bi-wallet2" aria-hidden="true"></i></span>
-        <div><small>Valor dos contratos na semana</small><b>R$ {{ valor_total_contratos_semana|moeda_br }}</b><em>Próprios R$ {{ valor_total_contratos_semana_proprios|moeda_br }} · Transf. R$ {{ valor_total_contratos_semana_transferidos|moeda_br }}</em></div>
+        <div><small>Valor total contratado na semana</small><b>R$ {{ valor_total_contratos_semana|moeda_br }}</b>{{ divisao_contratos(semana_cards_inicio, semana_cards_fim, valor_total_contratos_semana_proprios, valor_total_contratos_semana_transferidos, true) }}</div>
         <a href="{{ conferencia_url(semana_cards_inicio, semana_cards_fim, 'contratos') }}" class="btn-ver-agenda-icone" title="Conferir valor dos contratos" aria-label="Conferir valor dos contratos"><i class="bi bi-eye" aria-hidden="true"></i></a>
       </div>
       <div class="contrato-card contrato-receber-semana">
