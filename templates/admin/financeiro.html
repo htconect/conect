@@ -2,6 +2,16 @@
 {% block body_class %}tela-financeiro-desktop{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="/static/css/financeiro.css?v=1.0.283">{% endblock %}
 {% block conteudo %}
+  {% macro excluir_espelho_organiza(item) -%}
+    {% if item.id not in ids_organiza_com_vinculo and (item.falta_receber or 0) > 0.01 %}
+      <form method="post" action="/painel/financeiro/organiza/{{ item.id }}/excluir" class="preserve-scroll" style="display:inline"
+            onsubmit="return confirm('Excluir este saldo importado do Organiza? Ele sairá do Financeiro do Conect, sem apagar dados no Organiza. Se for enviado novamente, poderá reaparecer.');">
+        <input type="hidden" name="valor_esperado_centavos" value="{{ ((item.falta_receber or 0) * 100)|round|int }}">
+        <button type="submit" class="botao-perigo btn-perigo" title="Excluir saldo importado do Organiza" aria-label="Excluir saldo importado do Organiza"><i class="bi bi-trash3" aria-hidden="true"></i></button>
+      </form>
+    {% endif %}
+  {%- endmacro %}
+
 <section class="financeiro-novo">
   <div class="financeiro-cabecalho">
     <div class="financeiro-titulo">
@@ -671,6 +681,7 @@
                   {% else %}
                     <span class="badge-pendente">Pendente</span>
                   {% endif %}
+                  {{ excluir_espelho_organiza(item) }}
                 </td>
               </tr>
               {% endif %}
@@ -788,7 +799,7 @@
                     </span>
                   </td>
                   <td class="positivo">R$ {{ item.falta_receber|moeda_br }}</td>
-                  <td><span class="badge-pendente">A receber</span></td>
+                  <td><span class="badge-pendente">A receber</span> {{ excluir_espelho_organiza(item) }}</td>
                 </tr>
                 {% endif %}
               {% endfor %}
@@ -858,7 +869,7 @@
                 </td>
                 <td><span class="tipo-chip">Empresa</span></td>
                 <td class="negativo">R$ {{ item.falta_receber|moeda_br }}</td>
-                <td><span class="badge-pendente">A pagar · Organiza</span></td>
+                <td><span class="badge-pendente">A pagar · Organiza</span> {{ excluir_espelho_organiza(item) }}</td>
               </tr>
             {% endfor %}
 

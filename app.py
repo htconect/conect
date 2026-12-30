@@ -20955,6 +20955,7 @@ def financeiro(
         "bancos_por_organiza": bancos_por_organiza,
         "status_organiza_por_item": status_organiza_por_item,
         "valor_vinculado_por_organiza": valor_vinculado_por_organiza,
+        "ids_organiza_com_vinculo": ids_organiza_vinculados_legado | set(valor_vinculado_por_organiza),
         "vinculos_organiza_por_banco": vinculos_organiza_por_banco,
         "vinculos_organiza_por_manual": vinculos_organiza_por_manual,
         "saldo_organiza_por_banco": saldo_organiza_por_banco,
@@ -22297,6 +22298,43 @@ def _valor_vinculado_organiza_manual(db: Session, lancamento_id: int) -> float:
     return float(db.query(func.coalesce(func.sum(VinculoOrganizaFinanceiro.valor), 0)).filter(
         VinculoOrganizaFinanceiro.lancamento_manual_id == lancamento_id
     ).scalar() or 0)
+
+
+@app.post("/painel/financeiro/organiza/{lancamento_id}/excluir")
+def financeiro_excluir_organiza(
+        request: Request,
+        lancamento_id: int,
+        valor_esperado_centavos: int = Form(...),
+        db: Session = Depends(get_db),
+        empresa: Empresa = Depends(empresa_logada)
+):
+    """Exclui somente o espelho financeiro em aberto, nunca a manutenção ou venda de origem."""
+    if empresa.financeiro_simplificado or not usuario_pode_financeiro(request, empresa, db):
+        raise HTTPException(403, "Usuário sem permissão para excluir lançamentos financeiros.")
+    item = db.query(LancamentoOrganiza).filter_by(
+        id=lancamento_id, empresa_id=empresa.id
+    ).with_for_update().first()
+    if item is None:
+        raise HTTPException(404)
+    saldo_centavos = int(Decimal(str(item.falta_receber or 0)) * 100)
+    if saldo_centavos <= 1:
+        raise HTTPException(409, "Apenas saldos em aberto do Organiza podem ser excluídos.")
+    if saldo_centavos != valor_esperado_centavos:
+        raise HTTPException(409, "O saldo foi atualizado. Reabra o Financeiro e confira o valor antes de excluir.")
+    # Protege tanto os rateios atuais quanto os vínculos antigos 1:1.
+    # Não basta comparar o valor vinculado: até um vínculo de valor zero é protegido.
+    for modelo in (VinculoOrganizaFinanceiro, LancamentoBanco, LancamentoManualFinanceiro):
+        if db.query(modelo.id).filter(modelo.organiza_lancamento_id == item.id).first() is not None:
+            raise HTTPException(409, "Este lançamento está vinculado. Desvincule-o antes de excluir.")
+    try:
+        db.delete(item)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "O lançamento recebeu um vínculo. Atualize a tela antes de tentar novamente.") from exc
+    logger.info("Organiza: saldo importado excluído empresa_id=%s lancamento_id=%s saldo_centavos=%s",
+                empresa.id, lancamento_id, saldo_centavos)
+    return redirect_preservando_filtros(request)
 
 
 @app.post("/painel/financeiro/banco/{lancamento_id}/vincular-organiza")
