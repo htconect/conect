@@ -1205,6 +1205,24 @@ def status_reserva_confirmada(status: str) -> bool:
     return (status or "") in STATUS_CONTRATO_APROVADO
 
 
+def pode_autorizar_sinal(request: Request) -> bool:
+    acessos = request.session.get("acessos") or {}
+    return bool(request.session.get("acesso_total") or acessos.get("agenda") or acessos.get("financeiro"))
+
+
+def pode_autorizar_sem_sinal(item, empresa) -> bool:
+    """Exceção comercial individual, somente antes de qualquer recebimento."""
+    return bool(
+        item and not getattr(item, "sinal_dispensado_em", None)
+        and not getattr(item, "cancelado_em", None)
+        and not getattr(item, "empresa_transferida_id", None)
+        and getattr(item, "contrato_id", None)
+        and item.status in (STATUS_CONTRATO_ACEITO | STATUS_CONTRATO_PENDENTE_ACEITE)
+        and float(item.valor or 0) > 0.009
+        and float(item.valor_pago or 0) <= 0.009
+    )
+
+
 def aceite_manual_ativo(item: Solicitacao | None) -> bool:
     """Distingue aceite manual ativo de aceite digital do cliente.
 
@@ -1533,6 +1551,8 @@ templates.env.filters["moeda_br"] = moeda_br
 templates.env.globals["status_contrato_aceito"] = status_contrato_aceito
 templates.env.globals["status_reserva_confirmada"] = status_reserva_confirmada
 templates.env.globals["aceite_manual_ativo"] = aceite_manual_ativo
+templates.env.globals["pode_autorizar_sinal"] = pode_autorizar_sinal
+templates.env.globals["pode_autorizar_sem_sinal"] = pode_autorizar_sem_sinal
 templates.env.globals["status_em_contrato"] = status_em_contrato
 templates.env.globals["janela_uma_hora"] = janela_uma_hora
 templates.env.globals["ajustar_hora_texto"] = ajustar_hora_texto
@@ -2136,7 +2156,10 @@ def linhas_informacoes_preenchidas_contrato(item: Solicitacao, formato: str = "t
     add(linhas, "Frete", f"R$ {moeda_br(comp['frete'])}")
     add(linhas, "Valor total", f"R$ {moeda_br(comp['total'])}")
     add(linhas, "Valor recebido", f"R$ {moeda_br(item.valor_pago or 0)}")
-    add(linhas, "Sinal previsto", f"R$ {moeda_br(item.sinal or 0)}")
+    if getattr(item, "sinal_dispensado_em", None):
+        add(linhas, "Sinal", "Dispensado - pagamento no dia da entrega")
+    else:
+        add(linhas, "Sinal previsto", f"R$ {moeda_br(item.sinal or 0)}")
     add(linhas, "Falta", f"R$ {moeda_br(max((item.valor or 0) - (item.valor_pago or 0), 0))}")
 
     return linhas
@@ -2235,6 +2258,8 @@ def _resumo_reserva_whatsapp(empresa: Empresa, item: Solicitacao, itens_reserva)
 
     linhas.append(f"*Frete:* R$ {moeda_br(comp['frete'])} | *Total:* R$ {moeda_br(total)}")
     linhas.append(f"*Pago:* R$ {moeda_br(pago)} | *Saldo:* R$ {moeda_br(saldo)}")
+    if getattr(item, "sinal_dispensado_em", None) and saldo > 0.009:
+        linhas.append("*Sinal dispensado:* pagamento do saldo no dia da entrega.")
     return linhas
 
 
@@ -2265,6 +2290,8 @@ def _sinal_infinitepay_contrato(empresa: Empresa, item: Solicitacao) -> float:
     R$ 200,00 para 2, e assim por diante. No aceite esse total é congelado em
     ``item.sinal`` para não mudar depois que a negociação já foi aceita.
     """
+    if getattr(item, "sinal_dispensado_em", None):
+        return 0.0
     total = max(float(getattr(item, "valor", 0) or 0), 0.0)
     if total <= 0.009:
         return 0.0
@@ -2307,7 +2334,7 @@ def _valor_pagamento_manual_sugerido(empresa: Empresa, item: Solicitacao) -> flo
     saldo = max(total - pago, 0.0)
     if saldo <= 0.009:
         return 0.0
-    if pago > 0.009:
+    if pago > 0.009 or getattr(item, "sinal_dispensado_em", None):
         return round(saldo, 2)
 
     inicio = getattr(item, "data_evento", None)
@@ -2343,6 +2370,9 @@ def montar_mensagem_whatsapp_aceite(request: Request, empresa: Empresa, item: So
     _inserir_link_opcionais_whatsapp(linhas, request, empresa, item, db)
 
     personalizado = str(getattr(empresa, 'mensagem_aceite', '') or '').strip()
+    # A mensagem antiga pode exigir sinal; a exceção usa o resumo e link padrão.
+    if getattr(item, 'sinal_dispensado_em', None):
+        personalizado = ''
     if (personalizado and personalizado not in {MENSAGEM_ACEITE_PADRAO, MENSAGEM_ACEITE_LEGADA}
             and 'No link você poderá conferir os dados da reserva' not in personalizado):
         nome = item.cliente.nome if item.cliente else 'cliente'
@@ -2757,6 +2787,10 @@ def garantir_colunas_novas():
             comandos.append("ALTER TABLE solicitacoes ADD COLUMN campanha_organiza_nome VARCHAR(180)")
         if "campanha_resultado" not in cols_sol:
             comandos.append("ALTER TABLE solicitacoes ADD COLUMN campanha_resultado BOOLEAN DEFAULT false NOT NULL")
+        if "sinal_dispensado_em" not in cols_sol:
+            comandos.append("ALTER TABLE solicitacoes ADD COLUMN sinal_dispensado_em TIMESTAMP")
+        if "sinal_dispensado_por" not in cols_sol:
+            comandos.append("ALTER TABLE solicitacoes ADD COLUMN sinal_dispensado_por VARCHAR(120)")
         if "sinal_recebido" not in cols_sol:
             comandos.append("ALTER TABLE solicitacoes ADD COLUMN sinal_recebido BOOLEAN DEFAULT false")
         if "pagamento_confirmado_em" not in cols_sol:
@@ -11092,6 +11126,8 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
                     Solicitacao.status.in_(["aceito", "aguardando_pagamento", "reserva_confirmada"]),
                     Solicitacao.sinal > 0,
                     Solicitacao.valor_pago <= 0,
+                    Solicitacao.sinal_dispensado_em.is_(None),
+                    Solicitacao.cancelado_em.is_(None),
                 )
                 .order_by(Solicitacao.data_evento.asc(), Solicitacao.hora_inicio.asc())
                 .limit(12)
@@ -11111,7 +11147,7 @@ def painel(request: Request, db: Session = Depends(get_db), empresa: Empresa = D
                     Solicitacao.status.in_(["aceito", "aguardando_pagamento", "reserva_confirmada"]),
                     Solicitacao.contrato_id.isnot(None),
                     Solicitacao.cancelado_em.is_(None),
-                    Solicitacao.valor_pago > 0.009,
+                    or_(Solicitacao.valor_pago > 0.009, Solicitacao.sinal_dispensado_em.isnot(None)),
                     or_(Solicitacao.contrato_enviado_em.is_(None), Solicitacao.opcionais_reenvio_pendente == True),
                 )
                 .order_by(Solicitacao.data_evento.asc(), Solicitacao.id.asc())
@@ -15739,6 +15775,8 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
             empresa_transferida_id=None,
             valor_repasse=0,
             transferida_em=origem.transferida_em,
+            sinal_dispensado_em=getattr(origem, "sinal_dispensado_em", None),
+            sinal_dispensado_por=getattr(origem, "sinal_dispensado_por", None),
             # Transferência interna não pode gerar uma segunda cobrança HUMIAT.
             humiat_processado=True,
             humiat_status="transferencia_interna",
@@ -16191,7 +16229,8 @@ def compartilhar_contrato_whatsapp(
     if not telefone:
         raise HTTPException(400, "Cliente sem telefone para WhatsApp")
 
-    if _infinitepay_habilitada(empresa) and float(item.valor_pago or 0) <= 0.009:
+    if (_infinitepay_habilitada(empresa) and float(item.valor_pago or 0) <= 0.009
+            and not getattr(item, "sinal_dispensado_em", None)):
         return RedirectResponse(
             f"/painel/solicitacao/{solicitacao_id}?erro=Aguarde o primeiro pagamento antes de enviar o contrato.#pagamento",
             status_code=303,
@@ -16271,7 +16310,8 @@ def confirmar_envio_contrato_manual(solicitacao_id: int, request: Request,
         raise HTTPException(404)
     if not status_reserva_confirmada(item.status):
         return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro=Aceite o contrato antes de confirmar o envio.#pagamento", status_code=303)
-    if _infinitepay_habilitada(empresa) and float(item.valor_pago or 0) <= 0.009:
+    if (_infinitepay_habilitada(empresa) and float(item.valor_pago or 0) <= 0.009
+            and not getattr(item, "sinal_dispensado_em", None)):
         return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro=Aguarde o primeiro pagamento antes de marcar o envio.#pagamento", status_code=303)
     agora = agora_utc()
     item.contrato_enviado_em = agora
@@ -16299,7 +16339,7 @@ def confirmar_recebimento_contrato(
         raise HTTPException(404)
     if not _infinitepay_habilitada(empresa):
         return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}#pagamento", status_code=303)
-    if float(item.valor_pago or 0) <= 0.009:
+    if float(item.valor_pago or 0) <= 0.009 and not getattr(item, "sinal_dispensado_em", None):
         return RedirectResponse(
             f"/painel/solicitacao/{solicitacao_id}?erro=Confirme o recebimento somente depois do primeiro pagamento.#pagamento",
             status_code=303,
@@ -17060,6 +17100,40 @@ def excluir_solicitacao_completa(
             status_code=303,
         )
     return RedirectResponse("/painel", status_code=303)
+
+
+@app.post("/painel/solicitacao/{solicitacao_id}/autorizar-sem-sinal")
+def autorizar_sem_sinal(solicitacao_id: int, request: Request, origem: str = Form(""),
+                       db: Session = Depends(get_db), empresa: Empresa = Depends(empresa_logada)):
+    """Autoriza o pagamento no dia da entrega, sem criar recebimento."""
+    if not pode_autorizar_sinal(request):
+        raise HTTPException(403, "Sem permissão para dispensar o sinal.")
+    item = (db.query(Solicitacao).filter_by(id=solicitacao_id, empresa_id=empresa.id)
+            .with_for_update().first())
+    if not item:
+        raise HTTPException(404)
+    _proteger_edicao_repasse(item)
+    destino = "/painel" if origem == "painel" else f"/painel/solicitacao/{solicitacao_id}?sem_sinal=1#pagamento"
+    if getattr(item, "sinal_dispensado_em", None) and not item.cancelado_em:
+        return RedirectResponse(destino, status_code=303)
+    if not pode_autorizar_sem_sinal(item, empresa) or not reserva_tem_itens(item):
+        raise HTTPException(409, "A autorização exige um contrato válido, com itens e sem pagamento recebido.")
+    # Contratos legados aceitos, mas ainda travados antes do primeiro pagamento:
+    # validar estoque antes de liberá-los. Não confundir aceite com recebimento.
+    if item.status == "aceite_pagamento_pendente":
+        _validar_estoque_antes_de_confirmar(db, empresa, item)
+    item.sinal_dispensado_em = agora_utc()
+    item.sinal_dispensado_por = str(request.session.get("usuario_nome")
+                                    or request.session.get("usuario_sistema")
+                                    or "Atendente")[:120]
+    if item.status == "aceite_pagamento_pendente":
+        _aprovar_contrato_apos_pagamento(db, empresa, item)
+    elif item.status in {"aceito", "aguardando_pagamento"}:
+        item.status = "reserva_confirmada"
+    # Se ainda aguarda aceite, mantém essa pendência. Não altera valor, sinal
+    # contratado, saldo, pagamentos ou conciliação.
+    db.commit()
+    return RedirectResponse(destino, status_code=303)
 
 
 @app.post("/painel/solicitacao/{solicitacao_id}/aceite-manual")
@@ -23709,7 +23783,8 @@ def _agenda_resumo_mensal(db: Session, empresa: Empresa, inicio_mes: date, fim_m
                 if rotulo not in uso.setdefault("periodos", []):
                     uso["periodos"].append(rotulo)
             pendente = (item.status or "") in status_pendentes
-            if empresa.exige_sinal and not pendente and (item.sinal or 0) > 0 and (item.valor_pago or 0) <= 0.009:
+            if (empresa.exige_sinal and not pendente and (item.sinal or 0) > 0
+                    and (item.valor_pago or 0) <= 0.009 and not getattr(item, "sinal_dispensado_em", None)):
                 pendente = True
             if not pendente and item.contrato_id and item.contrato_enviado_em is None and (item.status or "") in STATUS_CONTRATO_APROVADO:
                 pendente = True
@@ -25763,6 +25838,8 @@ def _saldo_contrato(item: Solicitacao) -> float:
 
 def _valor_minimo_confirmacao_contrato(item: Solicitacao, empresa: Empresa | None = None) -> float:
     """Valor mínimo recebido para transformar o aceite em reserva confirmada."""
+    if getattr(item, "sinal_dispensado_em", None):
+        return 0.0
     total = max(float(getattr(item, "valor", 0) or 0), 0.0)
     if total <= 0.009:
         return 0.0
@@ -26052,7 +26129,7 @@ def _forma_pagamento_infinitepay(capture_method: str) -> str:
 
 
 def _aprovar_contrato_apos_pagamento(db: Session, empresa: Empresa, item: Solicitacao):
-    """Confirma a reserva após o valor mínimo ter sido recebido.
+    """Confirma a reserva após o valor mínimo recebido ou sinal autorizado.
 
     É propositalmente independente da origem do pagamento: lançamento manual e
     InfinitePay passam pela mesma regra operacional.
@@ -27826,6 +27903,7 @@ def contrato_cliente(slug: str, solicitacao_id: str, request: Request, db: Sessi
         and aceite_realizado
         and saldo_restante > 0.009
         and item.status != "cancelado_cliente"
+        and not getattr(item, "sinal_dispensado_em", None)
     )
 
     # As opções são montadas no mesmo link do contrato. Para empresas sem InfinitePay,
@@ -27834,7 +27912,8 @@ def contrato_cliente(slug: str, solicitacao_id: str, request: Request, db: Sessi
     pagamento_parcial = total_pago_publico > 0.009
     sinal_primeiro_pagamento = (
         _sinal_infinitepay_contrato(empresa, item)
-        if infinitepay_habilitada else max(float(item.sinal or 0), 0.0)
+        if infinitepay_habilitada else
+        (0.0 if getattr(item, "sinal_dispensado_em", None) else max(float(item.sinal or 0), 0.0))
     )
     titulo_cobranca_pendente = "Pagamento"
     if cobranca_pendente:
@@ -27858,10 +27937,7 @@ def contrato_cliente(slug: str, solicitacao_id: str, request: Request, db: Sessi
                 "simulacoes": _infinitepay_simulacoes(saldo_restante, taxas) if infinitepay_habilitada else [],
             })
         else:
-            sinal = (
-                _sinal_infinitepay_contrato(empresa, item)
-                if infinitepay_habilitada else max(float(item.sinal or 0), 0.0)
-            )
+            sinal = sinal_primeiro_pagamento
             sinal = min(sinal, saldo_restante)
             if sinal > 0.009 and sinal + 0.009 < saldo_restante:
                 opcoes_pagamento.append({
@@ -28134,7 +28210,7 @@ def aceitar_contrato(
         else:
             # Preserva a regra operacional existente das empresas sem InfinitePay.
             # A interface passa a oferecer o PIX no mesmo link, sem abrir WhatsApp.
-            item.status = "aguardando_pagamento" if (item.sinal or 0) > 0 else "reserva_confirmada"
+            item.status = "aguardando_pagamento" if (item.sinal or 0) > 0 and not getattr(item, "sinal_dispensado_em", None) else "reserva_confirmada"
             item.aprovado_em = item.aceite_em
             fim_obj = item.hora_fim or (somar_minutos(item.hora_inicio, _duracao_contrato_solicitacao(db, empresa, item, itens_reserva_lista)) if item.hora_inicio else None)
             item.hora_fim = fim_obj
@@ -28491,7 +28567,7 @@ def infinitepay_criar_checkout(
     if tipo not in {"sinal", "integral"}:
         raise HTTPException(400, "Escolha Sinal ou Valor do contrato.")
     ja_pagou = float(item.valor_pago or 0) > 0.009
-    if (ja_pagou or fluxo) and tipo != "integral":
+    if (ja_pagou or fluxo or getattr(item, "sinal_dispensado_em", None)) and tipo != "integral":
         raise HTTPException(400, "Este pagamento deve corresponder ao saldo devedor.")
     sinal_restante = min(_sinal_infinitepay_contrato(empresa, item), saldo)
     valor = saldo if ja_pagou or tipo == "integral" else sinal_restante

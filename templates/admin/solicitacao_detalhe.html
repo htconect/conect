@@ -137,7 +137,7 @@
       <small>Contrato</small><b>{% if contrato_aceito and aceite_manual_ativo(item) %}Aceito manualmente{% elif contrato_aceito %}Aceito{% elif contrato_pendente %}Enviado{% elif em_credito %}Crédito{% else %}Rascunho{% endif %}</b>
     </div>
     <div class="status-pill {% if pago > 0 %}ok{% else %}neutro{% endif %}">
-      <small>Pagamento</small><b>{% if pago > 0 %}R$ {{ pago|moeda_br }}{% else %}Opcional{% endif %}</b>
+      <small>Pagamento</small><b>{% if pago > 0 %}R$ {{ pago|moeda_br }}{% elif item.sinal_dispensado_em %}Sem sinal autorizado{% else %}Opcional{% endif %}</b>
     </div>
   </div>
 </section>
@@ -544,7 +544,7 @@
         <strong style="color:#b45309">Contrato alterado — reenviar pelo WhatsApp</strong>
       {% endif %}
       {% if contrato_aceito and link_contrato_whatsapp %}
-        {% if not fluxo_infinitepay or pago > 0 %}
+        {% if not fluxo_infinitepay or pago > 0 or item.sinal_dispensado_em %}
           <a class="link-botao" rel="noopener noreferrer" href="{{ link_contrato_whatsapp }}">{% if item.opcionais_reenvio_pendente %}Enviar contrato atualizado{% elif item.contrato_enviado_em %}Reenviar contrato{% else %}Enviar contrato{% endif %}</a>
           {% if not item.contrato_enviado_em or item.opcionais_reenvio_pendente %}
           <form method="post" action="/painel/solicitacao/{{ item.id }}/contrato-enviado" style="display:inline;margin:0" onsubmit="return confirm('Você realmente enviou o contrato pelo WhatsApp?')">
@@ -555,6 +555,20 @@
       {% endif %}
     </div>
   </div>
+
+  {% if item.sinal_dispensado_em %}
+    <div class="box" style="margin:10px 0;border-left:4px solid #16a34a">
+      <b>Sem sinal autorizado</b>
+      <p class="texto-discreto" style="margin:4px 0">Por {{ item.sinal_dispensado_por or 'Atendente' }} · {{ item.sinal_dispensado_em|datahora_local }}. O saldo continua a receber no dia da entrega.</p>
+      {% if cobrancas_infinitepay and cobrancas_infinitepay[0].status == 'AGUARDANDO_PAGAMENTO' and cobrancas_infinitepay[0].tipo_pagamento == 'sinal' %}
+        <p class="alerta-texto">Já existe uma cobrança de sinal. Confira as cobranças InfinitePay antes de solicitar outro pagamento.</p>
+      {% endif %}
+    </div>
+  {% elif pode_autorizar_sinal(request) and pode_autorizar_sem_sinal(item, empresa) and tem_itens %}
+    <form method="post" action="/painel/solicitacao/{{ item.id }}/autorizar-sem-sinal" style="margin:10px 0" onsubmit="return confirm('Autorizar este cliente a pagar o valor integral no dia da entrega, sem sinal? Nenhum pagamento será registrado.')">
+      <button type="submit" class="botao secundario largura-total"><i class="bi bi-check-circle"></i> Autorizar sem sinal</button>
+    </form>
+  {% endif %}
 
   <div class="box" style="margin:10px 0 14px;padding:12px">
     <div class="linha-local"><span>Equipamentos</span><b>R$ {{ comp.equipamentos|moeda_br }}</b></div>
@@ -574,13 +588,13 @@
     <p class="alerta-texto">Atenção: há R$ {{ excedente|moeda_br }} recebido acima do total. Corrija pelo financeiro.</p>
   {% endif %}
 
-  {% if fluxo_infinitepay and pago > 0 and contrato_aceito %}
+  {% if fluxo_infinitepay and (pago > 0 or item.sinal_dispensado_em) and contrato_aceito %}
     <div class="box" style="margin:14px 0;padding:14px">
       {% if item.contrato_enviado_em %}
         <b>Contrato enviado</b>
         <small class="texto-discreto" style="display:block;margin-top:4px">Envio registrado ao acionar o WhatsApp ou pela confirmação manual. Use “Reenviar contrato” se precisar.</small>
       {% else %}
-        <b>Pagamento confirmado — contrato aguardando envio</b>
+        <b>{% if pago > 0 %}Pagamento confirmado{% else %}Sem sinal autorizado{% endif %} — contrato aguardando envio</b>
         <small class="texto-discreto" style="display:block;margin-top:4px">Ao acionar “Enviar contrato”, o Connect registra o envio. Use “Contrato enviado” apenas quando o cliente encaminhar diretamente.</small>
       {% endif %}
     </div>
@@ -790,6 +804,7 @@
     <div class="linha-historico"><div><b>Pagamento informado</b><small>{{ p.usuario_registro or 'Usuário' }} · R$ {{ p.valor|moeda_br }} · {{ p.forma_pagamento }}</small></div></div>
   {% endfor %}
   {% if item.aprovado_em %}<div class="linha-historico"><div><b>{% if aceite_manual_ativo(item) %}Contrato aceito manualmente{% else %}Contrato aceito{% endif %}</b><small>{{ item.aprovado_em|datahora_local }}{% if aceite_manual_ativo(item) and item.aceite_manual_por %} · {{ item.aceite_manual_por }}{% endif %}</small></div></div>{% endif %}
+  {% if item.sinal_dispensado_em %}<div class="linha-historico"><div><b>Sinal dispensado</b><small>{{ item.sinal_dispensado_em|datahora_local }} · {{ item.sinal_dispensado_por or 'Atendente' }}</small></div></div>{% endif %}
   {% if item.aceite_manual_desfeito_em %}<div class="linha-historico"><div><b>Aceite manual desfeito</b><small>{{ item.aceite_manual_desfeito_em|datahora_local }}{% if item.aceite_manual_desfeito_por %} · {{ item.aceite_manual_desfeito_por }}{% endif %}</small></div></div>{% endif %}
   {% if item.whatsapp_pre_contrato_clique_em %}<div class="linha-historico"><div><b>Cliente clicou em Abrir WhatsApp após o pré-contrato</b><small>{{ item.whatsapp_pre_contrato_clique_em|datahora_local }} · o Conect não consegue confirmar se a mensagem foi enviada</small></div></div>{% endif %}
   {% if item.whatsapp_pre_contrato_delegado_em %}<div class="linha-historico"><div><b>Pré-contrato: cliente deixou o aviso para o responsável</b><small>{{ item.whatsapp_pre_contrato_delegado_em|datahora_local }}</small></div></div>{% endif %}

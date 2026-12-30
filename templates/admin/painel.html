@@ -156,13 +156,21 @@ document.addEventListener('DOMContentLoaded', function(){
             <h3>Sinal pendente</h3>
             <div class="lista-mobile">
                 {% for i in pendencias_sinal %}
-                <a class="card-lista card-sinal" href="/painel/solicitacao/{{ i.id }}">
-                    <div>
-                        <b>{{ i.cliente.nome }}</b>
-                        <small>Aceito · {{ i.data_evento.strftime('%d/%m/%Y') }} · sem pagamento recebido</small>
-                    </div>
-                    <strong>R$ {{ i.valor|moeda_br }}</strong>
-                </a>
+                <div class="card-lista card-sinal" style="flex-wrap:wrap;gap:10px">
+                    <a href="/painel/solicitacao/{{ i.id }}" style="flex:1;display:flex;align-items:center;justify-content:space-between;gap:12px;color:inherit;text-decoration:none">
+                        <div>
+                            <b>{{ i.cliente.nome }}</b>
+                            <small>Aceito · {{ i.data_evento.strftime('%d/%m/%Y') }} · sem pagamento recebido</small>
+                        </div>
+                        <strong>R$ {{ i.valor|moeda_br }}</strong>
+                    </a>
+                    {% if pode_autorizar_sinal(request) and pode_autorizar_sem_sinal(i, empresa) %}
+                    <form method="post" action="/painel/solicitacao/{{ i.id }}/autorizar-sem-sinal" style="margin:0" onsubmit="return confirm('Autorizar este cliente a pagar o valor integral no dia da entrega, sem sinal? Nenhum pagamento será registrado.')">
+                        <input type="hidden" name="origem" value="painel">
+                        <button type="submit" class="botao secundario">Autorizar sem sinal</button>
+                    </form>
+                    {% endif %}
+                </div>
                 {% endfor %}
             </div>
             {% endif %}

@@ -680,6 +680,9 @@ class Solicitacao(Base):
     campanha_organiza_nome = Column(String(180), nullable=True)
     campanha_resultado = Column(Boolean, nullable=False, default=False, index=True)
     sinal = Column(Float, default=0)
+    # Autorização individual: não representa recebimento nem desconto.
+    sinal_dispensado_em = Column(DateTime, nullable=True)
+    sinal_dispensado_por = Column(String(120), nullable=True)
     valor_pago = Column(Float, default=0)
     sinal_recebido = Column(Boolean, default=False)
     pagamento_confirmado_em = Column(DateTime, nullable=True)

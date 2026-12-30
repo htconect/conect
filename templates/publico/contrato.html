@@ -2,7 +2,7 @@
 {% block conteudo %}
 {% set contrato_pronto = contrato and itens_reserva and itens_reserva|length > 0 %}
 {% set endereco_evento = dados_endereco_solicitacao(item) %}
-{% set sinal_exibido = sinal_primeiro_pagamento if infinitepay_habilitada else item.sinal %}
+{% set sinal_exibido = sinal_primeiro_pagamento %}
 {% set comp = composicao_valores_contrato(item) %}
 
 <style>
@@ -158,10 +158,13 @@
       <p><b>Frete:</b> R$ {{ comp.frete|moeda_br }}</p>
       <p><b>Valor do contrato:</b> R$ {{ item.valor|moeda_br }}</p>
       {% if sinal_exibido and sinal_exibido > 0 %}<p><b>Sinal:</b> R$ {{ sinal_exibido|moeda_br }}</p>{% endif %}
+      {% if item.sinal_dispensado_em %}
+        <p><b>Sinal dispensado.</b> Pagamento autorizado para o dia da entrega.</p>
+      {% endif %}
       {% if infinitepay_habilitada %}
         <p><b>Pagamento seguro pela InfinitePay.</b> Após o aceite, você poderá escolher PIX ou cartão e consultar as opções de parcelamento disponíveis.</p>
       {% else %}
-        <p><b>Pagamento por PIX.</b> Após o aceite, você poderá escolher o sinal ou o valor total{% if sinal_exibido and sinal_exibido > 0 %}, conforme as opções da reserva{% endif %}.</p>
+        <p><b>Pagamento por PIX.</b> Após o aceite, você poderá pagar {% if sinal_exibido and sinal_exibido > 0 %}o sinal ou o valor total{% else %}o valor integral{% endif %}.</p>
         {% if empresa.pix_nome_recebedor %}<p><b>Nome que aparecerá no PIX:</b> {{ empresa.pix_nome_recebedor }}</p>{% endif %}
         {% if empresa.pix_banco %}<p><b>Instituição:</b> {{ empresa.pix_banco }}</p>{% endif %}
       {% endif %}
@@ -240,7 +243,8 @@
   <section id="etapa-pagamento" {% if mostrar_pergunta_pagamento %}hidden{% endif %}>
     <div class="pagamento-destaque">
       <span class="status-pill ok">Contrato aceito</span>
-      <h1>{% if pagamento_parcial %}Pagamento do saldo{% else %}Confirmação da reserva{% endif %}</h1>
+      <h1>{% if pagamento_parcial %}Pagamento do saldo{% elif item.sinal_dispensado_em %}Pagamento do contrato{% else %}Confirmação da reserva{% endif %}</h1>
+      {% if item.sinal_dispensado_em %}<p><b>Sua reserva está confirmada, sem necessidade de sinal.</b> Você poderá pagar o saldo no dia da entrega.</p>{% endif %}
       <div class="pagamento-resumo">
         <div><small>Valor do contrato</small><b>R$ {{ item.valor|moeda_br }}</b></div>
         <div><small>Já pago</small><b>R$ {{ total_pago_publico|moeda_br }}</b></div>
