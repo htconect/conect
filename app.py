@@ -4878,6 +4878,32 @@ def _garantir_schema_pagamento_quitacao(bind):
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pagamentos_caixinha_empresa ON pagamentos (caixinha_empresa_id) WHERE caixinha_centavos > 0"))
 
 
+def _garantir_schema_autorizacao_sem_sinal(bind):
+    """Migração obrigatória antes de qualquer consulta ORM de Solicitacao.
+
+    O Render usa startup leve, portanto garantir_colunas_novas() pode não
+    executar. Criamos só os campos opcionais da v1.0.285, sem tocar nos valores
+    ou nas autorizações de contratos existentes.
+    """
+    with bind.begin() as conn:
+        postgres = bind.dialect.name == "postgresql"
+        if postgres:
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812285)"))
+        existentes = {c["name"] for c in inspect(conn).get_columns("solicitacoes")}
+        campos = {
+            "sinal_dispensado_em": "TIMESTAMP",
+            "sinal_dispensado_por": "VARCHAR(120)",
+        }
+        for nome, definicao in campos.items():
+            if nome not in existentes:
+                idempotente = " IF NOT EXISTS" if postgres else ""
+                conn.execute(text(
+                    f"ALTER TABLE solicitacoes ADD COLUMN{idempotente} {nome} {definicao}"
+                ))
+    logger.info("Schema de autorização sem sinal v1.0.285 verificado.")
+
+
 def _garantir_schema_financeiro_simplificado(bind):
     """Acrescenta o modo por empresa, sem alterar o financeiro existente."""
     with bind.begin() as conn:
@@ -5018,6 +5044,7 @@ def startup():
     # A manutenção ampla continua opcional; esta tabela é necessária para o recurso.
     for tentativa in range(5):
         try:
+            _garantir_schema_autorizacao_sem_sinal(engine)
             BloqueioProduto.__table__.create(bind=engine, checkfirst=True)
             _garantir_coluna_bloqueio_quantidade(engine)
             _garantir_schema_contagem_equipamentos_232()
