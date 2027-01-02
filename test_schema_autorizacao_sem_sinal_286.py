@@ -74,7 +74,7 @@ class TestSchemaSemSinal(unittest.TestCase):
             return Mock(side_effect=lambda *a,**kw:chamadas.append(nome))
         ns=dict(engine=Mock(), logger=Mock(), time_module=Mock(),
                 BloqueioProduto=NS(__table__=NS(create=registrar("criar_bloqueio"))))
-        nomes=["_garantir_schema_autorizacao_sem_sinal","_garantir_coluna_bloqueio_quantidade",
+        nomes=["_garantir_schema_autorizacao_sem_sinal","_garantir_schema_prorrogacao","_garantir_coluna_bloqueio_quantidade",
                "_garantir_schema_contagem_equipamentos_232","_garantir_colunas_v113_criticas",
                "_garantir_schema_parceria_operacional","_garantir_schema_financeiro_simplificado",
                "_garantir_schema_idempotencia_infinitepay","_garantir_schema_avaliacao_caixinha",

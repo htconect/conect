@@ -900,6 +900,7 @@ def composicao_valores_contrato(item: Solicitacao) -> dict:
     desconto_total += desconto_quitacao
     frete = max(float(getattr(item, "valor_frete", 0) or 0), 0.0)
     horas_adicionais_valor = max(float(getattr(item, "valor_horas_adicionais", 0) or 0), 0.0)
+    prorrogacao = max(float(getattr(item, "valor_prorrogacao", 0) or 0), 0.0)
     equipamentos = max(float(getattr(item, "valor_equipamentos", 0) or 0), 0.0)
     if equipamentos <= 0.009:
         itens = list(getattr(item, "itens", None) or [])
@@ -909,9 +910,9 @@ def composicao_valores_contrato(item: Solicitacao) -> dict:
         if subtotal_itens + subtotal_opcionais > 0.009:
             equipamentos = subtotal_itens + subtotal_opcionais
         else:
-            equipamentos = max(float(getattr(item, "valor", 0) or 0) + desconto_total - frete - horas_adicionais_valor, 0.0)
+            equipamentos = max(float(getattr(item, "valor", 0) or 0) + desconto_total - frete - horas_adicionais_valor - prorrogacao, 0.0)
     total = max(float(getattr(item, "valor", 0) or 0), 0.0)
-    calculado = max(equipamentos - desconto_total + horas_adicionais_valor + frete, 0.0)
+    calculado = max(equipamentos - desconto_total + horas_adicionais_valor + frete + prorrogacao, 0.0)
     if total <= 0.009 and calculado > 0.009 and desconto_quitacao <= 0.009:
         total = calculado
     cupom_bruto = float(getattr(item, "cupom_percentual", 0) or 0)
@@ -934,6 +935,8 @@ def composicao_valores_contrato(item: Solicitacao) -> dict:
         "desconto": round(desconto_total, 2),
         "desconto_quitacao": round(desconto_quitacao, 2),
         "horas_adicionais": round(horas_adicionais_valor, 2),
+        "prorrogacao": round(prorrogacao, 2),
+        "dias_prorrogados": max(0, int(getattr(item, "dias_prorrogados", 0) or 0)),
         "frete": round(frete, 2),
         "total": round(total, 2),
     }
@@ -1039,7 +1042,7 @@ def _aplicar_composicao_comercial(
     # O desconto manual entra depois do cupom e nunca deixa o subtotal negativo.
     desconto_manual_efetivo = min(desconto_manual_bruto, max(subtotal - desconto_cupom, 0.0))
     desconto_total = round(min(subtotal, desconto_cupom + desconto_manual_efetivo), 2)
-    total = _total_pedido_frete_unico(subtotal, desconto_total, valor_horas, valor_frete)
+    total = _total_pedido_frete_unico(subtotal, desconto_total, valor_horas, valor_frete) + float(getattr(item, "valor_prorrogacao", 0) or 0)
     item.valor_equipamentos = round(subtotal, 2)
     item.cupom_codigo = cupom.codigo.upper() if cupom else None
     item.cupom_percentual = float(getattr(cupom, "percentual", 0) or 0) if cupom else 0.0
@@ -1442,7 +1445,7 @@ def recalcular_valores_reservas(db: Session):
         desconto_cupom = _calcular_desconto_cupom(subtotal, cupom_snapshot)
         desconto_manual = min(max(float(getattr(item, "valor_desconto_manual", 0) or 0), 0.0), max(subtotal - desconto_cupom, 0.0))
         desconto = round(min(subtotal, desconto_cupom + desconto_manual), 2)
-        total_final = round(max(_total_pedido_frete_unico(subtotal, desconto, horas, frete) - float(getattr(item, "valor_desconto_quitacao", 0) or 0), 0), 2)
+        total_final = round(max(_total_pedido_frete_unico(subtotal, desconto, horas, frete) + float(getattr(item, "valor_prorrogacao", 0) or 0) - float(getattr(item, "valor_desconto_quitacao", 0) or 0), 0), 2)
         antes = (
             round(float(getattr(item, "valor_equipamentos", 0) or 0), 2),
             round(float(getattr(item, "valor_desconto", 0) or 0), 2),
@@ -2155,6 +2158,8 @@ def linhas_informacoes_preenchidas_contrato(item: Solicitacao, formato: str = "t
         add(linhas, "Desconto manual", f"- R$ {moeda_br(comp['desconto_manual'])}")
     if comp.get("desconto_quitacao", 0) > 0:
         add(linhas, "Desconto de quitação", f"- R$ {moeda_br(comp['desconto_quitacao'])}")
+    if comp.get("dias_prorrogados", 0):
+        add(linhas, "Prorrogação", f"{comp['dias_prorrogados']} dia(s) — R$ {moeda_br(comp['prorrogacao'])}")
     add(linhas, "Frete", f"R$ {moeda_br(comp['frete'])}")
     add(linhas, "Valor total", f"R$ {moeda_br(comp['total'])}")
     add(linhas, "Valor recebido", f"R$ {moeda_br(item.valor_pago or 0)}")
@@ -4906,6 +4911,23 @@ def _garantir_schema_autorizacao_sem_sinal(bind):
     logger.info("Schema de autorização sem sinal v1.0.285 verificado.")
 
 
+def _garantir_schema_prorrogacao(bind):
+    """Campos aditivos: contratos antigos começam sem dias/valor extra."""
+    with bind.begin() as conn:
+        postgres = bind.dialect.name == "postgresql"
+        if postgres:
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(812288)"))
+        existentes = {c["name"] for c in inspect(conn).get_columns("solicitacoes")}
+        for nome, definicao in {
+            "dias_prorrogados": "INTEGER NOT NULL DEFAULT 0",
+            "valor_prorrogacao": "FLOAT NOT NULL DEFAULT 0",
+        }.items():
+            if nome not in existentes:
+                idempotente = " IF NOT EXISTS" if postgres else ""
+                conn.execute(text(f"ALTER TABLE solicitacoes ADD COLUMN{idempotente} {nome} {definicao}"))
+
+
 def _garantir_schema_financeiro_simplificado(bind):
     """Acrescenta o modo por empresa, sem alterar o financeiro existente."""
     with bind.begin() as conn:
@@ -5047,6 +5069,7 @@ def startup():
     for tentativa in range(5):
         try:
             _garantir_schema_autorizacao_sem_sinal(engine)
+            _garantir_schema_prorrogacao(engine)
             BloqueioProduto.__table__.create(bind=engine, checkfirst=True)
             _garantir_coluna_bloqueio_quantidade(engine)
             _garantir_schema_contagem_equipamentos_232()
@@ -15613,10 +15636,23 @@ def detalhe_solicitacao(solicitacao_id: int, request: Request, db: Session = Dep
         ]
 
     analise_estoque = _analise_estoque_solicitacao(db, item)
+    retirada_prorrogacao = None
+    pode_prorrogar = False
+    if _pode_prorrogar_contrato(item, None):
+        # Solicitacao.agenda é um relacionamento legado escalar; buscar as duas
+        # etapas de forma explícita evita confundir entrega com retirada.
+        etapas = db.query(Agenda).filter_by(empresa_id=empresa.id, solicitacao_id=item.id).all()
+        busca_prorrogacao = next((a for a in etapas if a.tipo_evento == "retirada"), None)
+        entrega_prorrogacao = next((a for a in etapas if a.tipo_evento == "entrega"), None)
+        pode_prorrogar = _pode_prorrogar_contrato(item, busca_prorrogacao)
+        if pode_prorrogar:
+            retirada_prorrogacao = _base_prorrogacao_contrato(item, busca_prorrogacao, entrega_prorrogacao)
     return templates.TemplateResponse("admin/solicitacao_detalhe.html",
                                       {"request": request, "item": item, "empresa": empresa, "produtos": produtos,
                                        "contratos": contratos, "empresas_transferencia": empresas_transferencia,
                                        "repasse_automatico": _valor_repasse_recebido(total_pagamentos_locais),
+                                       "retirada_prorrogacao": retirada_prorrogacao,
+                                       "pode_prorrogar": pode_prorrogar,
                                        "ids_repasse_externo": {e.id for e in empresas_transferencia if not _empresa_repasse_interno(e)},
                                        "diagnostico_repasse": _diagnostico_repasse_estoque(db, item),
                                        "mensagens": mensagens, "cobrancas_infinitepay": cobrancas_infinitepay,
@@ -15832,6 +15868,8 @@ def _sincronizar_copia_transferencia(db: Session, origem: Solicitacao, destino: 
         "responsavel_contrato", "responsavel_operacao", "duracao_contratada_minutos", "tipo_evento_comercial",
     )
     dados = {campo: getattr(origem, campo) for campo in campos}
+    dados["dias_prorrogados"] = getattr(origem, "dias_prorrogados", 0) or 0
+    dados["valor_prorrogacao"] = getattr(origem, "valor_prorrogacao", 0) or 0
 
     if not copia:
         copia = Solicitacao(
@@ -16549,6 +16587,107 @@ def personalizar_horario_solicitacao(
         descricao=(descricao + " por " + usuario)[:500], valor_anterior=anterior, valor_novo=valor_novo, valor_pago=pago))
     db.commit()
     return RedirectResponse(url+"?retirada_atualizada=1", status_code=303)
+
+
+def _pode_prorrogar_contrato(item, busca):
+    return bool(item and item.contrato_id and item.data_evento and item.hora_inicio
+                and not getattr(item, "cancelado_em", None)
+                and not getattr(item, "empresa_transferida_id", None)
+                and contrato_aprovado_para_operacao(item)
+                and (not busca or busca.status_operacional in {"pendente", "a_caminho"}))
+
+
+def _base_prorrogacao_contrato(item, busca, entrega=None):
+    """Dias contados a partir da busca existente (inclusive ajuste da rota)."""
+    if busca and busca.data and busca.hora_inicio:
+        if item.retirada_data and item.retirada_data > busca.data:
+            return item.retirada_data, item.retirada_hora or busca.hora_inicio
+        return busca.data, busca.hora_inicio
+    return _previsao_retirada_operacional(item, entrega)
+
+
+def _valor_prorrogacao_informado(valor):
+    """Decimal explícito, sem ambiguidade de centavos; aceita cortesia."""
+    bruto = str(valor or "").strip()
+    if not re.fullmatch(r"[0-9]{1,7}(?:[,.][0-9]{1,2})?", bruto):
+        raise ValueError("Informe um valor adicional válido, inclusive 0,00 para cortesia.")
+    numero = Decimal(bruto.replace(",", "."))
+    return float(numero.quantize(Decimal("0.01")))
+
+
+@app.post("/painel/solicitacao/{solicitacao_id}/prorrogar")
+def prorrogar_contrato(solicitacao_id: int, request: Request,
+        dias: int = Form(...), valor_adicional: str = Form(...),
+        retirada_atual: str = Form(...), confirmar: bool = Form(False),
+        db: Session = Depends(get_db), empresa: Empresa = Depends(empresa_logada)):
+    """Estende uma locação existente; estoque e saldo mudam na mesma transação."""
+    item = db.query(Solicitacao).filter_by(id=solicitacao_id, empresa_id=empresa.id).with_for_update().first()
+    if not item:
+        raise HTTPException(404)
+    _proteger_edicao_repasse(item)
+    url = f"/painel/solicitacao/{item.id}"
+    def erro(mensagem):
+        db.rollback()
+        return RedirectResponse(url + "?erro=" + quote(str(mensagem)) + "#prorrogarContrato", status_code=303)
+    if confirmar is not True or not 1 <= dias <= 45:
+        return erro("Confirme a prorrogação e informe de 1 a 45 dias.")
+    try:
+        adicional = _valor_prorrogacao_informado(valor_adicional)
+    except ValueError as exc:
+        return erro(exc)
+    busca = db.query(Agenda).filter_by(empresa_id=empresa.id, solicitacao_id=item.id,
+                                     tipo_evento="retirada").with_for_update().first()
+    if not _pode_prorrogar_contrato(item, busca):
+        return erro("Somente um contrato ativo, ainda não retirado, pode ser prorrogado pela empresa titular.")
+    entrega = None
+    if not busca:
+        entrega = db.query(Agenda).filter_by(empresa_id=empresa.id, solicitacao_id=item.id, tipo_evento="entrega").first()
+    base, hora = _base_prorrogacao_contrato(item, busca, entrega)
+    if retirada_atual != base.isoformat():
+        return erro("A data da retirada mudou. Confira os dados antes de fazer outra prorrogação.")
+    nova_data = base + timedelta(days=dias)
+    if nova_data <= item.data_evento or (nova_data - item.data_evento).days > 45:
+        return erro("O período total da locação deve ser de até 45 dias.")
+    # Não reutiliza checkout que cobraria o saldo anterior. Cortesia não altera cobrança.
+    if adicional > 0 and _infinitepay_habilitada(empresa) and _infinitepay_cobranca_pendente_ativa(
+            db, empresa.id, item.id, confirmar=False):
+        return erro("Existe uma cobrança InfinitePay pendente. Cancele-a no contrato antes de acrescentar o valor.")
+    fim_anterior = max(item.retirada_data or item.data_evento, item.data_evento + timedelta(days=1))
+    valor_anterior = round(float(item.valor or 0), 2)
+    item.retirada_obrigatoria = True
+    item.cortesia_retirada = False
+    item.retirada_data = nova_data
+    item.retirada_hora = hora
+    # Conserva início, equipamento(s), opcionais, frete, descontos, pagamentos e sinal.
+    item.valor_prorrogacao = round(float(getattr(item, "valor_prorrogacao", 0) or 0) + adicional, 2)
+    item.dias_prorrogados = int(getattr(item, "dias_prorrogados", 0) or 0) + dias
+    item.valor = round(valor_anterior + adicional, 2)
+    try:
+        if nova_data > fim_anterior:
+            _validar_estoque_antes_de_confirmar(db, empresa, item, validar_desde=fim_anterior)
+        usuario = str(request.session.get("usuario_nome") or request.session.get("usuario_sistema") or "Atendimento")[:80]
+        descricao = (f"Prorrogação de {dias} dia(s): retirada de {base:%d/%m/%Y} para "
+                     f"{nova_data:%d/%m/%Y} às {hora:%H:%M}. Adicional R$ {moeda_br(adicional)} por {usuario}.")
+        # Mantém o ID e a empresa/equipe responsável; invalida apenas o roteiro antigo da busca.
+        criar_ou_atualizar_retirada_obrigatoria(db, item)
+        db.flush()
+        if not busca:
+            busca = db.query(Agenda).filter_by(empresa_id=empresa.id, solicitacao_id=item.id, tipo_evento="retirada").first()
+        if not busca:
+            raise HTTPException(409, "Não foi possível atualizar a retirada.")
+        busca.retirada_hora_base = None
+        busca.roteirizado = False
+        busca.roteiro_parceira_salvo = False
+        busca.status_operacional = "pendente"
+        busca.observacoes_operacionais = ((busca.observacoes_operacionais or "") + "\n" + descricao + " Revisar rota.").strip()
+        _marcar_reenvio_contrato(item)
+        db.add(HistoricoOpcionalContrato(
+            empresa_id=empresa.id, solicitacao_id=item.id, descricao=descricao[:500],
+            valor_anterior=valor_anterior, valor_novo=item.valor, valor_pago=float(item.valor_pago or 0)))
+        db.commit()
+    except HTTPException as exc:
+        return erro(exc.detail)
+    return RedirectResponse(url + "?prorrogado=1#prorrogarContrato", status_code=303)
 
 
 @app.post("/painel/solicitacao/{solicitacao_id}/retirada-obrigatoria")
@@ -27546,14 +27685,15 @@ def _totais_alteracao_opcionais(item: Solicitacao, adicionar: float, subtrair: f
     horas = round(float(item.valor_horas_adicionais or 0), 2)
     total_atual = round(float(item.valor or 0), 2)
     desconto_quitacao = float(getattr(item, "valor_desconto_quitacao", 0) or 0)
-    total_composicao = round(max(_total_pedido_frete_unico(equipamentos, desconto, horas, frete) - desconto_quitacao, 0), 2)
+    prorrogacao = float(getattr(item, "valor_prorrogacao", 0) or 0)
+    total_composicao = round(max(_total_pedido_frete_unico(equipamentos, desconto, horas, frete) + prorrogacao - desconto_quitacao, 0), 2)
     if equipamentos < -0.009 or abs(total_atual - total_composicao) > 0.011:
         return None
     novos_equipamentos = round(equipamentos + adicionar - subtrair, 2)
     if novos_equipamentos < -0.009 or novos_equipamentos + 0.009 < desconto:
         return None
     novo_total = round(total_atual + adicionar - subtrair, 2)
-    if abs(novo_total - max(_total_pedido_frete_unico(novos_equipamentos, desconto, horas, frete) - desconto_quitacao, 0)) > 0.011:
+    if abs(novo_total - max(_total_pedido_frete_unico(novos_equipamentos, desconto, horas, frete) + prorrogacao - desconto_quitacao, 0)) > 0.011:
         return None
     return novos_equipamentos, novo_total
 

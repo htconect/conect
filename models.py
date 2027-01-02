@@ -675,6 +675,9 @@ class Solicitacao(Base):
     duracao_contratada_minutos = Column(Integer, nullable=True)
     horas_adicionais = Column(Integer, nullable=False, default=0)
     valor_horas_adicionais = Column(Float, nullable=False, default=0)
+    # Prorrogações do mesmo contrato: dias e adicional comercial acumulados.
+    dias_prorrogados = Column(Integer, nullable=False, default=0, server_default="0")
+    valor_prorrogacao = Column(Float, nullable=False, default=0, server_default="0")
     cortesia_retirada = Column(Boolean, nullable=False, default=False)
     campanha_organiza_id = Column(Integer, nullable=True, index=True)
     campanha_organiza_nome = Column(String(180), nullable=True)

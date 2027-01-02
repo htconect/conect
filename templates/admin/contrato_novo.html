@@ -199,6 +199,9 @@
       <div><small>Desconto</small><b id="manualDescResumo">- R$ 0,00</b></div>
       <div><small>Frete</small><b id="manualFreteResumo">R$ 0,00</b></div>
       <div><small>Horas adicionais</small><b id="manualHorasResumo">R$ 0,00</b></div>
+      {% if modo_edicao and item and item.dias_prorrogados|default(0) %}
+      <div><small>Prorrogação (+{{ item.dias_prorrogados }} dia(s))</small><b>R$ {{ item.valor_prorrogacao|moeda_br }}</b></div>
+      {% endif %}
       <div><small>Total</small><b id="manualTotalResumo">R$ 0,00</b></div>
     </div>
     <label>Valor pago / sinal</label>
@@ -302,7 +305,7 @@ function recalcularValoresContratoManual(){
   const desconto = descontoCupom + descontoManual + {{ (item.valor_desconto_quitacao|default(0))|tojson if modo_edicao and item else 0 }};
   const frete = moedaNumeroContrato(document.getElementById('freteManual')?.value || '0');
   const horas = valorHorasContratoManual();
-  const total = Math.max(base - desconto + frete + horas, 0);
+  const total = Math.max(base - desconto + frete + horas + {{ (item.valor_prorrogacao|default(0))|tojson if modo_edicao and item else 0 }}, 0);
   const vals = {manualEquipResumo:equip,manualOpcResumo:opcionais,manualDescResumo:desconto,manualFreteResumo:frete,manualHorasResumo:horas,manualTotalResumo:total};
   Object.entries(vals).forEach(([id,v])=>{const el=document.getElementById(id);if(el)el.textContent=(id==='manualDescResumo'?'- R$ ':'R$ ')+formatarMoedaContrato(v);});
 }

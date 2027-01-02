@@ -116,6 +116,55 @@
       {% endif %}
     </div>
     {% endif %}
+    {% if pode_prorrogar and retirada_prorrogacao %}
+    <details class="accordion" id="prorrogarContrato" style="margin-top:12px" {% if request.query_params.get("prorrogado") or erro %}open{% endif %}>
+      <summary><span><i class="bi bi-calendar-plus"></i> Prorrogar contrato</span>{% if comp.dias_prorrogados %}<small>+{{ comp.dias_prorrogados }} dia(s)</small>{% endif %}</summary>
+      <div style="padding:12px">
+        {% if request.query_params.get("prorrogado") == "1" %}<div class="box" role="status" style="color:#166534;background:#f0fdf4">Contrato prorrogado. Estoque, retirada e saldo atualizados. Reenvie o mesmo contrato ao cliente.</div>{% endif %}
+        <p class="texto-discreto">Retirada atual: <b>{{ retirada_prorrogacao[0].strftime('%d/%m/%Y') }} às {{ retirada_prorrogacao[1].strftime('%H:%M') }}</b>.</p>
+        <form method="post" action="/painel/solicitacao/{{ item.id }}/prorrogar" id="formProrrogarContrato" data-retirada="{{ retirada_prorrogacao[0].isoformat() }}" data-total="{{ total }}" data-pago="{{ pago }}">
+          <input type="hidden" name="retirada_atual" value="{{ retirada_prorrogacao[0].isoformat() }}">
+          <input type="hidden" name="confirmar" value="1">
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+            <label style="flex:1;min-width:110px;margin:0">Dias adicionais
+              <input type="number" id="diasProrrogacao" name="dias" min="1" max="45" value="1" required>
+            </label>
+            <label style="flex:1;min-width:140px;margin:0">Valor adicional total (R$)
+              <input type="text" id="valorProrrogacao" name="valor_adicional" inputmode="decimal" pattern="[0-9]{1,7}([,.][0-9]{1,2})?" value="0,00" required>
+            </label>
+          </div>
+          <small class="texto-discreto">Informe o total negociado pelos dias adicionais. R$ 0,00 para cortesia.</small>
+          <div class="resumo-financeiro-mobile" style="margin:12px 0">
+            <div><small>Nova retirada</small><b id="novaRetiradaProrrogacao">—</b></div>
+            <div><small>Novo total</small><b id="novoTotalProrrogacao">—</b></div>
+            <div><small>A receber</small><b id="saldoProrrogacao">—</b></div>
+          </div>
+          <button type="submit" class="botao largura-total"><i class="bi bi-calendar-plus"></i> Confirmar prorrogação</button>
+          <small class="texto-discreto">O mesmo contrato e os pagamentos anteriores são preservados. O estoque será conferido antes de salvar.</small>
+        </form>
+      </div>
+    </details>
+    <script>
+    (function(){
+      const f=document.getElementById('formProrrogarContrato');
+      const dias=document.getElementById('diasProrrogacao'), valor=document.getElementById('valorProrrogacao');
+      const dinheiro=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+      function atualizar(){
+        const data=new Date(f.dataset.retirada+'T12:00:00Z');
+        const n=Number(dias.value), adicional=Number(valor.value.replace(',','.'));
+        const valido=Number.isInteger(n)&&n>=1&&n<=45&&Number.isFinite(adicional)&&adicional>=0;
+        data.setUTCDate(data.getUTCDate()+(valido?n:0));
+        const novo=Number(f.dataset.total)+(valido?adicional:0);
+        document.getElementById('novaRetiradaProrrogacao').textContent=valido?data.toLocaleDateString('pt-BR',{timeZone:'UTC'}):'—';
+        document.getElementById('novoTotalProrrogacao').textContent=valido?dinheiro.format(novo):'—';
+        document.getElementById('saldoProrrogacao').textContent=valido?dinheiro.format(Math.max(0,novo-Number(f.dataset.pago))):'—';
+      }
+      f.addEventListener('input',atualizar);
+      f.addEventListener('submit',e=>{if(!confirm('Confirma a prorrogação do mesmo contrato por '+dias.value+' dia(s), acrescentando R$ '+valor.value+'?')){e.preventDefault();e.stopImmediatePropagation();}});
+      atualizar();
+    })();
+    </script>
+    {% endif %}
     <div style="margin-top:12px;font-size:.85rem">
       <strong>Responsável pelo contrato:</strong> {{ item.responsavel_contrato or 'Não definido' }}
       {% if item.responsavel_contrato_telefone %}<small>· WhatsApp {{ item.responsavel_contrato_telefone }}</small>{% endif %}
@@ -505,6 +554,7 @@
         <div><small>Opcionais</small><b id="resumoOpcionais">R$ {{ comp.opcionais|moeda_br }}</b></div>
         <div><small>Desconto</small><b id="resumoDesconto">- R$ {{ comp.desconto|moeda_br }}</b></div>
         <div><small>Frete</small><b id="resumoFrete">R$ {{ comp.frete|moeda_br }}</b></div>
+        {% if comp.dias_prorrogados %}<div><small>Prorrogação (+{{ comp.dias_prorrogados }} dias)</small><b>R$ {{ comp.prorrogacao|moeda_br }}</b></div>{% endif %}
         <div><small>Total</small><b id="resumoTotalComercial">R$ {{ comp.total|moeda_br }}</b></div>
       </div>
     </div>
@@ -581,6 +631,7 @@
     {% endif %}
     {% if comp.desconto_manual > 0 %}<div class="linha-local"><span>Desconto manual</span><b>- R$ {{ comp.desconto_manual|moeda_br }}</b></div>{% endif %}
     {% if comp.desconto_quitacao|default(0) > 0 %}<div class="linha-local"><span>Desconto automático de quitação</span><b>- R$ {{ comp.desconto_quitacao|moeda_br }}</b></div>{% endif %}
+    {% if comp.dias_prorrogados %}<div class="linha-local"><span>Prorrogação (+{{ comp.dias_prorrogados }} dia(s))</span><b>R$ {{ comp.prorrogacao|moeda_br }}</b></div>{% endif %}
     <div class="linha-local"><span>Frete</span><b>R$ {{ comp.frete|moeda_br }}</b></div>
   </div>
   <div class="resumo-financeiro-mobile">
@@ -1070,7 +1121,7 @@ function recalcularResumoComercial(){
   const descontoManual = Math.min(Math.max(manualBruto,0), Math.max(baseDesconto-descontoCupom,0));
   const desconto = descontoCupom + descontoManual + {{ comp.desconto_quitacao|default(0)|tojson }};
   const frete = moedaParaNumero(document.getElementById('valorFrete')?.value || '0');
-  const total = Math.max(baseDesconto - desconto + frete, 0);
+  const total = Math.max(baseDesconto - desconto + frete + {{ comp.horas_adicionais|default(0)|tojson }} + {{ comp.prorrogacao|default(0)|tojson }}, 0);
   const mapa = {resumoEquipamentos:equipamentosBase,resumoOpcionais:opcionais,resumoDesconto:desconto,resumoFrete:frete,resumoTotalComercial:total};
   Object.entries(mapa).forEach(([id,valor]) => {
     const el=document.getElementById(id); if(!el) return;

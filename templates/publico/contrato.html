@@ -155,6 +155,7 @@
         {% if comp.desconto_quitacao|default(0) > 0 %}<p><b>Desconto de quitação:</b> - R$ {{ comp.desconto_quitacao|moeda_br }}</p>{% endif %}
       {% endif %}
       {% if comp.horas_adicionais > 0 %}<p><b>Horas adicionais:</b> R$ {{ comp.horas_adicionais|moeda_br }}</p>{% endif %}
+      {% if comp.dias_prorrogados %}<p><b>Prorrogação:</b> {{ comp.dias_prorrogados }} dia(s) adicionais — R$ {{ comp.prorrogacao|moeda_br }}</p>{% endif %}
       <p><b>Frete:</b> R$ {{ comp.frete|moeda_br }}</p>
       <p><b>Valor do contrato:</b> R$ {{ item.valor|moeda_br }}</p>
       {% if sinal_exibido and sinal_exibido > 0 %}<p><b>Sinal:</b> R$ {{ sinal_exibido|moeda_br }}</p>{% endif %}
