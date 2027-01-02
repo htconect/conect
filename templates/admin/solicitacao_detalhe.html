@@ -77,9 +77,13 @@
       <div class="alerta-retirada-obrigatoria">
         <b>Retirada obrigatória</b>
         <span>{{ (item.retirada_data or item.data_evento).strftime('%d/%m/%Y') if (item.retirada_data or item.data_evento) else '-' }} · {{ (item.retirada_hora or item.hora_fim or item.hora_inicio).strftime('%H:%M') if (item.retirada_hora or item.hora_fim or item.hora_inicio) else '-' }}</span>
-        <form id="editarRetiradaObrigatoria" method="post" action="/painel/solicitacao/{{ item.id }}/retirada-obrigatoria" style="display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:10px">
-          <label style="margin:0;min-width:170px">Alterar horário da retirada
-            <input type="time" name="retirada_hora" value="{{ (item.retirada_hora or item.hora_fim).strftime('%H:%M') if (item.retirada_hora or item.hora_fim) else '' }}" max="{{ empresa.retirada_hora_maxima or '22:00' }}" required>
+        <form id="editarRetiradaObrigatoria" method="post" action="/painel/solicitacao/{{ item.id }}/retirada-obrigatoria" style="display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:10px" onsubmit="return confirm('Esta é uma retirada obrigatória. Confirma a alteração da data ou do horário da retirada? Os valores do contrato serão preservados.')">
+          <input type="hidden" name="confirmar_retirada_obrigatoria" value="1">
+          <label style="margin:0;min-width:170px">Data da retirada
+            <input type="date" name="retirada_data" value="{{ (item.retirada_data or item.data_evento).isoformat() }}" min="{{ item.data_evento.isoformat() }}" required>
+          </label>
+          <label style="margin:0;min-width:170px">Horário da retirada
+            <input type="time" name="retirada_hora" value="{{ (item.retirada_hora or item.hora_fim).strftime('%H:%M') if (item.retirada_hora or item.hora_fim) else '' }}" required>
           </label>
           <button type="submit" class="botao-secundario">Salvar retirada</button>
         </form>
@@ -89,7 +93,7 @@
     <div style="border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin-top:12px;background:#f8fafc">
       <h3 style="margin:0 0 8px;font-size:1rem">Alterar retirada e horas extras</h3>
       {% if item.retirada_obrigatoria and item.retirada_data and item.data_evento and item.retirada_data > item.data_evento %}
-      <p class="texto-discreto">Contrato de vários dias: utilize a edição completa para alterar o período, sem converter o aluguel em horas.</p>
+      <p class="texto-discreto">Contrato de vários dias: use a data e o horário da retirada acima para remarcar a busca sem recalcular os valores.</p>
       {% else %}
       <form method="post" action="/painel/solicitacao/{{ item.id }}/personalizar-horario"
             id="formPersonalizarHorario" style="display:flex;flex-wrap:wrap;align-items:end;gap:12px"

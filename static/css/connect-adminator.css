@@ -1223,3 +1223,34 @@ body.painel-interno.humiat-system-shell .operacao-ferramentas summary.botao-mini
     text-align:left!important;
   }
 }
+
+/* 1.0.287: contato direto, sem disputar o clique de abrir o contrato. */
+.acao-whatsapp-direto{
+  display:inline-flex!important;align-items:center!important;justify-content:center!important;
+  width:38px;height:38px;flex:none;border:1px solid #16a34a;border-radius:10px;
+  color:#15803d!important;background:#f0fdf4;text-decoration:none!important;font-size:19px;
+}
+.acao-whatsapp-direto:hover,.acao-whatsapp-direto:focus-visible{background:#dcfce7;color:#166534!important}
+.acao-whatsapp-direto:focus-visible{outline:2px solid #15803d;outline-offset:2px}
+body.painel-interno.humiat-system-shell .lista-agenda .linha-agenda.agenda-com-contato{
+  grid-template-columns:minmax(0,1fr) auto!important;
+  gap:10px!important;
+}
+.agenda-abrir-contrato{
+  display:grid;grid-template-columns:64px minmax(0,1fr) 18px;gap:14px;
+  align-items:center;min-width:0;color:inherit!important;text-decoration:none!important;
+}
+body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao>summary.operacao-com-contato{
+  grid-template-columns:14px 76px minmax(0,1fr) 112px auto 18px!important;
+}
+.lista-roteirizacao .linha-operacao>summary.operacao-com-contato .operacao-whatsapp{grid-column:5;grid-row:1;justify-self:center}
+body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao>summary.operacao-com-contato .seta-expandir{grid-column:6!important;grid-row:1!important}
+@media (max-width:700px){
+  .agenda-abrir-contrato{grid-template-columns:52px minmax(0,1fr) 14px;gap:9px}
+  .acao-whatsapp-direto{width:36px;height:36px;font-size:18px}
+  body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao>summary.operacao-com-contato{
+    grid-template-columns:12px 58px minmax(0,1fr) auto 16px!important;
+  }
+  .lista-roteirizacao .linha-operacao>summary.operacao-com-contato .operacao-whatsapp{grid-column:4;grid-row:1 / span 2;align-self:center}
+  body.painel-interno.humiat-system-shell .lista-roteirizacao .linha-operacao>summary.operacao-com-contato .seta-expandir{grid-column:5!important;grid-row:1 / span 2!important}
+}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "admin/whatsapp_contato.html" import contato_whatsapp %}
 {% block conteudo %}
 {% set mensagens = mensagens|default({}) %}
 <section class="cabecalho-mobile">
@@ -165,7 +166,7 @@
     {% set d = linha.dados %}
     {% set concluido = d.status == 'concluido' %}
     <details class="linha-preparo linha-operacao operacao-parceria {{ d.tipo }} {% if concluido %}concluido{% endif %}" id="operacao-{{ d.id }}" data-parceria-id="{{ d.id }}"{% if not linha.enviado %} data-operacao-chave="agenda-{{ d.id }}" data-operacao-data="{{ d.data.isoformat() }}" data-operacao-equipe-id="{{ d.equipe_parceira_id or '' }}"{% endif %}>
-      <summary>
+      <summary class="operacao-com-contato">
         <div class="bolinha-operacao" aria-label="{{ d.tipo }}"></div>
         <div class="operacao-data-card"><small>{{ d.hora.strftime('%H:%M') if d.hora else '--' }}{% if d.tipo == 'entrega' and d.hora_inicio %} / {{ d.hora_inicio.strftime('%H:%M') }}{% endif %}</small><strong>{{ d.data.strftime('%d/%m') }}</strong></div>
         <div class="info-agenda operacao-info-card">
@@ -182,12 +183,13 @@
           <span data-parceria-status>{{ 'Encerrado' if concluido else ('A caminho' if d.status == 'a_caminho' else ('Roteirizado' if d.roteiro_parceira_salvo else 'Não roteirizado')) }}</span>
           {% if d.equipe_parceira_nome %}<small>{{ d.equipe_parceira_nome }}</small>{% endif %}
         </div>
+        <div class="operacao-whatsapp">{{ contato_whatsapp(d.contatos[0].telefone, d.contatos[0].nome) }}</div>
         <span class="seta-card seta-expandir">⌄</span>
       </summary>
       <div class="preparo-acoes form-operacao">
         {% if linha.enviado %}
           <p class="texto-discreto">A empresa {{ d.parceira }} executa esta etapa. Estoque e contrato continuam em {{ d.origem }}.</p>
-          <a class="link-detalhe" href="/painel/solicitacao/{{ d.contrato_id }}">Ver contrato</a>
+          <a class="link-detalhe" href="/painel/solicitacao/{{ d.contrato_id }}{% if d.tipo == 'retirada' and d.retirada_obrigatoria and not concluido %}#editarRetiradaObrigatoria{% endif %}">{{ 'Ver contrato / remarcar retirada' if d.tipo == 'retirada' and d.retirada_obrigatoria and not concluido else 'Ver contrato' }}</a>
           {% if d.status == 'pendente' %}
           <form data-parceria-pendente method="post" action="/painel/reservas/parceria/{{ d.id }}/recolher" onsubmit="return confirm('Recolher esta operação da empresa parceira? Confirme que ela foi avisada.')">
             <button type="submit" class="botao-mini">Voltar à equipe própria</button>
@@ -204,7 +206,7 @@
                 onsubmit="return validarRoteiroParceria(this)">
             {% if bloqueada %}<input type="hidden" name="confirmar_retirada_obrigatoria" value="0">{% endif %}
             <b>Roteirizar com sua equipe</b>
-            <p class="texto-discreto">{% if d.tipo == 'entrega' %}Horário máximo da entrega: {{ d.data_evento.strftime('%d/%m/%Y') }} às {{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '--' }}. Defina seu horário sem alterar o contrato.{% elif bloqueada %}Retirada obrigatória: horário contratado {{ (d.retirada_hora or d.hora_fim or d.hora_inicio).strftime("%H:%M") }}. A data permanece fixa; altere a hora somente se combinado com o cliente.{% else %}Defina a retirada após o término do evento.{% endif %}</p>
+            <p class="texto-discreto">{% if d.tipo == 'entrega' %}Horário máximo da entrega: {{ d.data_evento.strftime('%d/%m/%Y') }} às {{ d.hora_inicio.strftime('%H:%M') if d.hora_inicio else '--' }}. Defina seu horário sem alterar o contrato.{% elif bloqueada %}Retirada obrigatória: horário contratado {{ (d.retirada_hora or d.hora_fim or d.hora_inicio).strftime("%H:%M") }}. Para mudar a data, solicite à empresa de origem (dona do estoque). Altere a hora somente se combinado com o cliente.{% else %}Defina a retirada após o término do evento.{% endif %}</p>
             <div class="linha">
               {% if equipes %}
               <div><label>Equipe</label><select name="equipe_id" required>
@@ -333,7 +335,7 @@
     <details
             class="linha-preparo linha-operacao {{ tipo }} {% if concluido %}concluido{% endif %} {% if retirada_obrigatoria %}roteiro-retirada-obrigatoria{% elif entrega_fora_data %}roteiro-outra-data{% elif tipo == 'retirada' %}roteiro-retirada{% elif roteirizado %}roteiro-salvo{% endif %}"
             id="operacao-{{ a.id }}" data-agenda-id="{{ a.id }}" data-operacao-chave="agenda-{{ a.id }}" data-operacao-data="{{ a.data.isoformat() if a.data else '' }}" data-operacao-equipe-id="{{ a.equipe_id or '' }}">
-        <summary>
+        <summary class="operacao-com-contato">
             <div class="bolinha-operacao" aria-label="{{ tipo }}"></div>
             <div class="operacao-data-card">
                 <small>{{ horarios_card }}</small>
@@ -385,6 +387,7 @@
                 {% set gs = a.google_calendar_status_view or 'nao_sincronizado' %}
                 {% if empresa.google_calendar_ativo and empresa.google_calendar_operacao %}<small>Google: {% if gs == 'sincronizado' %}Sincronizado{% elif gs == 'atualizar' %}Atualizar{% elif gs == 'erro' %}Erro{% elif gs == 'finalizado' %}Finalizado{% elif gs == 'substituido' %}Substituído{% else %}Não sincronizado{% endif %}</small>{% endif %}
             </div>
+            <div class="operacao-whatsapp">{{ contato_whatsapp(a.solicitacao.cliente.telefone, a.solicitacao.cliente.nome) }}</div>
             <span class="seta-card seta-expandir">⌄</span>
         </summary>
 
@@ -392,7 +395,7 @@
         <form id="roteiro-{{ a.id }}" method="post" action="/painel/reservas/{{ a.id }}/roteiro"
               class="preparo-acoes form-operacao"
               data-data-evento="{{ a.solicitacao.data_evento.isoformat() if a.solicitacao and a.solicitacao.data_evento else '' }}"
-              data-tipo="{{ tipo }}" {% if retirada_obrigatoria %}data-hora-retirada-original="{{ hora_entrega if hora_entrega != '--' else '' }}"{% endif %} onsubmit="return validarDataOperacao(this)">
+              data-tipo="{{ tipo }}" {% if retirada_obrigatoria %}data-hora-retirada-original="{{ hora_entrega if hora_entrega != '--' else '' }}" data-data-retirada-original="{{ (a.solicitacao.retirada_data or a.solicitacao.data_evento).isoformat() if not concluido else data_entrega }}"{% endif %} onsubmit="return validarDataOperacao(this)">
             {% if retirada_obrigatoria %}<input type="hidden" name="confirmar_retirada_obrigatoria" value="0">{% endif %}
             <a class="link-detalhe link-contrato-operacao" href="{{ link_contrato_visual }}">Ver contrato</a>
 
@@ -424,7 +427,7 @@
                 <div><label>Responsável</label><select name="equipe_id" data-required-functional="1" data-required-message="Selecione o responsável para continuar." onchange="const campo=this.form.querySelector('[data-instrucoes-parceria]'); if(campo) campo.hidden=!this.value.startsWith('empresa:')"><option value="">Selecione</option><optgroup label="Equipes próprias">{% for e in equipes %}<option value="{{ e.id }}" {% if a.equipe_id == e.id %}selected{% endif %}>{{ e.nome }}</option>{% endfor %}</optgroup>{% if parceiros_operacionais and not concluido %}<optgroup label="Empresas parceiras">{% for p in parceiros_operacionais %}<option value="empresa:{{ p.id }}">{{ p.nome }} — Parceira</option>{% endfor %}</optgroup>{% endif %}</select></div>
                 <div>
                     <label>{{ 'Data da busca' if tipo == 'retirada' else 'Data da entrega' }}</label>
-                    <input type="date" name="data_operacao" value="{{ (a.solicitacao.retirada_data or a.solicitacao.data_evento).isoformat() if retirada_obrigatoria and not concluido else data_entrega }}" {% if retirada_obrigatoria %}readonly{% endif %}>
+                    <input type="date" name="data_operacao" value="{{ (a.solicitacao.retirada_data or a.solicitacao.data_evento).isoformat() if retirada_obrigatoria and not concluido else data_entrega }}" {% if retirada_obrigatoria %}required min="{{ a.solicitacao.data_evento.isoformat() }}" {% if concluido %}readonly{% endif %}{% endif %}>
                 </div>
                 <div>
                     <label>{{ 'Hora da busca' if tipo == 'retirada' else 'Hora da entrega' }}</label>
@@ -467,7 +470,7 @@
             {% endif %}
             <p class="texto-discreto operacao-ajuda">
                 {% if retirada_obrigatoria %}
-                  Retirada obrigatória solicitada pelo cliente. A data permanece bloqueada. A hora pode ser alterada mediante confirmação, se combinado com o cliente.
+                  Retirada obrigatória solicitada pelo cliente. Altere a data ou o horário somente se combinado com ele. A mudança de data atualiza o contrato e a reserva de estoque, sem alterar os valores.
                 {% else %}
                   Data do contrato: <b>{{ data_contrato_texto }}</b>. {% if tipo ==
                   'retirada' %}A busca pode ser depois, mas nunca antes do contrato.{% else %}A entrega pode ser antes,
@@ -1291,8 +1294,12 @@ document.getElementById('calcularTemposOperacao')?.addEventListener('click', cal
       if(!confirmacao) return true;
       confirmacao.value = '0';
       const hora = form.querySelector('[name="previsao_entrega"]');
-      if(!hora || hora.value === form.dataset.horaRetiradaOriginal) return true;
-      if(!confirm('Esta é uma retirada obrigatória. Certeza que deseja alterar o horário da retirada?')) return false;
+      const data = form.querySelector('[name="data_operacao"]');
+      const mudouData = data && form.dataset.dataRetiradaOriginal && data.value !== form.dataset.dataRetiradaOriginal;
+      const mudouHora = hora && hora.value !== form.dataset.horaRetiradaOriginal;
+      if(!mudouData && !mudouHora) return true;
+      const aviso = mudouData ? 'Esta é uma retirada obrigatória. Certeza que deseja alterar a data da retirada? O contrato e a reserva de estoque serão atualizados, sem alterar os valores.' : 'Esta é uma retirada obrigatória. Certeza que deseja alterar o horário da retirada?';
+      if(!confirm(aviso)) return false;
       confirmacao.value = '1';
       return true;
     }

@@ -53,7 +53,7 @@ class ParceriaVisualTest(unittest.TestCase):
     def test_operacao_recebida_com_solicitacao_sem_financeiro(self):
         html=self.base.render("preparar", itens=[], itens_timeline=[{"tipo_linha":"parceria","dados":self.dados,"enviado":False}])
         for esperado in ("Recebida de Karaoke RJ","3x Pedestal","2x Microfone","Bloco 2","21999998888","21988887777",
-                         "21977776666","Equipamento exclusivo KRJ","/parceria/123/contrato","/parceria/123/concluir","/parceria/123/a-caminho","/parceria/123/solicitar-saldo","Solicitar pagamento do saldo",'data-parceria-acao="a-caminho"'):
+                         "21977776666","Equipamento exclusivo KRJ","/parceria/123/contrato","/parceria/123/concluir","/parceria/123/a-caminho","/parceria/123/solicitar-saldo","Solicitar saldo + caixinha opcional",'data-parceria-acao="a-caminho"'):
             self.assertIn(esperado,html)
         for proibido in ("987654","555555","CPF_SECRETO","TOKEN_SECRETO","/painel/solicitacao/101","Registrar pagamento"):
             self.assertNotIn(proibido,html)

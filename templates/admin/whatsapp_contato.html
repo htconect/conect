@@ -1,0 +1,8 @@
+{# Atalho de contato: nunca inclui texto nem usa o CPF como telefone. #}
+{% macro contato_whatsapp(telefone, nome) -%}
+  {% set tel = (telefone or '')|string|replace(' ', '')|replace('+', '')|replace('-', '')|replace('(', '')|replace(')', '')|replace('.', '') %}
+  {% if tel.isdigit() and tel|length in [10, 11] %}{% set tel = '55' ~ tel %}{% endif %}
+  {% if tel.isdigit() and tel|length in [12, 13] and tel.startswith('55') %}
+    <a class="acao-whatsapp-direto" href="https://wa.me/{{ tel }}" target="_blank" rel="noopener noreferrer" title="Abrir WhatsApp de {{ nome or 'cliente' }}" aria-label="Abrir WhatsApp de {{ nome or 'cliente' }}" onclick="event.stopPropagation()"><i class="bi bi-whatsapp" aria-hidden="true"></i></a>
+  {% endif %}
+{%- endmacro %}

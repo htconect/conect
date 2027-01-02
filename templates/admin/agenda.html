@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "admin/whatsapp_contato.html" import contato_whatsapp %}
 {% block conteudo %}
 <div style="display:flex;justify-content:flex-end;margin-bottom:12px"><a class="botao-secundario" style="text-decoration:none" href="/painel/agenda/consumo-estoque"><i class="bi bi-box-seam"></i> Consumo de estoque</a></div>
 <section class="cabecalho-mobile">
@@ -66,7 +67,8 @@
   {% set item_nome = s.produto.nome if s.produto else "A definir" %}
   {% set eh_credito = s.status == "aguardando_nova_data" %}
   {% set eh_cancelado = s.status in ["cancelada", "cancelado_cliente", "rejeitada"] %}
-  <a class="linha-agenda {% if eh_credito %}agenda-credito{% elif eh_cancelado %}agenda-cancelado{% endif %}" href="/painel/solicitacao/{{ s.id }}">
+  <div class="linha-agenda agenda-com-contato {% if eh_credito %}agenda-credito{% elif eh_cancelado %}agenda-cancelado{% endif %}">
+  <a class="agenda-abrir-contrato" href="/painel/solicitacao/{{ s.id }}">
     {% set dias = (s.retirada_data - s.data_evento).days if s.retirada_obrigatoria and s.retirada_data and s.data_evento else 0 %}
     {% set exibida = s.data_evento %}
     {% if dias > 0 and data_inicial and s.data_evento.isoformat() < data_inicial|string < s.retirada_data.isoformat() %}
@@ -114,6 +116,8 @@
     </div>
     <span class="seta-card">›</span>
   </a>
+  {{ contato_whatsapp(s.cliente.telefone, s.cliente.nome) }}
+  </div>
 {% else %}
   <div class="box"><p>Nenhuma locação no período.</p></div>
 {% endfor %}

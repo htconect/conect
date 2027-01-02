@@ -3,6 +3,7 @@ import unittest
 import re
 from datetime import date, time
 from types import SimpleNamespace as NS
+from unittest.mock import MagicMock
 from test_roteiro_parceria_248 import extrair, HTTPException
 from test_agenda_operacao_visual_243 import AgendaOperacaoVisualTest
 from test_parceria_operacional_visual_245 import dados_teste
@@ -57,19 +58,30 @@ class TestRetiradaObrigatoria(unittest.TestCase):
         self.sol.valor=self.sol.valor_pago=100
         self.ag.observacoes_operacionais=""
         equipe=NS(id=7)
-        Agenda,Equipe=object,dict
+        # A reserva agora é travada antes do card para evitar concorrência com repasses.
+        Agenda=object
+        Solicitacao=NS(id=MagicMock(),empresa_id=MagicMock())
+        Equipe=dict
         ag=self.ag
         commits=[]
         class DB:
             def query(self,m):self.m=m;return self
             def filter_by(self,**kw):return self
+            def filter(self,*a):return self
             def with_for_update(self):return self
-            def first(self):return ag if self.m is Agenda else equipe
+            def first(self):
+                if self.m is Agenda: return ag
+                if self.m is Agenda.solicitacao_id: return (ag.solicitacao.id,)
+                if self.m is Solicitacao.id: return (ag.solicitacao.id,)
+                return equipe
             def commit(self):commits.append(True)
         self.ag.empresa_parceira_id=None
         f=extrair("atualizar_roteiro",Equipe=Equipe,
                   equipes_visiveis_usuario=lambda req,db,eid:[equipe],
                   RedirectResponse=lambda destino,status_code:status_code)
+        Agenda=NS(solicitacao_id=object())
+        f.__globals__["Agenda"]=Agenda
+        f.__globals__["Solicitacao"]=Solicitacao
         req=NS(headers={},session={"usuario_nome":"Junior"})
         db=DB();emp=NS(id=1)
         args=(req,1,"","21:00","",self.dia.isoformat(),"pendente","7","","",db,emp)
@@ -94,13 +106,14 @@ class TestRetiradaObrigatoria(unittest.TestCase):
         html=base.render("preparar",itens=[base.agenda],itens_timeline=[{"tipo_linha":"agenda","agenda":base.agenda}])
         d=dados_teste();d.update(tipo="retirada",hora=time(22))
         parceiro=base.render("preparar",itens=[],itens_timeline=[{"tipo_linha":"parceria","dados":d,"enviado":False}])
-        for pagina,hora in [(html,"16:00"),(parceiro,"22:00")]:
+        for pagina,hora,recebida in [(html,"16:00",False),(parceiro,"22:00",True)]:
             self.assertIn('data-hora-retirada-original="'+hora+'"',pagina)
             self.assertIn('name="confirmar_retirada_obrigatoria" value="0"',pagina)
             self.assertIn("Certeza que deseja alterar o horário da retirada?",pagina)
             campo=re.search(r'<input type="time" name="previsao_entrega"[^>]*>',pagina).group()
             self.assertNotIn("readonly",campo)
             self.assertIn('value="'+hora+'"',campo)
-            self.assertIn("readonly",re.search(r'<input type="date" name="data_operacao"[^>]*>',pagina).group())
+            campo_data=re.search(r'<input type="date" name="data_operacao"[^>]*>',pagina).group()
+            self.assertEqual("readonly" in campo_data, recebida)
 
 if __name__=="__main__":unittest.main()

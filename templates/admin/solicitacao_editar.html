@@ -51,11 +51,14 @@
 {% if item.retirada_obrigatoria %}
 <section class="card" style="margin-top:16px">
   <h2>Retirada obrigatória</h2>
-  <p class="texto-discreto">Altere apenas o horário da busca. O período do contrato e seus valores continuam iguais.</p>
-  <form method="post" action="/painel/solicitacao/{{ item.id }}/retirada-obrigatoria">
+  <p class="texto-discreto">Altere a data ou o horário da busca. Os valores do contrato continuam iguais.</p>
+  <form method="post" action="/painel/solicitacao/{{ item.id }}/retirada-obrigatoria" onsubmit="return confirm('Esta é uma retirada obrigatória. Confirma alterar a data ou horário da retirada?')">
+    <input type="hidden" name="confirmar_retirada_obrigatoria" value="1">
+    <label>Data da retirada</label>
+    <input type="date" name="retirada_data" value="{{ (item.retirada_data or item.data_evento).isoformat() }}" min="{{ item.data_evento.isoformat() }}" required>
     <label>Horário da retirada</label>
-    <input type="time" name="retirada_hora" value="{{ (item.retirada_hora or item.hora_fim).strftime('%H:%M') if (item.retirada_hora or item.hora_fim) else '' }}" max="{{ empresa.retirada_hora_maxima or '22:00' }}" required>
-    <button type="submit">Salvar horário da retirada</button>
+    <input type="time" name="retirada_hora" value="{{ (item.retirada_hora or item.hora_fim).strftime('%H:%M') if (item.retirada_hora or item.hora_fim) else '' }}" required>
+    <button type="submit">Salvar retirada</button>
   </form>
 </section>
 {% endif %}

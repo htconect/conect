@@ -2072,6 +2072,8 @@ def texto_retirada_contrato(item: Solicitacao) -> str:
         hora_ret = item.retirada_hora or item.hora_fim or item.hora_inicio
         data_txt = data_ret.strftime("%d/%m/%Y") if data_ret else "data combinada"
         hora_txt = hora_ret.strftime("%H:%M") if hora_ret else "horário combinado"
+        if item.data_evento and data_ret and data_ret > item.data_evento:
+            return f"Retirada obrigatória em {data_txt} às {hora_txt}."
         return f"Retirada no mesmo dia em {data_txt} às {hora_txt}."
     if bool(getattr(item, "cortesia_retirada", False)):
         return "Cortesia: após o período contratado, o equipamento pode permanecer no local e será retirado no próximo dia, conforme a rota operacional."
@@ -2398,7 +2400,7 @@ def montar_mensagem_whatsapp_contrato(request: Request, empresa: Empresa, item: 
                          solicitacao_id=_ref_publica(db, item))
     linhas = _resumo_reserva_whatsapp(empresa, item, itens)
     if item.opcionais_reenvio_pendente:
-        linhas.insert(0, "*CONTRATO ATUALIZADO — OPCIONAIS E VALORES*")
+        linhas.insert(0, "*CONTRATO ATUALIZADO — CONFIRA OS DADOS*")
     _inserir_link_opcionais_whatsapp(linhas, request, empresa, item, db)
     mensagem_final = mensagens_empresa(empresa).get('confirmacao', '').strip()
     if mensagem_final and mensagem_final != 'Sua reserva foi efetivada com sucesso.\n\nObrigado pela confiança!':
@@ -5195,7 +5197,7 @@ def _hora_retirada_operacional(agenda, sol):
 def _validar_ajuste_retirada_obrigatoria(agenda, sol, dia, hora, confirmar=False):
     dia_base, hora_base, base = _base_retirada_obrigatoria(sol)
     if dia != dia_base:
-        raise ValueError("A data da retirada obrigatória deve permanecer igual à do contrato.")
+        raise ValueError("A data da retirada obrigatória deve ser alterada pela empresa dona do contrato.")
     atual = _hora_retirada_operacional(agenda, sol)
     if getattr(agenda, "status_operacional", None) == "concluido":
         if dia != agenda.data or hora != agenda.hora_inicio:
@@ -5204,6 +5206,43 @@ def _validar_ajuste_retirada_obrigatoria(agenda, sol, dia, hora, confirmar=False
     if hora != atual and confirmar is not True:
         raise ValueError("Esta é uma retirada obrigatória. Confirme a alteração do horário da retirada.")
     return base if hora != hora_base else None
+
+
+def _remarcar_data_retirada_obrigatoria(db, empresa, sol, dia, hora, usuario):
+    """Remarca o dia acordado pela titular, sem alterar preço, duração ou aceite.
+
+    A data contratual e o card precisam acompanhar a ocupação física. Somente
+    os dias novos são validados, pois os dias antigos já foram contratados.
+    Executar com a solicitação e a busca travadas; o chamador salva o card.
+    """
+    if sol.empresa_id != empresa.id or not retirada_obrigatoria_ativa(sol):
+        raise HTTPException(404, "Retirada obrigatória não localizada.")
+    _proteger_edicao_repasse(sol)
+    if getattr(sol, "cancelado_em", None) or sol.status in {
+            "cancelada", "cancelado_cliente", "rejeitada", "aguardando_nova_data"}:
+        raise HTTPException(409, "Contrato cancelado ou em crédito não pode ter a busca remarcada.")
+    if not sol.data_evento or dia < sol.data_evento:
+        raise HTTPException(400, "A data da busca não pode ser anterior à data do contrato.")
+    if dia == sol.data_evento and sol.hora_inicio and hora < sol.hora_inicio:
+        raise HTTPException(400, "A retirada não pode ocorrer antes do início do evento.")
+    if (dia - sol.data_evento).days > 45:
+        raise HTTPException(409, "Período de reserva muito longo; revise a retirada.")
+    dia_anterior, hora_anterior, _ = _base_retirada_obrigatoria(sol)
+    if dia == dia_anterior:
+        return
+    fim_anterior = max(dia_anterior, sol.data_evento + timedelta(days=1))
+    fim_novo = max(dia, sol.data_evento + timedelta(days=1))
+    sol.retirada_data = dia
+    sol.retirada_hora = hora
+    if fim_novo > fim_anterior and sol.status in STATUS_ESTOQUE_RESERVANTES:
+        _validar_estoque_antes_de_confirmar(db, empresa, sol, validar_desde=fim_anterior)
+    _marcar_reenvio_contrato(sol)
+    valor = float(sol.valor or 0)
+    db.add(HistoricoOpcionalContrato(
+        empresa_id=empresa.id, solicitacao_id=sol.id,
+        descricao=(f"Retirada obrigatória remarcada: {dia_anterior:%d/%m/%Y} {hora_anterior:%H:%M}"
+                   f" → {dia:%d/%m/%Y} {hora:%H:%M} por {usuario}. Valores preservados.")[:500],
+        valor_anterior=valor, valor_novo=valor, valor_pago=float(sol.valor_pago or 0)))
 
 
 def criar_ou_atualizar_retirada_obrigatoria(db: Session, item: Solicitacao):
@@ -7482,7 +7521,7 @@ def _bloquear_estoque_antes_de_reservar(db: Session, empresa_id: int) -> None:
     ).order_by(R.id).with_for_update().all()
 
 
-def _validar_estoque_antes_de_confirmar(db: Session, empresa: Empresa, item: Solicitacao) -> None:
+def _validar_estoque_antes_de_confirmar(db: Session, empresa: Empresa, item: Solicitacao, validar_desde=None) -> None:
     """Confere a composição física de um novo aceite, incluindo produtos avulsos e opcionais.
 
     O combo só pode ser confirmado quando TODOS os recursos obrigatórios estão livres
@@ -7536,7 +7575,9 @@ def _validar_estoque_antes_de_confirmar(db: Session, empresa: Empresa, item: Sol
     for pid, quantidade in produtos_quantidades.items():
         for raiz_id, por_combo in raizes.get(pid, {}).items():
             consumo_principais[raiz_id] = consumo_principais.get(raiz_id, 0) + quantidade * por_combo
-    for deslocamento in range((fim-item.data_evento).days):
+    inicio_validacao = max(item.data_evento, validar_desde or item.data_evento)
+    primeiro_deslocamento = (inicio_validacao - item.data_evento).days
+    for deslocamento in range(primeiro_deslocamento, (fim-item.data_evento).days):
         dia = item.data_evento + timedelta(days=deslocamento)
         bloqueios = _bloqueios_produtos_na_data(db, empresa.id, dia)
         for pid in produtos_quantidades:
@@ -7552,7 +7593,7 @@ def _validar_estoque_antes_de_confirmar(db: Session, empresa: Empresa, item: Sol
                 raise HTTPException(409, f"Estoque insuficiente de {principal.nome} em {dia:%d/%m/%Y}: necessita {quantidade}, disponível {livres}.")
     if not _empresa_modulo_ativo(empresa, "recursos"):
         return
-    for deslocamento in range((fim-item.data_evento).days):
+    for deslocamento in range(primeiro_deslocamento, (fim-item.data_evento).days):
         dia = item.data_evento + timedelta(days=deslocamento)
         comprometido = _comprometimento_recursos_data(db, empresa.id, dia, excluir_solicitacao_id=item.id)
         for rid, qtd in consumo.items():
@@ -16514,33 +16555,57 @@ def personalizar_horario_solicitacao(
 def atualizar_retirada_obrigatoria_reserva(
     solicitacao_id: int, request: Request, retirada_hora: str = Form(""),
     db: Session = Depends(get_db), empresa: Empresa = Depends(empresa_logada),
+    retirada_data: str = Form(""), confirmar_retirada_obrigatoria: bool = Form(False),
 ):
-    """Altera somente a busca obrigatória; nunca altera preço, aceite nem duração."""
-    item = db.get(Solicitacao, solicitacao_id)
-    if not item or item.empresa_id != empresa.id:
+    """Altera dia/hora da busca obrigatória, sem alterar preço, aceite nem duração."""
+    url = f"/painel/solicitacao/{solicitacao_id}"
+    item = db.query(Solicitacao).filter_by(id=solicitacao_id, empresa_id=empresa.id).with_for_update().first()
+    if not item:
         raise HTTPException(404)
+    _proteger_edicao_repasse(item)
     if not retirada_obrigatoria_ativa(item):
-        return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro=Este contrato não tem retirada obrigatória.", status_code=303)
-    busca = db.query(Agenda).filter_by(empresa_id=empresa.id, solicitacao_id=item.id, tipo_evento="retirada").first()
+        return RedirectResponse(url+"?erro=Este contrato não tem retirada obrigatória.", status_code=303)
+    if getattr(item, "cancelado_em", None) or item.status in {"cancelada", "cancelado_cliente", "rejeitada", "aguardando_nova_data"}:
+        return RedirectResponse(url+"?erro=Contrato cancelado ou em crédito.", status_code=303)
+    busca = db.query(Agenda).filter_by(empresa_id=empresa.id, solicitacao_id=item.id, tipo_evento="retirada").with_for_update().first()
     if busca and busca.status_operacional == "concluido":
-        return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro=Retirada já concluída. Não é possível remarcá-la.", status_code=303)
+        return RedirectResponse(url+"?erro=Retirada já concluída. Não é possível remarcá-la.", status_code=303)
+    dia_anterior = item.retirada_data or item.data_evento
+    quem = str(request.session.get("usuario_nome") or request.session.get("usuario_sistema") or "Operador")[:80]
     try:
-        nova_hora = _validar_hora_retirada_obrigatoria(empresa, retirada_hora, item.hora_fim)
-    except ValueError as exc:
-        return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?erro={quote(str(exc))}", status_code=303)
-    item.retirada_data = item.retirada_data or item.data_evento
-    item.retirada_hora = nova_hora
+        dia = date.fromisoformat(retirada_data) if isinstance(retirada_data, str) and retirada_data else dia_anterior
+        if dia != dia_anterior:
+            if confirmar_retirada_obrigatoria is not True:
+                raise ValueError("Esta é uma retirada obrigatória. Confirme a alteração da data.")
+            # Alteração acordada de data: o horário é operacional, inclusive no dia seguinte.
+            nova_hora = datetime.strptime(retirada_hora, "%H:%M").time()
+            _remarcar_data_retirada_obrigatoria(db, empresa, item, dia, nova_hora, quem)
+        else:
+            if confirmar_retirada_obrigatoria is True:
+                # Depois do acordo, o ajuste administrativo não fica preso ao
+                # limite comercial aplicado na vitrine ao fazer nova reserva.
+                nova_hora = datetime.strptime(retirada_hora, "%H:%M").time()
+                if dia == item.data_evento and item.hora_inicio and nova_hora < item.hora_inicio:
+                    raise ValueError("A retirada não pode ocorrer antes do início do evento.")
+            else:
+                nova_hora = _validar_hora_retirada_obrigatoria(empresa, retirada_hora, item.hora_fim if dia == item.data_evento else None)
+            item.retirada_data = dia
+            item.retirada_hora = nova_hora
+    except (ValueError, HTTPException) as exc:
+        db.rollback()
+        return RedirectResponse(url+"?erro="+quote(str(exc.detail if isinstance(exc, HTTPException) else exc)), status_code=303)
     if busca:
-        hora_anterior = busca.hora_inicio
+        hora_anterior, data_anterior = busca.hora_inicio, busca.data
         criar_ou_atualizar_retirada_obrigatoria(db, item)
-        if hora_anterior != nova_hora:
-            quem = (request.session.get("usuario_nome") or request.session.get("usuario_sistema") or "Operador")[:80]
-            registro = f"[{datetime.now().strftime('%d/%m/%Y %H:%M')}] Retirada obrigatória: {hora_anterior.strftime('%H:%M') if hora_anterior else '-'} → {nova_hora.strftime('%H:%M')} por {quem}. Revisar rota."
+        if hora_anterior != nova_hora or data_anterior != dia:
+            registro = (f"[{datetime.now().strftime('%d/%m/%Y %H:%M')}] Retirada obrigatória: "
+                        f"{data_anterior:%d/%m/%Y} {hora_anterior.strftime('%H:%M') if hora_anterior else '-'} "
+                        f"→ {dia:%d/%m/%Y} {nova_hora:%H:%M} por {quem}. Revisar rota.")
             busca.observacoes_operacionais = ((busca.observacoes_operacionais or "") + "\n" + registro).strip()
     elif contrato_aprovado_para_operacao(item):
         criar_eventos_operacionais(db, item)
     db.commit()
-    return RedirectResponse(f"/painel/solicitacao/{solicitacao_id}?retirada_atualizada=1", status_code=303)
+    return RedirectResponse(url+"?retirada_atualizada=1", status_code=303)
 
 
 @app.get("/painel/solicitacao/{solicitacao_id}/editar", response_class=HTMLResponse)
@@ -24501,9 +24566,9 @@ def atualizar_roteiro(
         confirmar_retirada_obrigatoria: bool = Form(False)
 ):
     responsavel = str(equipe_id or "").strip()
-    if responsavel.startswith("empresa:"):
-        # Repasse total trava primeiro a solicitação. Atribuição usa a mesma ordem
-        # para não deixar uma operação externa concorrente com a transferência.
+    if responsavel.startswith("empresa:") or confirmar_retirada_obrigatoria is True:
+        # Repasse total e remarcação de retirada travam primeiro a solicitação,
+        # mantendo a mesma ordem usada pela edição do contrato.
         ref = db.query(Agenda.solicitacao_id).filter_by(id=agenda_id, empresa_id=empresa.id).first()
         if not ref:
             raise HTTPException(404)
@@ -24569,14 +24634,28 @@ def atualizar_roteiro(
             return RedirectResponse(destino, status_code=303)
 
     retirada_bloqueada = bool(item.tipo_evento == "retirada" and item.solicitacao and retirada_obrigatoria_ativa(item.solicitacao))
+    remarcou_data = False
     if retirada_bloqueada:
         dia_base, _, _ = _base_retirada_obrigatoria(item.solicitacao)
         try:
             dia_retirada = date.fromisoformat(data_operacao or data_evento) if (data_operacao or data_evento) else dia_base
             hora_retirada = datetime.strptime(previsao_entrega, "%H:%M").time() if previsao_entrega else _hora_retirada_operacional(item, item.solicitacao)
-            base_ajuste = _validar_ajuste_retirada_obrigatoria(item, item.solicitacao, dia_retirada, hora_retirada, confirmar_retirada_obrigatoria)
+            if dia_retirada != dia_base:
+                if status_anterior == "concluido" or novo_status == "concluido":
+                    raise ValueError("Não é possível remarcar e concluir a retirada ao mesmo tempo.")
+                if confirmar_retirada_obrigatoria is not True:
+                    raise ValueError("Esta é uma retirada obrigatória. Confirme a alteração da data.")
+                usuario = request.session.get("usuario_nome") or request.session.get("usuario") or "Usuário"
+                _remarcar_data_retirada_obrigatoria(db, empresa, item.solicitacao, dia_retirada, hora_retirada, usuario)
+                base_ajuste = None
+                remarcou_data = True
+            else:
+                base_ajuste = _validar_ajuste_retirada_obrigatoria(item, item.solicitacao, dia_retirada, hora_retirada, confirmar_retirada_obrigatoria)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        except HTTPException:
+            db.rollback()
+            raise
 
     item.previsao_entrega = previsao_entrega
     item.equipe_id = equipe.id if equipe else None
@@ -24628,7 +24707,9 @@ def atualizar_roteiro(
         f"{item.data.strftime('%d/%m/%Y') if item.data else '-'} "
         f"{item.hora_inicio.strftime('%H:%M') if item.hora_inicio else '-'}."
     )
-    if retirada_bloqueada and hora_anterior != item.hora_inicio:
+    if retirada_bloqueada and remarcou_data:
+        registro += " Alteração confirmada da data de retirada obrigatória; contrato e estoque atualizados. Revisar a rota."
+    elif retirada_bloqueada and hora_anterior != item.hora_inicio:
         registro += " Alteração confirmada do horário de retirada obrigatória."
     if parceiro:
         registro += f" Responsável externo: {parceiro.nome}."
@@ -24643,7 +24724,7 @@ def atualizar_roteiro(
     # Inteligência quando o usuário solicitar gerar/recalcular a rota.
     db.commit()
     destino = request.headers.get("referer") or "/painel/reservas"
-    if parceiro:
+    if parceiro or remarcou_data:
         partes = urlparse(destino)
         if partes.path == "/painel/reservas" and partes.query:
             qs = dict(parse_qsl(partes.query, keep_blank_values=True))
@@ -24656,7 +24737,8 @@ def atualizar_roteiro(
             dia = item.data.isoformat()
             inicio_atual = qs.get("data_inicial") or qs.get("data_inicio") or dia
             fim_atual = qs.get("data_final") or qs.get("data_fim") or dia
-            if not inicio_atual <= dia <= fim_atual:
+            if (not inicio_atual <= dia <= fim_atual or
+                    (remarcou_data and not (qs.get("data_inicial") or qs.get("data_inicio")))):
                 qs["data_inicial"] = qs["data_final"] = dia
             qs["mostrar_retiradas" if item.tipo_evento == "retirada" else "mostrar_entregas"] = "1"
             destino = "/painel/reservas?" + urlencode(qs)
